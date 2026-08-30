@@ -68,3 +68,6 @@ def test_login_rate_limited_after_five_attempts(real_app_client):
         real_app_client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong"})
     sixth = real_app_client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong"})
     assert sixth.status_code == 429
+    body = sixth.json()
+    assert body["data"] is None
+    assert "message" in body["error"]
