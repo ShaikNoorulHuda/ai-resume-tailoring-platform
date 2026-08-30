@@ -2063,6 +2063,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.main'`
 
 ```python
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -2103,9 +2104,13 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    # exc.errors() can embed raw exception objects (e.g. ctx.error for a
+    # field_validator that raises ValueError) which plain JSONResponse
+    # (json.dumps) can't serialize — jsonable_encoder converts those to
+    # JSON-safe values the same way FastAPI's own default handler does.
     return JSONResponse(
         status_code=422,
-        content={"data": None, "error": {"message": "Validation failed", "fields": exc.errors()}},
+        content={"data": None, "error": {"message": "Validation failed", "fields": jsonable_encoder(exc.errors())}},
     )
 
 
