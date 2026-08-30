@@ -3949,6 +3949,23 @@ def test_change_password_success_and_old_password_stops_working(client):
     assert new_login.status_code == 200
 
 
+def test_change_password_revokes_refresh_token_and_clears_cookies(client):
+    _register(client, email="revoke-on-change@example.com")
+    resp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "oldpassword1", "new_password": "newpassword1"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200
+    assert "access_token" not in client.cookies
+    assert "refresh_token" not in client.cookies
+
+    # The refresh token issued at registration must be dead now, even
+    # though it was never explicitly logged out.
+    refresh_resp = client.post("/api/auth/refresh", headers=CSRF)
+    assert refresh_resp.status_code == 401
+
+
 def test_deactivate_requires_auth(client):
     resp = client.post("/api/auth/deactivate", headers=CSRF)
     assert resp.status_code == 401
@@ -4005,6 +4022,7 @@ Append these two routes at the end of the file:
 @router.post("/change-password", dependencies=[Depends(require_csrf_header)])
 def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -4012,10 +4030,27 @@ def change_password(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
     current_user.password_hash = hash_password(payload.new_password)
+
+    # Revoke every active refresh token for this account — including the
+    # session making this request — so a changed password actually ends
+    # existing sessions rather than leaving them able to silently refresh
+    # indefinitely. Mirrors /deactivate's revocation query exactly; caught
+    # during Task 19's review as an account-security gap in the original
+    # design (changing a password commonly follows a suspected
+    # compromise, so leaving other sessions alive defeats the point).
+    active_tokens = db.scalars(
+        select(RefreshToken).where(RefreshToken.user_id == current_user.id, RefreshToken.revoked_at.is_(None))
+    ).all()
+    now = utcnow()
+    for token in active_tokens:
+        token.revoked_at = now
+
     db.add(
         AuditLog(user_id=current_user.id, action="password_change", target_type="user", target_id=current_user.id)
     )
     db.commit()
+
+    _clear_auth_cookies(response)
     return {"data": {"changed": True}, "error": None}
 
 
@@ -4046,12 +4081,12 @@ def deactivate_account(
 - [ ] **Step 5: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_auth_account.py -v`
-Expected: PASS (6 passed)
+Expected: PASS (7 passed)
 
 - [ ] **Step 6: Run the full backend suite again**
 
 Run (from `backend/`): `pytest -v`
-Expected: all tests pass (41+ passed, 0 failed).
+Expected: all tests pass (49+ passed, 0 failed).
 
 - [ ] **Step 7: Commit**
 
@@ -4180,6 +4215,7 @@ export async function POST(request: NextRequest) {
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -4189,8 +4225,8 @@ import { Input } from "@/components/ui/input";
 import { changePasswordSchema, type ChangePasswordFormValues } from "@/lib/validation/auth";
 
 export function ChangePasswordForm() {
+  const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const form = useForm<ChangePasswordFormValues>({
@@ -4200,7 +4236,6 @@ export function ChangePasswordForm() {
 
   async function onSubmit(values: ChangePasswordFormValues) {
     setServerError(null);
-    setSaved(false);
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth/change-password", {
@@ -4213,8 +4248,11 @@ export function ChangePasswordForm() {
         setServerError(body.error?.message ?? "Couldn't change password");
         return;
       }
-      form.reset();
-      setSaved(true);
+      // The backend revokes every session (including this one) on a
+      // successful password change, so the user needs to sign back in —
+      // send them to /login rather than pretending they're still authed.
+      router.push("/login");
+      router.refresh();
     } finally {
       setSubmitting(false);
     }
@@ -4263,7 +4301,6 @@ export function ChangePasswordForm() {
           )}
         />
         {serverError && <p className="text-sm text-destructive">{serverError}</p>}
-        {saved && <p className="text-sm text-muted-foreground">Password updated.</p>}
         <Button type="submit" disabled={submitting} className="self-start">
           {submitting ? "Updating..." : "Update password"}
         </Button>
@@ -4364,7 +4401,7 @@ export default function SettingsPage() {
 
 - [ ] **Step 9: Manual verification**
 
-Open `/settings`. Change password with the wrong current password — expect an inline error. Change it correctly — expect "Password updated.", then log out and log back in with the new password to confirm it took effect. Separately, on a throwaway test account, click "Delete account" → "Yes, delete my account" — expect redirect to `/`, and confirm `/dashboard` now redirects to `/login` (session cookies were cleared) and that account can no longer log in.
+Open `/settings`. Change password with the wrong current password — expect an inline error. Change it correctly — expect a redirect to `/login` (the backend revokes every session on a successful change, this one included), then log back in with the new password to confirm it took effect. Separately, on a throwaway test account, click "Delete account" → "Yes, delete my account" — expect redirect to `/`, and confirm `/dashboard` now redirects to `/login` (session cookies were cleared) and that account can no longer log in.
 
 - [ ] **Step 10: Commit**
 
