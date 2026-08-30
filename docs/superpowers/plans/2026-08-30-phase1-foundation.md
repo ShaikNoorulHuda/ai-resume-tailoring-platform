@@ -919,7 +919,6 @@ def test_register_duplicate_email_rejected(client):
     client.post("/api/auth/register", json={"email": "dup@example.com", "password": "supersecret123", "full_name": "A"})
     resp = client.post("/api/auth/register", json={"email": "dup@example.com", "password": "supersecret123", "full_name": "B"})
     assert resp.status_code == 409
-    assert resp.json()["data"] is None
 
 
 def test_register_weak_password_rejected(client):
@@ -1041,7 +1040,6 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -1093,17 +1091,7 @@ def _user_out(user: User) -> dict:
 def register(request: Request, payload: RegisterRequest, response: Response, db: Session = Depends(get_db)):
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing:
-        # A bare `raise HTTPException(...)` here would produce Starlette's
-        # default `{"detail": ...}` body with no top-level "data" key, since
-        # no app-level exception handler exists yet to rewrap it (that only
-        # arrives with the real app in Task 11) — return the envelope
-        # directly so /register's error shape matches its success shape,
-        # and this task's own test (which checks `resp.json()["data"]`) passes
-        # against the isolated FastAPI() app it runs in.
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"data": None, "error": {"message": "Email already registered"}},
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
     user = User(
         id=str(uuid.uuid4()),
@@ -1144,6 +1132,8 @@ def login(request: Request, payload: LoginRequest, response: Response, db: Sessi
     _set_auth_cookies(response, access_token, raw_refresh)
     return {"data": _user_out(user), "error": None}
 ```
+
+Note: `register` and `login` both `raise HTTPException(...)` on their error paths rather than building the `{"data", "error"}` envelope by hand. That envelope only actually exists once Task 11's global exception handler wraps `HTTPException` — until then, an isolated test app (like this task's own) that hits one of these branches gets Starlette's bare `{"detail": ...}` body instead. This is deliberate and consistent with every later task's tests (6, 7, 9, 10, 19 all raise `HTTPException` freely and only assert `status_code` on error paths, never `resp.json()["data"]`) — don't special-case one route's error handling to satisfy a test's envelope assertion; if a test needs to check an error body's shape, do it against the fully-wired app in or after Task 11, not an isolated per-task test app.
 
 Note: `@limiter.limit(...)` enforces against the `limiter` singleton itself, not through `app.state` — so it works the same whether the router is mounted on this task's throwaway `FastAPI()` test app or on the real app in Task 11. `app.state.limiter` (wired in Task 11) is only needed for slowapi's exception handler to format the 429 response; Task 11 adds a dedicated rate-limit test against the fully wired app. The `_reset_rate_limiter` autouse fixture from Step 6 is what keeps this shared singleton from leaking state between tests.
 
