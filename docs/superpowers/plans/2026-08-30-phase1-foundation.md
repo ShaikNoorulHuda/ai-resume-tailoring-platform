@@ -2200,10 +2200,12 @@ Expected: `frontend/` created with `src/app/`, `package.json`, `tsconfig.json`, 
 Run (from `frontend/`):
 
 ```bash
-npx shadcn@latest init -d
+npx shadcn@latest init --base radix --template next --force -y
 ```
 
-Expected: creates `components.json`, adds CSS variables to `src/app/globals.css`, creates `src/lib/utils.ts` (exports the `cn()` class-merge helper later tasks import from `@/lib/utils`), installs `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`.
+`--base radix` is required, not optional: on `shadcn@^4.19.0`, plain `-d`/`--defaults` resolves to `--preset=base-nova`, which installs components built on `@base-ui/react` instead of Radix UI. Base UI's polymorphic-composition API is a `render={<Element />}` prop, not Radix's `asChild` boolean — and this plan's later frontend tasks use `<Button asChild>...</Button>` throughout. Discovered and fixed during Task 12's actual implementation (the wrong base was installed first, then corrected) — pinning the flag here so a from-scratch run doesn't repeat it.
+
+Expected: creates `components.json` (with `"style"` reflecting a Radix-based preset, not `"base-nova"`), adds CSS variables to `src/app/globals.css`, creates `src/lib/utils.ts` (exports the `cn()` class-merge helper later tasks import from `@/lib/utils`), installs `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`.
 
 - [ ] **Step 3: Add the shadcn primitives this phase needs**
 
