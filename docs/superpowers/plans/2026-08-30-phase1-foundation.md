@@ -2052,6 +2052,9 @@ def test_login_rate_limited_after_five_attempts(real_app_client):
         real_app_client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong"})
     sixth = real_app_client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong"})
     assert sixth.status_code == 429
+    body = sixth.json()
+    assert body["data"] is None
+    assert "message" in body["error"]
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -2067,7 +2070,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api import admin, auth, profile
@@ -2076,7 +2078,6 @@ from app.core.rate_limit import limiter
 
 app = FastAPI(title="AI Career Intelligence Platform API")
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
@@ -2100,6 +2101,19 @@ async def security_headers(request: Request, call_next):
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"data": None, "error": {"message": exc.detail}})
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
+    # slowapi's own stock handler (`_rate_limit_exceeded_handler`) returns
+    # `{"error": "Rate limit exceeded: ..."}` with no "data" key and a bare
+    # string "error" — inconsistent with every other handler in this file.
+    # A custom handler is needed to keep the 429 response in the same
+    # {"data", "error"} envelope as everything else.
+    return JSONResponse(
+        status_code=429,
+        content={"data": None, "error": {"message": f"Rate limit exceeded: {exc.detail}"}},
+    )
 
 
 @app.exception_handler(RequestValidationError)
