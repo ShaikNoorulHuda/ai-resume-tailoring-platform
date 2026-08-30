@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -54,15 +53,7 @@ def _user_out(user: User) -> dict:
 def register(request: Request, payload: RegisterRequest, response: Response, db: Session = Depends(get_db)):
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing:
-        # A bare `raise HTTPException(...)` here would produce Starlette's
-        # default `{"detail": ...}` body with no top-level "data" key, since
-        # no app-level exception handler exists yet to rewrap it (that only
-        # arrives with the real app in Task 11) — return the envelope
-        # directly so /register's error shape matches its success shape.
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"data": None, "error": {"message": "Email already registered"}},
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
     user = User(
         id=str(uuid.uuid4()),

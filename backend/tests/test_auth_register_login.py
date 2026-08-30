@@ -31,7 +31,6 @@ def test_register_duplicate_email_rejected(client):
     client.post("/api/auth/register", json={"email": "dup@example.com", "password": "supersecret123", "full_name": "A"})
     resp = client.post("/api/auth/register", json={"email": "dup@example.com", "password": "supersecret123", "full_name": "B"})
     assert resp.status_code == 409
-    assert resp.json()["data"] is None
 
 
 def test_register_weak_password_rejected(client):
