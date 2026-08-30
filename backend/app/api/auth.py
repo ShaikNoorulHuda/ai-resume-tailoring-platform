@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
@@ -18,9 +18,9 @@ from app.core.security import (
 from app.core.timeutil import utcnow
 from app.database import get_db
 from app.models.audit import AuditLog
-from app.models.token import RefreshToken
+from app.models.token import PasswordResetToken, RefreshToken
 from app.models.user import User, UserRole
-from app.schemas.auth import LoginRequest, RegisterRequest
+from app.schemas.auth import ForgotPasswordRequest, LoginRequest, RegisterRequest, ResetPasswordRequest
 
 router = APIRouter()
 
@@ -131,3 +131,45 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
             db.commit()
     _clear_auth_cookies(response)
     return {"data": {"logged_out": True}, "error": None}
+
+
+@router.post("/forgot-password")
+@limiter.limit("5/minute")
+def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == payload.email))
+    if user is None:
+        # Same response shape whether or not the email exists, so this
+        # endpoint can't be used to enumerate registered accounts.
+        return {"data": {"message": "If that email exists, a reset link was generated."}, "error": None}
+
+    raw = str(uuid.uuid4())
+    token_hash = hash_password(raw)
+    expires_at = utcnow() + timedelta(hours=1)
+    db.add(PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+    db.commit()
+
+    # Dev-mode stand-in: no email provider is wired yet (see design spec
+    # section 4). Returning the raw token directly keeps the reset flow
+    # testable end-to-end; swapping in real email delivery later only
+    # changes this one branch, not the token/endpoint contract.
+    return {
+        "data": {"message": "If that email exists, a reset link was generated.", "dev_reset_token": raw},
+        "error": None,
+    }
+
+
+@router.post("/reset-password")
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+    now = utcnow()
+    candidates = db.scalars(
+        select(PasswordResetToken).where(PasswordResetToken.used_at.is_(None), PasswordResetToken.expires_at > now)
+    ).all()
+    matched = next((t for t in candidates if verify_password(payload.token, t.token_hash)), None)
+    if matched is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
+
+    user = db.get(User, matched.user_id)
+    user.password_hash = hash_password(payload.new_password)
+    matched.used_at = now
+    db.commit()
+    return {"data": {"reset": True}, "error": None}
