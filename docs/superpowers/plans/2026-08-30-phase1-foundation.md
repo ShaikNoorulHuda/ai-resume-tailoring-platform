@@ -187,13 +187,26 @@ os.environ.setdefault("ENV", "development")
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 
 
 @pytest.fixture()
 def db_session():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    # StaticPool: FastAPI's TestClient runs sync route handlers in a worker
+    # thread, not the thread that created this engine. Without StaticPool,
+    # SQLAlchemy's default SQLite pool hands that worker thread a brand-new
+    # connection to a brand-new (empty) `:memory:` database, so any query
+    # issued from inside a route fails with "no such table" — this only
+    # bites once a later task's test makes a real HTTP round-trip through a
+    # route that queries the DB (Task 1's own test doesn't). StaticPool
+    # keeps the whole fixture on one shared connection regardless of thread.
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     import app.models.user  # noqa: F401  (ensures models are registered on Base)
     import app.models.profile  # noqa: F401
     import app.models.token  # noqa: F401
@@ -1028,6 +1041,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -1079,7 +1093,17 @@ def _user_out(user: User) -> dict:
 def register(request: Request, payload: RegisterRequest, response: Response, db: Session = Depends(get_db)):
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
+        # A bare `raise HTTPException(...)` here would produce Starlette's
+        # default `{"detail": ...}` body with no top-level "data" key, since
+        # no app-level exception handler exists yet to rewrap it (that only
+        # arrives with the real app in Task 11) — return the envelope
+        # directly so /register's error shape matches its success shape,
+        # and this task's own test (which checks `resp.json()["data"]`) passes
+        # against the isolated FastAPI() app it runs in.
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"data": None, "error": {"message": "Email already registered"}},
+        )
 
     user = User(
         id=str(uuid.uuid4()),
