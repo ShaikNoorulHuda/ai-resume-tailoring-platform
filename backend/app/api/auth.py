@@ -6,7 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.deps import require_csrf_header
+from app.core.deps import get_current_user, require_csrf_header
+from app.core.profile_utils import compute_completeness
 from app.core.rate_limit import limiter
 from app.core.security import (
     create_access_token,
@@ -173,3 +174,10 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     matched.used_at = now
     db.commit()
     return {"data": {"reset": True}, "error": None}
+
+
+@router.get("/me")
+def me(current_user: User = Depends(get_current_user)):
+    data = _user_out(current_user)
+    data["profile_completeness"] = compute_completeness(current_user.profile)
+    return {"data": data, "error": None}
