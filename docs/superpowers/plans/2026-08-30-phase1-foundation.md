@@ -478,12 +478,42 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 ```
 
-- [ ] **Step 8: Run test to verify it passes**
+- [ ] **Step 8: Populate app/models/__init__.py**
+
+Overwrite the empty file from Step 3 — now that all four model modules exist:
+
+```python
+# Importing every model module here — rather than leaving this file empty
+# and relying on whichever submodule happens to be imported first — is what
+# makes SQLAlchemy's forward-ref relationships (e.g. UserProfile's
+# `Mapped["User"]`, User's `Mapped["UserProfile"]`) resolve correctly
+# regardless of import order. Python always runs a package's __init__.py
+# before any of its submodules, so `import app.models.profile` alone is
+# enough to also register `User` (and vice versa) before ORM mapper
+# configuration ever runs.
+from app.models.audit import AuditLog
+from app.models.profile import UserProfile
+from app.models.token import PasswordResetToken, RefreshToken
+from app.models.user import User, UserRole
+
+__all__ = [
+    "AuditLog",
+    "PasswordResetToken",
+    "RefreshToken",
+    "User",
+    "UserProfile",
+    "UserRole",
+]
+```
+
+Without this, `Mapped["User"]`/`Mapped["UserProfile"]` forward-refs only resolve when both modules happen to already be imported somewhere else in the process — true by accident when running the full test suite, but false (and a hard `InvalidRequestError`) when running a single test file that only imports one of the two directly. This was caught in practice during Task 8; fixed here so it never surfaces later.
+
+- [ ] **Step 9: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_models.py -v`
 Expected: PASS (1 passed)
 
-- [ ] **Step 9: Initialize Alembic and write the initial migration**
+- [ ] **Step 10: Initialize Alembic and write the initial migration**
 
 Run (from `backend/`): `alembic init migrations`
 
@@ -549,7 +579,7 @@ Expected: creates `backend/migrations/versions/<hash>_initial_schema.py` contain
 
 Rename that generated file to `backend/migrations/versions/0001_initial.py` (for a stable, readable filename).
 
-- [ ] **Step 10: Apply the migration and verify**
+- [ ] **Step 11: Apply the migration and verify**
 
 Run: `alembic upgrade head`
 Expected: no errors; `career_intel.db` now contains the five tables.
@@ -557,7 +587,7 @@ Expected: no errors; `career_intel.db` now contains the five tables.
 Run: `sqlite3 career_intel.db ".tables"` (or open the file with any SQLite browser)
 Expected: `users`, `user_profiles`, `refresh_tokens`, `password_reset_tokens`, `audit_log`, `alembic_version`
 
-- [ ] **Step 11: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
 git add backend/app/models backend/alembic.ini backend/migrations backend/tests/test_models.py
