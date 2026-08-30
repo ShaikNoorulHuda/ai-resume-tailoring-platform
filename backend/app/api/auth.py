@@ -21,7 +21,13 @@ from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.token import PasswordResetToken, RefreshToken
 from app.models.user import User, UserRole
-from app.schemas.auth import ForgotPasswordRequest, LoginRequest, RegisterRequest, ResetPasswordRequest
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+)
 
 router = APIRouter()
 
@@ -181,3 +187,44 @@ def me(current_user: User = Depends(get_current_user)):
     data = _user_out(current_user)
     data["profile_completeness"] = compute_completeness(current_user.profile)
     return {"data": data, "error": None}
+
+
+@router.post("/change-password", dependencies=[Depends(require_csrf_header)])
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
+
+    current_user.password_hash = hash_password(payload.new_password)
+    db.add(
+        AuditLog(user_id=current_user.id, action="password_change", target_type="user", target_id=current_user.id)
+    )
+    db.commit()
+    return {"data": {"changed": True}, "error": None}
+
+
+@router.post("/deactivate", dependencies=[Depends(require_csrf_header)])
+def deactivate_account(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.is_active = False
+    active_tokens = db.scalars(
+        select(RefreshToken).where(RefreshToken.user_id == current_user.id, RefreshToken.revoked_at.is_(None))
+    ).all()
+    now = utcnow()
+    for token in active_tokens:
+        token.revoked_at = now
+    db.add(
+        AuditLog(
+            user_id=current_user.id, action="account_deactivated", target_type="user", target_id=current_user.id
+        )
+    )
+    db.commit()
+
+    _clear_auth_cookies(response)
+    return {"data": {"deactivated": True}, "error": None}
