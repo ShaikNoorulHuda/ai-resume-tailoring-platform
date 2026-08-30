@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loginSchema, registerSchema } from "./auth";
+import { changePasswordSchema, loginSchema, registerSchema } from "./auth";
 
 describe("registerSchema", () => {
   it("accepts valid input", () => {
@@ -65,5 +65,43 @@ describe("loginSchema", () => {
 
   it("rejects an empty password", () => {
     expect(loginSchema.safeParse({ email: "a@example.com", password: "" }).success).toBe(false);
+  });
+});
+
+describe("changePasswordSchema", () => {
+  it("accepts matching, sufficiently long passwords", () => {
+    const result = changePasswordSchema.safeParse({
+      current_password: "oldpassword1",
+      new_password: "newpassword1",
+      confirm_new_password: "newpassword1",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects mismatched confirmation", () => {
+    const result = changePasswordSchema.safeParse({
+      current_password: "oldpassword1",
+      new_password: "newpassword1",
+      confirm_new_password: "different1",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects a short new password", () => {
+    const result = changePasswordSchema.safeParse({
+      current_password: "oldpassword1",
+      new_password: "short",
+      confirm_new_password: "short",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects a blank current password", () => {
+    const result = changePasswordSchema.safeParse({
+      current_password: "",
+      new_password: "newpassword1",
+      confirm_new_password: "newpassword1",
+    });
+    expect(result.success).toBe(false);
   });
 });
