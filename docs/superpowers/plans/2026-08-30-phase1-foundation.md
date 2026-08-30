@@ -2466,6 +2466,8 @@ export async function PUT(request: NextRequest) {
 
 - [ ] **Step 6: Manual verification**
 
+Before starting the backend for the first time in a given checkout, make sure migrations have actually been applied — `alembic upgrade head` from `backend/` (Task 2, Step 11). A fresh `career_intel.db` with no tables produces `sqlite3.OperationalError: no such table: users` on the first real request; this bit both this task and Task 15's manual verification.
+
 Terminal 1 (from `backend/`): `uvicorn app.main:app --reload`
 Terminal 2 (from `frontend/`): `npm run dev`
 
