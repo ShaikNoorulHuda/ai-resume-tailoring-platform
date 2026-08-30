@@ -13,6 +13,7 @@ from app.core.security import (
     create_refresh_token,
     hash_password,
     verify_password,
+    verify_refresh_token,
 )
 from app.core.timeutil import utcnow
 from app.database import get_db
@@ -93,3 +94,40 @@ def login(request: Request, payload: LoginRequest, response: Response, db: Sessi
     access_token = create_access_token(user.id)
     _set_auth_cookies(response, access_token, raw_refresh)
     return {"data": _user_out(user), "error": None}
+
+
+@router.post("/refresh", dependencies=[Depends(require_csrf_header)])
+def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = request.cookies.get(REFRESH_COOKIE)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No refresh token")
+
+    now = utcnow()
+    candidates = db.scalars(
+        select(RefreshToken).where(RefreshToken.revoked_at.is_(None), RefreshToken.expires_at > now)
+    ).all()
+    matched = next((t for t in candidates if verify_refresh_token(raw, t.token_hash)), None)
+    if matched is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
+
+    matched.revoked_at = now
+    new_raw, new_hash, new_expires = create_refresh_token()
+    db.add(RefreshToken(user_id=matched.user_id, token_hash=new_hash, expires_at=new_expires))
+    db.commit()
+
+    access_token = create_access_token(matched.user_id)
+    _set_auth_cookies(response, access_token, new_raw)
+    return {"data": {"refreshed": True}, "error": None}
+
+
+@router.post("/logout", dependencies=[Depends(require_csrf_header)])
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = request.cookies.get(REFRESH_COOKIE)
+    if raw:
+        candidates = db.scalars(select(RefreshToken).where(RefreshToken.revoked_at.is_(None))).all()
+        matched = next((t for t in candidates if verify_refresh_token(raw, t.token_hash)), None)
+        if matched:
+            matched.revoked_at = utcnow()
+            db.commit()
+    _clear_auth_cookies(response)
+    return {"data": {"logged_out": True}, "error": None}
