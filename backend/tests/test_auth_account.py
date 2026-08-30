@@ -55,6 +55,21 @@ def test_change_password_success_and_old_password_stops_working(client):
     assert new_login.status_code == 200
 
 
+def test_change_password_revokes_refresh_token_and_clears_cookies(client):
+    _register(client, email="revoke-on-change@example.com")
+    resp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "oldpassword1", "new_password": "newpassword1"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200
+    assert "access_token" not in client.cookies
+    assert "refresh_token" not in client.cookies
+
+    refresh_resp = client.post("/api/auth/refresh", headers=CSRF)
+    assert refresh_resp.status_code == 401
+
+
 def test_deactivate_requires_auth(client):
     resp = client.post("/api/auth/deactivate", headers=CSRF)
     assert resp.status_code == 401

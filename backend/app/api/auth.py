@@ -192,6 +192,7 @@ def me(current_user: User = Depends(get_current_user)):
 @router.post("/change-password", dependencies=[Depends(require_csrf_header)])
 def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -199,10 +200,20 @@ def change_password(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
     current_user.password_hash = hash_password(payload.new_password)
+
+    active_tokens = db.scalars(
+        select(RefreshToken).where(RefreshToken.user_id == current_user.id, RefreshToken.revoked_at.is_(None))
+    ).all()
+    now = utcnow()
+    for token in active_tokens:
+        token.revoked_at = now
+
     db.add(
         AuditLog(user_id=current_user.id, action="password_change", target_type="user", target_id=current_user.id)
     )
     db.commit()
+
+    _clear_auth_cookies(response)
     return {"data": {"changed": True}, "error": None}
 
 
