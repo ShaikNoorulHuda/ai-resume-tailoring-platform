@@ -159,6 +159,9 @@ POST /api/auth/forgot-password
 POST /api/auth/reset-password
 GET  /api/auth/me
 
+POST /api/auth/change-password   (authenticated; verifies current password)
+POST /api/auth/deactivate        (authenticated; soft-delete — is_active=false)
+
 GET  /api/profile
 PUT  /api/profile
 
