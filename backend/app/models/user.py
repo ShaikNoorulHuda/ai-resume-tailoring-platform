@@ -10,6 +10,8 @@ from app.core.timeutil import utcnow
 from app.database import Base
 
 if TYPE_CHECKING:
+    # Only a typing-time import — see app/models/profile.py for why this is
+    # safe at runtime despite "UserProfile" never being imported here.
     from app.models.profile import UserProfile
 
 

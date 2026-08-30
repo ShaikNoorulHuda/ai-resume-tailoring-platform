@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 import uuid
 
 from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String
@@ -6,13 +7,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timeutil import utcnow
 from app.database import Base
-from app.models.user import User  # noqa: F401 (real import, not just for typing: the
-# "User" forward-ref below is resolved by SQLAlchemy at mapper-configuration
-# time by looking up that name — a TYPE_CHECKING-only import doesn't exist
-# at runtime, so if `app.models.profile` is ever imported before anything
-# else has imported `app.models.user` in the process, mapper configuration
-# fails with "expression 'User' failed to locate a name". This import makes
-# resolution work regardless of import order.
+
+# Only a typing-time import: at runtime, "User" is resolved from
+# SQLAlchemy's shared class registry, which `app/models/__init__.py`
+# guarantees is populated (with User, UserProfile, and everything else)
+# before mapper configuration ever runs, regardless of which submodule
+# triggered the import.
+if TYPE_CHECKING:
+    from app.models.user import User
 
 
 class UserProfile(Base):
