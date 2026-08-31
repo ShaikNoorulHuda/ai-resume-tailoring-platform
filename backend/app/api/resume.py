@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -115,3 +116,43 @@ def update_resume(
     db.commit()
     db.refresh(resume)
     return {"data": _serialize(resume), "error": None}
+
+
+_CONTENT_TYPES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "txt": "text/plain",
+}
+
+
+@router.delete("", dependencies=[Depends(require_csrf_header)])
+def delete_resume(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: StorageProvider = Depends(get_storage),
+):
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
+
+    storage.delete(resume.storage_path)
+    db.delete(resume)
+    db.commit()
+    return {"data": {"deleted": True}, "error": None}
+
+
+@router.get("/download")
+def download_resume(
+    current_user: User = Depends(get_current_user),
+    storage: StorageProvider = Depends(get_storage),
+):
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
+
+    content = storage.read(resume.storage_path)
+    return Response(
+        content=content,
+        media_type=_CONTENT_TYPES.get(resume.file_type, "application/octet-stream"),
+        headers={"Content-Disposition": f'attachment; filename="{resume.original_filename}"'},
+    )
