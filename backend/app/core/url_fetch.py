@@ -48,29 +48,54 @@ async def fetch_and_extract_text(
     """Fetches `url` (SSRF-guarded) and returns (extracted_text, page_title).
     Raises UrlFetchError on any failure. `http_client` is injectable for
     tests (via httpx.MockTransport) — production callers omit it and get a
-    real client with redirect-following and a hard timeout."""
+    real client with a hard timeout.
+
+    Redirects are followed MANUALLY, one hop at a time, with
+    `follow_redirects=False` on every request — httpx's own
+    `follow_redirects=True` performs every hop's request internally
+    before ever returning control to this function, so validating only
+    the FINAL response's host (after the fact) doesn't stop the request
+    to an internal hop from having already been made; it only stops the
+    body from being used. Validating each `Location` target BEFORE
+    following it is what actually prevents the outbound request to a
+    private/internal address, not just the data it would return.
+    """
     _validate_url(url)
 
-    client = http_client or httpx.AsyncClient(
-        follow_redirects=True, max_redirects=MAX_REDIRECTS, timeout=FETCH_TIMEOUT_SECONDS
-    )
+    client = http_client or httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS)
     owns_client = http_client is None
     try:
-        try:
-            response = await client.get(url)
-        except httpx.HTTPError as exc:
-            raise UrlFetchError(f"Could not fetch that URL: {exc}")
+        current_url = url
+        redirects_followed = 0
+        while True:
+            try:
+                response = await client.get(current_url, follow_redirects=False)
+            except httpx.HTTPError as exc:
+                raise UrlFetchError(f"Could not fetch that URL: {exc}")
 
-        # Re-validate the FINAL url's host after redirects — a redirect
-        # chain can land on a private address even when the original host
-        # was public.
-        final_host = urlparse(str(response.url)).hostname
-        if final_host:
-            _resolve_and_check_public(final_host)
+            if response.is_redirect:
+                redirects_followed += 1
+                if redirects_followed > MAX_REDIRECTS:
+                    raise UrlFetchError("Too many redirects")
+                location = response.headers.get("location")
+                if not location:
+                    raise UrlFetchError("Received a redirect with no destination")
+                current_url = str(httpx.URL(current_url).join(location))
+                _validate_url(current_url)  # scheme + resolve-and-check BEFORE the next hop is requested
+                continue
+            break
 
         if response.status_code >= 400:
             raise UrlFetchError(f"That URL returned an error ({response.status_code})")
 
+        # NOTE (accepted, not fixed this task): the response body is fully
+        # buffered by httpx before this length check runs, so a slow/huge
+        # response still costs the memory to download before being
+        # rejected — a true fix needs a streaming read (`client.stream`)
+        # that aborts once MAX_RESPONSE_BYTES is exceeded. Deferred: this
+        # is an authenticated, per-user feature, not an anonymous public
+        # endpoint, and the existing global rate limits bound how often
+        # any one user can trigger it.
         if len(response.content) > MAX_RESPONSE_BYTES:
             raise UrlFetchError("That page is too large to import")
 

@@ -89,3 +89,47 @@ async def test_fetch_and_extract_text_raises_on_oversized_response(monkeypatch):
     with pytest.raises(UrlFetchError, match="too large"):
         await fetch_and_extract_text("https://example.com/huge", http_client=client)
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fetch_and_extract_text_rejects_redirect_to_private_address_without_requesting_it():
+    """Proves the SSRF guard validates each redirect hop's host BEFORE
+    issuing the request to it — not just after the fact on the final
+    response. The mock handler records every URL it's actually asked to
+    serve; if the internal target's path is ever hit, the guard failed to
+    stop the request itself, not merely its result."""
+    requested_paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        if request.url.path == "/redirect-me":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/secret"})
+        return httpx.Response(200, text="should never be reached")
+
+    import ipaddress
+
+    def fake_resolve(hostname: str) -> None:
+        # example.com resolves "publicly" for this test; the metadata IP
+        # literal is checked directly by ipaddress and correctly fails
+        # is_global regardless of this fake — this only needs to let the
+        # FIRST hop (example.com) through so the redirect is reached.
+        if hostname == "169.254.169.254":
+            ip = ipaddress.ip_address(hostname)
+            if not ip.is_global:
+                from app.core.url_fetch import UrlFetchError
+
+                raise UrlFetchError("That URL points to a non-public address and can't be fetched")
+
+    import app.core.url_fetch as url_fetch_module
+
+    original = url_fetch_module._resolve_and_check_public
+    url_fetch_module._resolve_and_check_public = fake_resolve
+    try:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with pytest.raises(UrlFetchError, match="non-public"):
+            await fetch_and_extract_text("https://example.com/redirect-me", http_client=client)
+        await client.aclose()
+    finally:
+        url_fetch_module._resolve_and_check_public = original
+
+    assert requested_paths == ["/redirect-me"]  # the /secret path was NEVER requested
