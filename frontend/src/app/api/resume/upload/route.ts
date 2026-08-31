@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:8000";
@@ -19,10 +19,19 @@ export async function POST(request: NextRequest) {
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
 
+  // Mirrors backendFetch's own X-Forwarded-For relay (lib/api.ts) — the
+  // browser never reaches the backend directly, so without this every
+  // upload appears to originate from the Next.js server's own IP,
+  // defeating the backend's per-IP rate limiting if/when this endpoint
+  // is ever rate-limited (slowapi get_ipaddr).
+  const incomingHeaders = await headers();
+  const forwardedFor = incomingHeaders.get("x-forwarded-for") ?? incomingHeaders.get("x-real-ip");
+
   const backendRes = await fetch(`${BACKEND_URL}/api/resume/upload`, {
     method: "POST",
     headers: {
       ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      ...(forwardedFor ? { "X-Forwarded-For": forwardedFor } : {}),
       "X-Requested-With": "career-intel-frontend",
     },
     body: formData,

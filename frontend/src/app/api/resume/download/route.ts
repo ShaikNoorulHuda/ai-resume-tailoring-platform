@@ -19,5 +19,12 @@ export async function GET() {
   const contentDisposition = backendRes.headers.get("content-disposition");
   if (contentType) nextRes.headers.set("Content-Type", contentType);
   if (contentDisposition) nextRes.headers.set("Content-Disposition", contentDisposition);
+  // Relay Set-Cookie too, same as every other backend-proxying route
+  // (proxyToBackend, upload/route.ts) — this endpoint doesn't rotate the
+  // session cookie today, but a GET route that silently drops it would
+  // be a latent bug the moment one does.
+  for (const setCookie of backendRes.headers.getSetCookie()) {
+    nextRes.headers.append("Set-Cookie", setCookie);
+  }
   return nextRes;
 }
