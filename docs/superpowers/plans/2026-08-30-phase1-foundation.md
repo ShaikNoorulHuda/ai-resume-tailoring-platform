@@ -4528,3 +4528,22 @@ git commit -m "feat(frontend): admin shell — role-guarded users list"
 - [ ] **Frontend:** from `frontend/`, run `npm run test` — expect 24+ tests passing, 0 failing.
 - [ ] **Frontend build:** from `frontend/`, run `npm run build` — expect a successful production build with no type errors.
 - [ ] **End-to-end manual walkthrough:** with both servers running, in a fresh browser profile: register → land on dashboard → complete career profile → see completeness % update on dashboard → change password → log out → log back in with new password → visit `/settings` and delete the account → confirm login now fails for that account. Separately, promote one account to ADMIN and confirm `/admin` is reachable only for it.
+
+---
+
+## Post-Phase-1 Follow-Ups (from the final whole-branch review)
+
+All 21 tasks were implemented and individually reviewed; a final whole-branch review (most capable model, full-system security trace) then found 4 Critical issues only visible across task boundaries — all four were fixed and verified live in commit `21e7db5` before Phase 1 was considered done: an unguarded `dev_reset_token` in `/forgot-password` (production account-takeover + email-enumeration oracle), a rate limiter keyed on the Next.js proxy's own IP instead of the real client's (collapsed into one global bucket for the whole platform), and no sign-out control anywhere in the frontend despite the backend/proxy/tests all existing.
+
+The same review found 8 Important and ~17 Minor issues explicitly scoped as follow-up work, not merge-blockers, for whichever spec/plan covers the next hardening pass or Phase 2:
+
+- **Refresh-token flow is unreachable from the frontend** — nothing ever calls `/api/auth/refresh`; sessions die at 15 minutes even though a valid 7-day refresh token exists. Needs: on a 401 from `/me`, attempt a refresh before redirecting to `/login`.
+- **`/reset-password` doesn't revoke existing sessions** the way `/change-password` was fixed to (Task 19) — the one flow whose entire purpose is recovering a compromised account leaves every other session alive.
+- **No `max_length` on Pydantic schemas** matching the actual column widths — SQLite ignores VARCHAR length so every test passes, but Postgres will 500. Needs a schema audit before any Postgres deploy.
+- **Email is case-sensitive** everywhere (`Alice@x.com` and `alice@x.com` are different accounts) — normalize to lowercase in the Pydantic schemas before every lookup/insert.
+- **`ENV` defaults to `"development"`** rather than `"production"` — a deploy that forgets to set it ships insecure (non-`secure`) cookies. Security defaults should fail closed.
+- **Argon2 used for O(n) unauthenticated token verification** on `/refresh`, `/logout`, `/reset-password` — an attacker sending garbage cookies forces N memory-hard hash operations per request with no rate limit on two of the three routes. Needs a fast (SHA-256) lookup hash alongside the argon2 one, plus a rate limit on `/reset-password`.
+- **Alembic migration is never exercised by any test** — `tests/conftest.py` builds schema via `Base.metadata.create_all`, so migration drift (including the already-known missing Postgres `DROP TYPE` on downgrade) is undetectable.
+- **Systemic test gaps**: no test asserts a single cookie attribute (`httponly`/`secure`/`samesite`/`path` are Global Constraints and entirely unverified); no automated end-to-end chain through the wired app; the 16 Vitest tests cover only pure zod schemas, nothing exercises `proxy.ts`/`api.ts`/`middleware.ts` directly.
+
+Minor items (naive-vs-aware datetime columns causing a timezone bug in `admin/page.tsx`'s date rendering, `deep-link redirect param` collected by middleware but ignored by `LoginForm`, unhandled `fetch` rejections across all four client forms, admin listing has no pagination, docs/README gaps, and more) are recorded in the full review output — regenerate by re-running the same review-package + reviewer prompt against this branch if a fresh copy is needed, or start the next spec from this list.
