@@ -587,6 +587,15 @@ def test_extract_personal_information_missing_when_nothing_found():
     assert provenance == "missing"
 
 
+def test_extract_personal_information_phone_does_not_false_positive_on_date_range():
+    # SAMPLE_RESUME's EDUCATION section contains "2016 - 2020" — a bare
+    # year range with the same digit-dash-digit shape as a plausible
+    # phone number. A too-loose phone regex will misidentify this as a
+    # phone number; the field must stay None instead.
+    info, _provenance = extract_personal_information(SAMPLE_RESUME, find_sections(SAMPLE_RESUME))
+    assert info["phone"] is None
+
+
 def test_extract_summary_explicit_when_section_present():
     sections = find_sections(SAMPLE_RESUME)
     summary, provenance = extract_summary(sections)
@@ -639,7 +648,13 @@ _SECTION_HEADERS: dict[str, list[str]] = {
 }
 
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-_PHONE_RE = re.compile(r"(\+?\d[\d\s().-]{7,}\d)")
+# Requires 3+ digit groups with phone-like grouping (not just "any
+# 8+ digit run with dashes/spaces") specifically so a bare year range
+# like "2016 - 2020" in an EDUCATION entry doesn't false-positive as a
+# phone number — an earlier, looser version of this regex did exactly
+# that. Real phone numbers (with or without a country code, area code,
+# or parens) still match.
+_PHONE_RE = re.compile(r"(\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4})")
 
 
 def find_sections(raw_text: str) -> dict[str, str]:
@@ -705,7 +720,7 @@ def extract_skills(sections: dict[str, str]) -> tuple[dict, Provenance]:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_structure_part1.py -v`
-Expected: PASS (9 passed)
+Expected: PASS (10 passed)
 
 - [ ] **Step 5: Commit**
 
