@@ -31,3 +31,48 @@ export type Profile = {
   work_authorization: string | null;
   completeness: number;
 };
+
+export type PersonalInformation = {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+};
+
+export type ExperienceEntry = {
+  title: string;
+  company: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  description: string | null;
+};
+
+export type EducationEntry = {
+  degree: string;
+  institution: string | null;
+  start_date: string | null;
+  end_date: string | null;
+};
+
+export type ResumeProfile = {
+  personal_information: PersonalInformation;
+  summary: string | null;
+  education: EducationEntry[];
+  experience: ExperienceEntry[];
+  projects: string[];
+  skills: Record<string, string[]>;
+  certifications: string[];
+  languages: string[];
+  achievements: string[];
+};
+
+export type FieldProvenance = Record<string, "explicit" | "inferred" | "missing"> | null;
+
+export type Resume = {
+  original_filename: string;
+  file_type: string;
+  file_size_bytes: number;
+  structured_profile: ResumeProfile;
+  field_provenance: FieldProvenance;
+  uploaded_at: string;
+  updated_at: string;
+};
