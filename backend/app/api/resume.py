@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -14,7 +16,15 @@ from app.schemas.resume import ResumeUpdate
 from app.services.resume_parser.extract_text import extract_text
 from app.services.resume_parser.structure import structure_resume
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+# Column is String(255) in app.models.resume.Resume.original_filename — this
+# leaves headroom for the "attachment; filename=..." escaping in
+# download_resume while keeping the value well under the column's cap, and
+# bounds how much of a client-supplied filename we'll ever store or log.
+MAX_FILENAME_LENGTH = 200
 
 
 def _serialize(resume: Resume) -> dict:
@@ -53,18 +63,25 @@ async def upload_resume(
         structured_profile, field_provenance = structure_resume(raw_text)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Resume parsing failed for user %s (file_type=%s): %s",
+            current_user.id,
+            file_type,
+            exc,
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Could not read this file — it may be corrupted or not a valid resume document",
         )
 
-    original_filename = file.filename or f"resume.{file_type}"
-    storage_path = storage.save(content, original_filename)
+    original_filename = (file.filename or f"resume.{file_type}")[:MAX_FILENAME_LENGTH]
+    storage_path = storage.save(content, file_type)
 
     existing = db.scalar(select(Resume).where(Resume.user_id == current_user.id))
+    old_storage_path = existing.storage_path if existing else None
     if existing:
-        storage.delete(existing.storage_path)
         existing.original_filename = original_filename
         existing.storage_path = storage_path
         existing.file_type = file_type
@@ -89,6 +106,8 @@ async def upload_resume(
 
     db.commit()
     db.refresh(resume)
+    if old_storage_path:
+        storage.delete(old_storage_path)
     return {"data": _serialize(resume), "error": None}
 
 
@@ -135,9 +154,10 @@ def delete_resume(
     if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
 
-    storage.delete(resume.storage_path)
+    storage_path = resume.storage_path
     db.delete(resume)
     db.commit()
+    storage.delete(storage_path)
     return {"data": {"deleted": True}, "error": None}
 
 
@@ -150,7 +170,13 @@ def download_resume(
     if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
 
-    content = storage.read(resume.storage_path)
+    try:
+        content = storage.read(resume.storage_path)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The stored resume file is no longer available — try re-uploading",
+        )
     # original_filename is the client-supplied name from upload time — never
     # trusted verbatim in a header value, same principle as the magic-byte
     # content sniffing in file_validation.py. Escaping backslash and double

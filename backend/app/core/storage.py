@@ -7,9 +7,11 @@ from app.config import settings
 
 class StorageProvider(ABC):
     @abstractmethod
-    def save(self, content: bytes, filename: str) -> str:
-        """Persists `content` and returns a storage_path that later
-        identifies it for read/delete."""
+    def save(self, content: bytes, extension: str) -> str:
+        """Persists `content` under a name using the given extension
+        (e.g. "pdf", no leading dot — caller must pass an already-validated
+        value, never anything derived from client-supplied filenames) and
+        returns a storage_path that later identifies it for read/delete."""
         raise NotImplementedError
 
     @abstractmethod
@@ -27,9 +29,8 @@ class LocalStorage(StorageProvider):
         self.base_dir = base_dir
         os.makedirs(self.base_dir, exist_ok=True)
 
-    def save(self, content: bytes, filename: str) -> str:
-        ext = os.path.splitext(filename)[1]
-        stored_name = f"{uuid.uuid4()}{ext}"
+    def save(self, content: bytes, extension: str) -> str:
+        stored_name = f"{uuid.uuid4()}.{extension}"
         path = os.path.join(self.base_dir, stored_name)
         with open(path, "wb") as f:
             f.write(content)

@@ -13,20 +13,20 @@ def local_storage():
 
 
 def test_save_and_read_roundtrip(local_storage):
-    path = local_storage.save(b"hello world", "resume.txt")
+    path = local_storage.save(b"hello world", "txt")
     assert local_storage.read(path) == b"hello world"
 
 
 def test_save_generates_unique_paths_for_same_filename(local_storage):
-    path_a = local_storage.save(b"content a", "resume.pdf")
-    path_b = local_storage.save(b"content b", "resume.pdf")
+    path_a = local_storage.save(b"content a", "pdf")
+    path_b = local_storage.save(b"content b", "pdf")
     assert path_a != path_b
     assert local_storage.read(path_a) == b"content a"
     assert local_storage.read(path_b) == b"content b"
 
 
 def test_delete_removes_file(local_storage):
-    path = local_storage.save(b"content", "resume.docx")
+    path = local_storage.save(b"content", "docx")
     local_storage.delete(path)
     with pytest.raises(FileNotFoundError):
         local_storage.read(path)
