@@ -5,12 +5,22 @@ import { backendFetch } from "@/lib/api";
 export async function GET() {
   const backendRes = await backendFetch("/api/resume/download");
 
+  // Relay Set-Cookie unconditionally, on the error path too — same as
+  // every other backend-proxying route (proxyToBackend, upload/route.ts).
+  // This endpoint doesn't rotate the session cookie today, but a route
+  // that only relays it on 2xx would be a latent bug the moment one does.
+  const setCookies = backendRes.headers.getSetCookie();
+
   if (!backendRes.ok) {
     const errorBody = await backendRes.text();
-    return new NextResponse(errorBody, {
+    const errorRes = new NextResponse(errorBody, {
       status: backendRes.status,
       headers: { "Content-Type": "application/json" },
     });
+    for (const setCookie of setCookies) {
+      errorRes.headers.append("Set-Cookie", setCookie);
+    }
+    return errorRes;
   }
 
   const buffer = await backendRes.arrayBuffer();
@@ -19,11 +29,7 @@ export async function GET() {
   const contentDisposition = backendRes.headers.get("content-disposition");
   if (contentType) nextRes.headers.set("Content-Type", contentType);
   if (contentDisposition) nextRes.headers.set("Content-Disposition", contentDisposition);
-  // Relay Set-Cookie too, same as every other backend-proxying route
-  // (proxyToBackend, upload/route.ts) — this endpoint doesn't rotate the
-  // session cookie today, but a GET route that silently drops it would
-  // be a latent bug the moment one does.
-  for (const setCookie of backendRes.headers.getSetCookie()) {
+  for (const setCookie of setCookies) {
     nextRes.headers.append("Set-Cookie", setCookie);
   }
   return nextRes;
