@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Lock, Mail, User } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -49,11 +50,19 @@ export function RegisterForm() {
           name="full_name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Full Name</FormLabel>
+              <FormLabel className="text-slate-300">Full Name</FormLabel>
               <FormControl>
-                <Input {...field} autoComplete="name" />
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Input
+                    {...field}
+                    autoComplete="name"
+                    placeholder="Jane Doe"
+                    className="h-10 border-white/10 bg-white/5 pl-9 text-white placeholder:text-slate-500 focus-visible:border-indigo-400/60 focus-visible:ring-indigo-500/40"
+                  />
+                </div>
               </FormControl>
-              <FormMessage />
+              <FormMessage className="text-rose-400" />
             </FormItem>
           )}
         />
@@ -62,11 +71,20 @@ export function RegisterForm() {
           name="email"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email</FormLabel>
+              <FormLabel className="text-slate-300">Email</FormLabel>
               <FormControl>
-                <Input {...field} type="email" autoComplete="email" />
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Input
+                    {...field}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    className="h-10 border-white/10 bg-white/5 pl-9 text-white placeholder:text-slate-500 focus-visible:border-indigo-400/60 focus-visible:ring-indigo-500/40"
+                  />
+                </div>
               </FormControl>
-              <FormMessage />
+              <FormMessage className="text-rose-400" />
             </FormItem>
           )}
         />
@@ -75,11 +93,20 @@ export function RegisterForm() {
           name="password"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Password</FormLabel>
+              <FormLabel className="text-slate-300">Password</FormLabel>
               <FormControl>
-                <Input {...field} type="password" autoComplete="new-password" />
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Input
+                    {...field}
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    className="h-10 border-white/10 bg-white/5 pl-9 text-white placeholder:text-slate-500 focus-visible:border-indigo-400/60 focus-visible:ring-indigo-500/40"
+                  />
+                </div>
               </FormControl>
-              <FormMessage />
+              <FormMessage className="text-rose-400" />
             </FormItem>
           )}
         />
@@ -88,16 +115,29 @@ export function RegisterForm() {
           name="confirm_password"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Confirm Password</FormLabel>
+              <FormLabel className="text-slate-300">Confirm Password</FormLabel>
               <FormControl>
-                <Input {...field} type="password" autoComplete="new-password" />
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Input
+                    {...field}
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    className="h-10 border-white/10 bg-white/5 pl-9 text-white placeholder:text-slate-500 focus-visible:border-indigo-400/60 focus-visible:ring-indigo-500/40"
+                  />
+                </div>
               </FormControl>
-              <FormMessage />
+              <FormMessage className="text-rose-400" />
             </FormItem>
           )}
         />
-        {serverError && <p className="text-sm text-destructive">{serverError}</p>}
-        <Button type="submit" disabled={submitting}>
+        {serverError && <p className="text-sm text-rose-400">{serverError}</p>}
+        <Button
+          type="submit"
+          disabled={submitting}
+          className="h-10 w-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-600 hover:to-violet-700"
+        >
           {submitting ? "Creating account..." : "Create account"}
         </Button>
       </form>
