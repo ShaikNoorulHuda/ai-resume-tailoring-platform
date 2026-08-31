@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 import type { ApiEnvelope } from "@/lib/types";
 
@@ -24,6 +24,15 @@ export async function backendFetch(
   const requestHeaders: Record<string, string> = { "Content-Type": "application/json" };
   if (cookieHeader) requestHeaders["Cookie"] = cookieHeader;
   if (init.csrf) requestHeaders["X-Requested-With"] = "career-intel-frontend";
+
+  // The browser never calls the backend directly — every request comes
+  // through this proxy, so the TCP peer address the backend sees is
+  // always this Next.js server's own address. Forward the real client
+  // IP along so the backend's per-IP rate limiting (slowapi get_ipaddr)
+  // has something to key on.
+  const incomingHeaders = await headers();
+  const forwardedFor = incomingHeaders.get("x-forwarded-for") ?? incomingHeaders.get("x-real-ip");
+  if (forwardedFor) requestHeaders["X-Forwarded-For"] = forwardedFor;
 
   return fetch(`${BACKEND_URL}${path}`, {
     method: init.method ?? "GET",

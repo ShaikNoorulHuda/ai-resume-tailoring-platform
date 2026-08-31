@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { User } from "@/lib/types";
@@ -23,6 +25,18 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Sidebar({ user }: { user: User }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.push("/login");
+      router.refresh();
+    }
+  }
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -61,6 +75,15 @@ export function Sidebar({ user }: { user: User }) {
             Admin Portal
           </Link>
         )}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={handleLogout}
+          disabled={loggingOut}
+          className="mt-auto justify-start"
+        >
+          {loggingOut ? "Signing out..." : "Sign out"}
+        </Button>
       </aside>
     </TooltipProvider>
   );

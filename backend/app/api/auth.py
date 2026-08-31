@@ -158,11 +158,15 @@ def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Sessio
     # Dev-mode stand-in: no email provider is wired yet (see design spec
     # section 4). Returning the raw token directly keeps the reset flow
     # testable end-to-end; swapping in real email delivery later only
-    # changes this one branch, not the token/endpoint contract.
-    return {
-        "data": {"message": "If that email exists, a reset link was generated.", "dev_reset_token": raw},
-        "error": None,
-    }
+    # changes this one branch, not the token/endpoint contract. This must
+    # never leak outside development: doing so would let anyone reset any
+    # account's password by knowing their email, and would also make the
+    # response body an account-enumeration oracle (an extra key present
+    # only for known emails).
+    data = {"message": "If that email exists, a reset link was generated."}
+    if settings.ENV == "development":
+        data["dev_reset_token"] = raw
+    return {"data": data, "error": None}
 
 
 @router.post("/reset-password")
