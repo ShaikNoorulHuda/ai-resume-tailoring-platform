@@ -2,6 +2,7 @@ from io import BytesIO
 
 from docx import Document
 from fastapi import HTTPException, status
+from pypdf import PdfReader
 
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB
 
@@ -14,6 +15,16 @@ def detect_file_type(content: bytes) -> str | None:
     the client-supplied filename or MIME type, both fully attacker-
     controlled and never consulted here."""
     if content.startswith(_PDF_MAGIC):
+        # The magic prefix alone doesn't guarantee a well-formed PDF —
+        # confirm it's actually parseable, symmetric with the DOCX check
+        # below. Without this, a "%PDF-"-prefixed but corrupted payload
+        # would pass validation here and then crash uncaught later, in
+        # extract_text_from_pdf (pypdf.errors.PdfStreamError).
+        try:
+            reader = PdfReader(BytesIO(content))
+            len(reader.pages)
+        except Exception:
+            return None
         return "pdf"
 
     if content.startswith(_ZIP_MAGIC):

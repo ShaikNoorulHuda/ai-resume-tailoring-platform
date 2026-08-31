@@ -41,6 +41,14 @@ def test_detect_file_type_returns_none_for_corrupted_zip():
     assert detect_file_type(b"PK\x03\x04garbage-not-a-real-zip") is None
 
 
+def test_detect_file_type_returns_none_for_corrupted_pdf():
+    # "%PDF-" magic prefix but not a real PDF structure underneath —
+    # symmetric with the corrupted-zip case above. Without structural
+    # validation, this would pass detection here and only fail later,
+    # uncaught, inside extract_text_from_pdf.
+    assert detect_file_type(b"%PDF-1.4 garbage-not-a-real-pdf-structure") is None
+
+
 def test_detect_file_type_returns_none_for_binary_garbage():
     assert detect_file_type(bytes(range(256))) is None
 
