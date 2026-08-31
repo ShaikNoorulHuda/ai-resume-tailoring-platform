@@ -1860,6 +1860,7 @@ def test_download_returns_original_file_content(client_and_users):
     resp = client.get("/api/resume/download")
     assert resp.status_code == 200
     assert resp.content == b"A's resume file content"
+    assert resp.headers["content-type"].startswith("text/plain")
     assert "a_resume.txt" in resp.headers["content-disposition"]
 
 
@@ -1868,6 +1869,42 @@ def test_download_404s_for_user_with_no_resume(client_and_users):
     client.cookies.set("access_token", create_access_token(user_b.id))
     resp = client.get("/api/resume/download")
     assert resp.status_code == 404
+
+
+def test_download_escapes_quotes_in_filename(db_session, tmp_path):
+    # original_filename is client-supplied at upload time — a filename
+    # containing a double quote must not break out of the
+    # Content-Disposition header's filename="..." parameter.
+    user = User(
+        id=str(uuid.uuid4()), email="quote@example.com", password_hash="x", full_name="Q", role=UserRole.USER
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    stored_path = os.path.join(str(tmp_path), "quote-stored.txt")
+    with open(stored_path, "wb") as f:
+        f.write(b"content")
+
+    resume = Resume(
+        user_id=user.id,
+        original_filename='evil".txt',
+        storage_path="quote-stored.txt",
+        file_type="txt",
+        file_size_bytes=7,
+    )
+    db_session.add(resume)
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(resume_router, prefix="/api/resume")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_storage] = lambda: LocalStorage(str(tmp_path))
+    client = TestClient(app)
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    resp = client.get("/api/resume/download")
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"] == 'attachment; filename="evil\\".txt"'
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -1919,10 +1956,16 @@ def download_resume(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
 
     content = storage.read(resume.storage_path)
+    # original_filename is the client-supplied name from upload time — never
+    # trusted verbatim in a header value, same principle as the magic-byte
+    # content sniffing in file_validation.py. Escaping backslash and double
+    # quote (RFC 2616 quoted-string rules) prevents a crafted filename from
+    # breaking out of the filename="..." parameter.
+    safe_filename = resume.original_filename.replace("\\", "\\\\").replace('"', '\\"')
     return Response(
         content=content,
         media_type=_CONTENT_TYPES.get(resume.file_type, "application/octet-stream"),
-        headers={"Content-Disposition": f'attachment; filename="{resume.original_filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
 ```
 
@@ -1931,7 +1974,7 @@ Ownership: both routes read `current_user.resume` only — there is no id or pat
 - [ ] **Step 4: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_resume_delete_download.py -v`
-Expected: PASS (5 passed)
+Expected: PASS (6 passed)
 
 - [ ] **Step 5: Commit**
 
