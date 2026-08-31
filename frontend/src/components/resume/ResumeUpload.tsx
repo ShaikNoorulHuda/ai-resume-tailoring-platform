@@ -27,9 +27,15 @@ export function ResumeUpload() {
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch("/api/resume/upload", { method: "POST", body: formData });
-      const body = await res.json();
       if (!res.ok) {
-        setError(body.error?.message ?? "Upload failed");
+        let message = "Upload failed";
+        try {
+          const body = await res.json();
+          message = body.error?.message ?? message;
+        } catch {
+          // non-JSON error body — fall back to the generic message
+        }
+        setError(message);
         return;
       }
       router.refresh();

@@ -17,6 +17,7 @@ export async function GET() {
       status: backendRes.status,
       headers: { "Content-Type": "application/json" },
     });
+    errorRes.headers.set("Cache-Control", "no-store");
     for (const setCookie of setCookies) {
       errorRes.headers.append("Set-Cookie", setCookie);
     }
@@ -29,6 +30,7 @@ export async function GET() {
   const contentDisposition = backendRes.headers.get("content-disposition");
   if (contentType) nextRes.headers.set("Content-Type", contentType);
   if (contentDisposition) nextRes.headers.set("Content-Disposition", contentDisposition);
+  nextRes.headers.set("Cache-Control", "no-store");
   for (const setCookie of setCookies) {
     nextRes.headers.append("Set-Cookie", setCookie);
   }
