@@ -53,6 +53,16 @@ def test_extract_experience_missing_when_no_section():
     assert provenance == "missing"
 
 
+def test_extract_experience_company_is_none_when_no_dedicated_company_line():
+    # A 2-line entry (title, then dates directly — no separate company
+    # line, a common real layout) must report company as None, not the
+    # date range text itself.
+    sections = find_sections("EXPERIENCE\nSenior Engineer\nJan 2020 - Present\n")
+    entries, _provenance = extract_experience(sections)
+    assert entries[0]["company"] is None
+    assert entries[0]["start_date"] == "Jan 2020"
+
+
 def test_extract_education_parses_degree_institution_dates():
     sections = find_sections(SAMPLE_RESUME)
     entries, provenance = extract_education(sections)
