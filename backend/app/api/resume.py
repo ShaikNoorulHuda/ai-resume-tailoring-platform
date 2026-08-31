@@ -151,8 +151,14 @@ def download_resume(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
 
     content = storage.read(resume.storage_path)
+    # original_filename is the client-supplied name from upload time — never
+    # trusted verbatim in a header value, same principle as the magic-byte
+    # content sniffing in file_validation.py. Escaping backslash and double
+    # quote (RFC 2616 quoted-string rules) prevents a crafted filename from
+    # breaking out of the filename="..." parameter.
+    safe_filename = resume.original_filename.replace("\\", "\\\\").replace('"', '\\"')
     return Response(
         content=content,
         media_type=_CONTENT_TYPES.get(resume.file_type, "application/octet-stream"),
-        headers={"Content-Disposition": f'attachment; filename="{resume.original_filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
