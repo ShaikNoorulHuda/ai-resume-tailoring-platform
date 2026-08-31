@@ -79,3 +79,125 @@ def extract_skills(sections: dict[str, str]) -> tuple[dict, Provenance]:
     items = [item for item in items if item]
     empty["tools"] = items
     return empty, "inferred"
+
+
+_DATE_RANGE_RE = re.compile(
+    r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4})"
+    r"\s*(?:-|–|to)\s*"
+    r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4}|Present|Current)",
+    re.IGNORECASE,
+)
+
+
+def _split_into_entries(block: str) -> list[str]:
+    """Splits a multi-line section block (experience/education) into
+    entries on blank-line boundaries. If there are no blank lines, the
+    whole block is treated as a single entry — guessing a per-line split
+    wrong (e.g. splitting one role's title/company/dates/description
+    into four bogus entries) is worse than under-splitting; the editor
+    is where the user corrects this."""
+    parts = [p.strip() for p in re.split(r"\n\s*\n", block) if p.strip()]
+    return parts if parts else [block.strip()]
+
+
+def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance]:
+    block = sections.get("experience")
+    if not block:
+        return [], "missing"
+
+    entries = []
+    for entry_text in _split_into_entries(block):
+        date_match = _DATE_RANGE_RE.search(entry_text)
+        lines = [l.strip() for l in entry_text.splitlines() if l.strip()]
+
+        # Description is everything after the line the date range was
+        # found on (typical layout: title, company, dates, description...).
+        # If no date range was found at all, fall back to "everything
+        # after title + company".
+        date_line_index = None
+        if date_match:
+            for idx, line in enumerate(lines):
+                if date_match.group(0) in line:
+                    date_line_index = idx
+                    break
+        description_lines = lines[date_line_index + 1 :] if date_line_index is not None else lines[2:]
+
+        entries.append(
+            {
+                "title": lines[0] if lines else entry_text,
+                "company": lines[1] if len(lines) > 1 else None,
+                "start_date": date_match.group(1) if date_match else None,
+                "end_date": date_match.group(2) if date_match else None,
+                "description": "\n".join(description_lines) if description_lines else None,
+            }
+        )
+    return entries, "explicit"
+
+
+def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]:
+    block = sections.get("education")
+    if not block:
+        return [], "missing"
+
+    entries = []
+    for entry_text in _split_into_entries(block):
+        date_match = _DATE_RANGE_RE.search(entry_text)
+        lines = [l.strip() for l in entry_text.splitlines() if l.strip()]
+        entries.append(
+            {
+                "degree": lines[0] if lines else entry_text,
+                "institution": lines[1] if len(lines) > 1 else None,
+                "start_date": date_match.group(1) if date_match else None,
+                "end_date": date_match.group(2) if date_match else None,
+            }
+        )
+    return entries, "explicit"
+
+
+def extract_simple_list_section(sections: dict[str, str], key: str) -> tuple[list[str], Provenance]:
+    """For projects/certifications/languages/achievements: one entry per
+    line — these sections are typically short one-liners per item,
+    unlike experience/education's multi-line entries."""
+    block = sections.get(key)
+    if not block:
+        return [], "missing"
+    items = [line.strip(" \t-•*") for line in block.splitlines() if line.strip(" \t-•*")]
+    return items, "explicit"
+
+
+def structure_resume(raw_text: str) -> tuple[dict, dict]:
+    sections = find_sections(raw_text)
+
+    personal_information, personal_provenance = extract_personal_information(raw_text, sections)
+    summary, summary_provenance = extract_summary(sections)
+    skills, skills_provenance = extract_skills(sections)
+    experience, experience_provenance = extract_experience(sections)
+    education, education_provenance = extract_education(sections)
+    projects, projects_provenance = extract_simple_list_section(sections, "projects")
+    certifications, certifications_provenance = extract_simple_list_section(sections, "certifications")
+    languages, languages_provenance = extract_simple_list_section(sections, "languages")
+    achievements, achievements_provenance = extract_simple_list_section(sections, "achievements")
+
+    structured_profile = {
+        "personal_information": personal_information,
+        "summary": summary,
+        "education": education,
+        "experience": experience,
+        "projects": projects,
+        "skills": skills,
+        "certifications": certifications,
+        "languages": languages,
+        "achievements": achievements,
+    }
+    field_provenance = {
+        "personal_information": personal_provenance,
+        "summary": summary_provenance,
+        "education": education_provenance,
+        "experience": experience_provenance,
+        "projects": projects_provenance,
+        "skills": skills_provenance,
+        "certifications": certifications_provenance,
+        "languages": languages_provenance,
+        "achievements": achievements_provenance,
+    }
+    return structured_profile, field_provenance
