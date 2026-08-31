@@ -1,6 +1,6 @@
 import { DashboardContent } from "@/components/dashboard/DashboardContent";
 import { serverGet } from "@/lib/api";
-import type { User } from "@/lib/types";
+import type { Resume, User } from "@/lib/types";
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -14,9 +14,11 @@ export default async function DashboardPage() {
   const user = body.data;
   const firstName = user?.full_name.split(" ")[0] ?? "there";
 
+  const { body: resumeBody } = await serverGet<Resume>("/api/resume");
+
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
-      <DashboardContent user={user} greeting={greeting()} firstName={firstName} />
+      <DashboardContent user={user} greeting={greeting()} firstName={firstName} resume={resumeBody.data} />
     </main>
   );
 }

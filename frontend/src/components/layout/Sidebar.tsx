@@ -27,7 +27,7 @@ type NavItem = { label: string; href: string; enabled: boolean; icon: LucideIcon
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", enabled: true, icon: LayoutDashboard },
-  { label: "My Resume", href: "/resume", enabled: false, icon: FileText },
+  { label: "My Resume", href: "/resume", enabled: true, icon: FileText },
   { label: "Career Profile", href: "/profile", enabled: true, icon: UserIcon },
   { label: "Find Jobs", href: "/jobs", enabled: false, icon: Search },
   { label: "Saved Jobs", href: "/saved-jobs", enabled: false, icon: Bookmark },

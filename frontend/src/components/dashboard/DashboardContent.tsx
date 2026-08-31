@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { User } from "@/lib/types";
+import type { Resume, User } from "@/lib/types";
 
 const cardMotion = {
   initial: { opacity: 0, y: 12 },
@@ -17,10 +17,12 @@ export function DashboardContent({
   user,
   greeting,
   firstName,
+  resume,
 }: {
   user: User | null;
   greeting: string;
   firstName: string;
+  resume: Resume | null;
 }) {
   const completeness = user?.profile_completeness ?? 0;
 
@@ -65,7 +67,16 @@ export function DashboardContent({
               </div>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-muted-foreground">No resume uploaded yet</p>
+              {resume ? (
+                <>
+                  <p className="truncate text-sm font-medium">{resume.original_filename}</p>
+                  <p className="text-sm text-muted-foreground">
+                    Updated {new Date(resume.updated_at).toLocaleDateString()}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">No resume uploaded yet</p>
+              )}
             </CardContent>
           </Card>
         </motion.div>
@@ -100,8 +111,8 @@ export function DashboardContent({
           <Button asChild>
             <Link href="/profile">Complete Career Profile</Link>
           </Button>
-          <Button variant="outline" disabled title="Coming soon">
-            Upload Resume
+          <Button asChild variant="outline">
+            <Link href="/resume">Upload Resume</Link>
           </Button>
           <Button variant="outline" disabled title="Coming soon">
             Find Matching Jobs
