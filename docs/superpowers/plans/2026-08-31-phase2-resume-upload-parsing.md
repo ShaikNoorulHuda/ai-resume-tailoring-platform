@@ -806,6 +806,16 @@ def test_extract_experience_missing_when_no_section():
     assert provenance == "missing"
 
 
+def test_extract_experience_company_is_none_when_no_dedicated_company_line():
+    # A 2-line entry (title, then dates directly — no separate company
+    # line, a common real layout) must report company as None, not the
+    # date range text itself.
+    sections = find_sections("EXPERIENCE\nSenior Engineer\nJan 2020 - Present\n")
+    entries, _provenance = extract_experience(sections)
+    assert entries[0]["company"] is None
+    assert entries[0]["start_date"] == "Jan 2020"
+
+
 def test_extract_education_parses_degree_institution_dates():
     sections = find_sections(SAMPLE_RESUME)
     entries, provenance = extract_education(sections)
@@ -881,6 +891,16 @@ Provenance = Literal["explicit", "inferred", "missing"]
 Append these functions at the end of the file:
 
 ```python
+# Known limitation, accepted rather than fixed here: this pattern's
+# `\s*` separators match across newlines, so a date range physically
+# wrapped onto two lines (e.g. a dash on its own line) matches as one
+# `date_match` whose text isn't fully contained in any single stripped
+# line — the description-extraction code below then falls through to
+# its "no date line found" fallback and can prepend the date-range text
+# to the description. Rare layout, and the result is still just messy
+# text in an editable field (not corrupted structured data or a wrong
+# provenance claim) — a real fix needs multi-line-aware matching, left
+# for a later hardening pass rather than this task.
 _DATE_RANGE_RE = re.compile(
     r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4})"
     r"\s*(?:-|–|to)\s*"
@@ -922,10 +942,19 @@ def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance
                     break
         description_lines = lines[date_line_index + 1 :] if date_line_index is not None else lines[2:]
 
+        # Only treat lines[1] as the company if it's genuinely a separate
+        # line from the dates — a 2-line entry (title, then dates, no
+        # dedicated company line — a common real layout) must not fall
+        # back to reporting the date range itself as the company name.
+        # Missing-and-honest (None) beats confidently-wrong here, per the
+        # platform's anti-hallucination stance: an "explicit" field with
+        # garbled content is worse than a "missing" one the user fills in.
+        company = lines[1] if len(lines) > 1 and date_line_index != 1 else None
+
         entries.append(
             {
                 "title": lines[0] if lines else entry_text,
-                "company": lines[1] if len(lines) > 1 else None,
+                "company": company,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
                 "description": "\n".join(description_lines) if description_lines else None,
@@ -943,10 +972,20 @@ def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]
     for entry_text in _split_into_entries(block):
         date_match = _DATE_RANGE_RE.search(entry_text)
         lines = [l.strip() for l in entry_text.splitlines() if l.strip()]
+
+        date_line_index = None
+        if date_match:
+            for idx, line in enumerate(lines):
+                if date_match.group(0) in line:
+                    date_line_index = idx
+                    break
+        # Same reasoning as extract_experience's company field above.
+        institution = lines[1] if len(lines) > 1 and date_line_index != 1 else None
+
         entries.append(
             {
                 "degree": lines[0] if lines else entry_text,
-                "institution": lines[1] if len(lines) > 1 else None,
+                "institution": institution,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
             }
@@ -1006,7 +1045,7 @@ def structure_resume(raw_text: str) -> tuple[dict, dict]:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_structure_part2.py -v`
-Expected: PASS (7 passed)
+Expected: PASS (8 passed)
 
 - [ ] **Step 5: Run the full backend suite**
 
