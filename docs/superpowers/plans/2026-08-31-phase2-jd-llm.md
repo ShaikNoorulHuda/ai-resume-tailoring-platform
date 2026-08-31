@@ -275,6 +275,50 @@ async def test_fetch_and_extract_text_raises_on_oversized_response(monkeypatch):
     with pytest.raises(UrlFetchError, match="too large"):
         await fetch_and_extract_text("https://example.com/huge", http_client=client)
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fetch_and_extract_text_rejects_redirect_to_private_address_without_requesting_it():
+    """Proves the SSRF guard validates each redirect hop's host BEFORE
+    issuing the request to it — not just after the fact on the final
+    response. The mock handler records every URL it's actually asked to
+    serve; if the internal target's path is ever hit, the guard failed to
+    stop the request itself, not merely its result."""
+    requested_paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        if request.url.path == "/redirect-me":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/secret"})
+        return httpx.Response(200, text="should never be reached")
+
+    import ipaddress
+
+    def fake_resolve(hostname: str) -> None:
+        # example.com resolves "publicly" for this test; the metadata IP
+        # literal is checked directly by ipaddress and correctly fails
+        # is_global regardless of this fake — this only needs to let the
+        # FIRST hop (example.com) through so the redirect is reached.
+        if hostname == "169.254.169.254":
+            ip = ipaddress.ip_address(hostname)
+            if not ip.is_global:
+                from app.core.url_fetch import UrlFetchError
+
+                raise UrlFetchError("That URL points to a non-public address and can't be fetched")
+
+    import app.core.url_fetch as url_fetch_module
+
+    original = url_fetch_module._resolve_and_check_public
+    url_fetch_module._resolve_and_check_public = fake_resolve
+    try:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with pytest.raises(UrlFetchError, match="non-public"):
+            await fetch_and_extract_text("https://example.com/redirect-me", http_client=client)
+        await client.aclose()
+    finally:
+        url_fetch_module._resolve_and_check_public = original
+
+    assert requested_paths == ["/redirect-me"]  # the /secret path was NEVER requested
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -335,29 +379,54 @@ async def fetch_and_extract_text(
     """Fetches `url` (SSRF-guarded) and returns (extracted_text, page_title).
     Raises UrlFetchError on any failure. `http_client` is injectable for
     tests (via httpx.MockTransport) — production callers omit it and get a
-    real client with redirect-following and a hard timeout."""
+    real client with a hard timeout.
+
+    Redirects are followed MANUALLY, one hop at a time, with
+    `follow_redirects=False` on every request — httpx's own
+    `follow_redirects=True` performs every hop's request internally
+    before ever returning control to this function, so validating only
+    the FINAL response's host (after the fact) doesn't stop the request
+    to an internal hop from having already been made; it only stops the
+    body from being used. Validating each `Location` target BEFORE
+    following it is what actually prevents the outbound request to a
+    private/internal address, not just the data it would return.
+    """
     _validate_url(url)
 
-    client = http_client or httpx.AsyncClient(
-        follow_redirects=True, max_redirects=MAX_REDIRECTS, timeout=FETCH_TIMEOUT_SECONDS
-    )
+    client = http_client or httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS)
     owns_client = http_client is None
     try:
-        try:
-            response = await client.get(url)
-        except httpx.HTTPError as exc:
-            raise UrlFetchError(f"Could not fetch that URL: {exc}")
+        current_url = url
+        redirects_followed = 0
+        while True:
+            try:
+                response = await client.get(current_url, follow_redirects=False)
+            except httpx.HTTPError as exc:
+                raise UrlFetchError(f"Could not fetch that URL: {exc}")
 
-        # Re-validate the FINAL url's host after redirects — a redirect
-        # chain can land on a private address even when the original host
-        # was public.
-        final_host = urlparse(str(response.url)).hostname
-        if final_host:
-            _resolve_and_check_public(final_host)
+            if response.is_redirect:
+                redirects_followed += 1
+                if redirects_followed > MAX_REDIRECTS:
+                    raise UrlFetchError("Too many redirects")
+                location = response.headers.get("location")
+                if not location:
+                    raise UrlFetchError("Received a redirect with no destination")
+                current_url = str(httpx.URL(current_url).join(location))
+                _validate_url(current_url)  # scheme + resolve-and-check BEFORE the next hop is requested
+                continue
+            break
 
         if response.status_code >= 400:
             raise UrlFetchError(f"That URL returned an error ({response.status_code})")
 
+        # NOTE (accepted, not fixed this task): the response body is fully
+        # buffered by httpx before this length check runs, so a slow/huge
+        # response still costs the memory to download before being
+        # rejected — a true fix needs a streaming read (`client.stream`)
+        # that aborts once MAX_RESPONSE_BYTES is exceeded. Deferred: this
+        # is an authenticated, per-user feature, not an anonymous public
+        # endpoint, and the existing global rate limits bound how often
+        # any one user can trigger it.
         if len(response.content) > MAX_RESPONSE_BYTES:
             raise UrlFetchError("That page is too large to import")
 
@@ -375,12 +444,12 @@ async def fetch_and_extract_text(
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `pytest tests/test_url_fetch.py -v`
-Expected: PASS (8/8).
+Expected: PASS (9/9).
 
 - [ ] **Step 5: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 119 passed, 1 skipped, 0 failed.
+Expected: 120 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 6: Commit**
 
@@ -533,7 +602,7 @@ Rename that file to `backend/migrations/versions/0003_job_descriptions.py`.
 - [ ] **Step 8: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 121 passed, 1 skipped, 0 failed.
+Expected: 122 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 9: Commit**
 
@@ -622,7 +691,7 @@ Expected: PASS (5/5).
 - [ ] **Step 5: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 126 passed, 1 skipped, 0 failed.
+Expected: 127 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 6: Commit**
 
@@ -847,7 +916,7 @@ Expected: PASS (8/8).
 - [ ] **Step 5: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 134 passed, 1 skipped, 0 failed.
+Expected: 135 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 6: Commit**
 
@@ -1041,7 +1110,7 @@ Expected: PASS (8/8).
 - [ ] **Step 5: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 142 passed, 1 skipped, 0 failed.
+Expected: 143 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 6: Commit**
 
@@ -1099,7 +1168,7 @@ Expected: PASS.
 - [ ] **Step 5: Run the full backend suite**
 
 Run: `pytest -v` (from `backend/`)
-Expected: 143 passed, 1 skipped, 0 failed.
+Expected: 144 passed, 1 skipped, 0 failed.
 
 - [ ] **Step 6: Manual smoke test**
 
@@ -1526,7 +1595,7 @@ git commit -m "feat(frontend): wire Job Descriptions into the Sidebar"
 
 ## Final Verification
 
-- [ ] **Backend:** from `backend/`, run `pytest -v` — expect 143 passed, 1 skipped, 0 failed (the skip is the no-API-key LLM test; if a real key is present in this environment it should PASS instead of skip — either outcome is fine, a FAIL is not).
+- [ ] **Backend:** from `backend/`, run `pytest -v` — expect 144 passed, 1 skipped, 0 failed (the skip is the no-API-key LLM test; if a real key is present in this environment it should PASS instead of skip — either outcome is fine, a FAIL is not).
 - [ ] **Frontend:** from `frontend/`, run `npm run test` — expect all pre-existing 27 tests still passing (this spec adds no new frontend unit tests — the new surfaces are pages/components verified manually and proxy routes with no pure-function logic to unit test).
 - [ ] **Frontend build:** from `frontend/`, run `npm run build` — expect a successful production build with no type errors.
 - [ ] **End-to-end manual walkthrough:** with both servers running, in a fresh browser profile: log in → visit `/job-descriptions` → paste a JD, confirm it saves and appears in the list → click in, confirm full text → delete it, confirm it's gone → paste-fetch a real job URL, confirm it saves with the page title as the default title → attempt `http://169.254.169.254/` and confirm a clean 400-shaped error, not a crash.
