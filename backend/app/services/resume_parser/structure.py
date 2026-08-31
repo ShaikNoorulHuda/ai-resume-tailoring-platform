@@ -15,7 +15,10 @@ _SECTION_HEADERS: dict[str, list[str]] = {
 }
 
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-_PHONE_RE = re.compile(r"(\+?\d[\d\s().-]{7,}\d)")
+# Requires phone-like structure (country/area/prefix/line-number digit groups)
+# rather than "any long run of digits/spaces/dashes/parens" — the looser form
+# false-positived on bare date ranges like "2016 - 2020" in an EDUCATION section.
+_PHONE_RE = re.compile(r"(\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4})")
 
 
 def find_sections(raw_text: str) -> dict[str, str]:

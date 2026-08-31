@@ -59,6 +59,15 @@ def test_extract_personal_information_missing_when_nothing_found():
     assert provenance == "missing"
 
 
+def test_extract_personal_information_phone_does_not_false_positive_on_date_range():
+    # SAMPLE_RESUME's EDUCATION section contains "2016 - 2020" — a bare
+    # year range with the same digit-dash-digit shape as a plausible
+    # phone number. A too-loose phone regex will misidentify this as a
+    # phone number; the field must stay None instead.
+    info, _provenance = extract_personal_information(SAMPLE_RESUME, find_sections(SAMPLE_RESUME))
+    assert info["phone"] is None
+
+
 def test_extract_summary_explicit_when_section_present():
     sections = find_sections(SAMPLE_RESUME)
     summary, provenance = extract_summary(sections)
