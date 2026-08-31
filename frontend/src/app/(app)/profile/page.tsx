@@ -28,7 +28,15 @@ export default async function ProfilePage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="mb-2 text-2xl font-semibold">Career Profile</h1>
-      <p className="mb-8 text-sm text-muted-foreground">{profile.completeness}% complete</p>
+      <div className="mb-8 flex items-center gap-3">
+        <p className="text-sm text-muted-foreground">{profile.completeness}% complete</p>
+        <div className="h-1.5 w-32 overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary transition-[width] duration-500"
+            style={{ width: `${Math.min(100, Math.max(0, profile.completeness))}%` }}
+          />
+        </div>
+      </div>
       <ProfileForm profile={profile} />
     </main>
   );

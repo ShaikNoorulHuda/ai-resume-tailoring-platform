@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { AlertCircle, Briefcase, CheckCircle2, Compass, Sparkles, User as UserIcon } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -37,6 +38,28 @@ function Field({
   );
 }
 
+function SectionHeading({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex items-center gap-2.5 border-b border-border/60 pb-3">
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <Icon className="size-4" />
+      </div>
+      <div>
+        <h2 className="text-base font-medium leading-tight">{title}</h2>
+        {description && <p className="text-xs text-muted-foreground">{description}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function ProfileForm({ profile }: { profile: Profile }) {
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
@@ -60,18 +83,18 @@ export function ProfileForm({ profile }: { profile: Profile }) {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-10">
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-medium">Personal</h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-12">
+      <section className="flex flex-col gap-5">
+        <SectionHeading icon={UserIcon} title="Personal" />
+        <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
           <Field name="phone" label="Phone" register={register} error={errors.phone?.message} />
           <Field name="location" label="Location" register={register} error={errors.location?.message} />
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-medium">Professional</h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section className="flex flex-col gap-5">
+        <SectionHeading icon={Briefcase} title="Professional" />
+        <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
           <Field name="current_role" label="Current role" register={register} error={errors.current_role?.message} />
           <Field
             name="years_experience"
@@ -96,10 +119,9 @@ export function ProfileForm({ profile }: { profile: Profile }) {
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-medium">Skills</h2>
-        <p className="text-sm text-muted-foreground">Comma-separated, grouped by category.</p>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section className="flex flex-col gap-5">
+        <SectionHeading icon={Sparkles} title="Skills" description="Comma-separated, grouped by category." />
+        <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
           <Field name="skills_programming" label="Programming" register={register} error={errors.skills_programming?.message} />
           <Field name="skills_data" label="Data" register={register} error={errors.skills_data?.message} />
           <Field name="skills_cloud" label="Cloud" register={register} error={errors.skills_cloud?.message} />
@@ -109,9 +131,9 @@ export function ProfileForm({ profile }: { profile: Profile }) {
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-medium">Preferences</h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section className="flex flex-col gap-5">
+        <SectionHeading icon={Compass} title="Preferences" />
+        <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
           <Field
             name="preferred_countries"
             label="Preferred countries"
@@ -158,12 +180,22 @@ export function ProfileForm({ profile }: { profile: Profile }) {
         </div>
       </section>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 border-t border-border/60 pt-6">
         <Button type="submit" disabled={status === "saving"}>
           {status === "saving" ? "Saving..." : "Save profile"}
         </Button>
-        {status === "saved" && <p className="text-sm text-muted-foreground">Saved.</p>}
-        {status === "error" && <p className="text-sm text-destructive">Couldn&apos;t save — try again.</p>}
+        {status === "saved" && (
+          <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="size-4" />
+            Saved.
+          </p>
+        )}
+        {status === "error" && (
+          <p className="flex items-center gap-1.5 text-sm font-medium text-destructive">
+            <AlertCircle className="size-4" />
+            Couldn&apos;t save — try again.
+          </p>
+        )}
       </div>
     </form>
   );
