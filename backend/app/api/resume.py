@@ -9,6 +9,7 @@ from app.core.timeutil import utcnow
 from app.database import get_db
 from app.models.resume import Resume
 from app.models.user import User
+from app.schemas.resume import ResumeUpdate
 from app.services.resume_parser.extract_text import extract_text
 from app.services.resume_parser.structure import structure_resume
 
@@ -85,6 +86,32 @@ async def upload_resume(
         )
         db.add(resume)
 
+    db.commit()
+    db.refresh(resume)
+    return {"data": _serialize(resume), "error": None}
+
+
+@router.get("")
+def get_resume(current_user: User = Depends(get_current_user)):
+    resume = current_user.resume
+    if resume is None:
+        return {"data": None, "error": None}
+    return {"data": _serialize(resume), "error": None}
+
+
+@router.put("", dependencies=[Depends(require_csrf_header)])
+def update_resume(
+    payload: ResumeUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
+
+    resume.structured_profile = payload.structured_profile.model_dump()
+    resume.field_provenance = None
+    resume.updated_at = utcnow()
     db.commit()
     db.refresh(resume)
     return {"data": _serialize(resume), "error": None}
