@@ -12,6 +12,7 @@ from app.database import Base
 if TYPE_CHECKING:
     # Only a typing-time import — see app/models/profile.py for why this is
     # safe at runtime despite "UserProfile" never being imported here.
+    from app.models.job_description import JobDescription
     from app.models.profile import UserProfile
     from app.models.resume import Resume
 
@@ -39,4 +40,7 @@ class User(Base):
     )
     resume: Mapped["Resume | None"] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    job_descriptions: Mapped[list["JobDescription"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
     )
