@@ -1123,6 +1123,14 @@ def test_detect_file_type_returns_none_for_corrupted_zip():
     assert detect_file_type(b"PK\x03\x04garbage-not-a-real-zip") is None
 
 
+def test_detect_file_type_returns_none_for_corrupted_pdf():
+    # "%PDF-" magic prefix but not a real PDF structure underneath —
+    # symmetric with the corrupted-zip case above. Without structural
+    # validation, this would pass detection here and only fail later,
+    # uncaught, inside extract_text_from_pdf.
+    assert detect_file_type(b"%PDF-1.4 garbage-not-a-real-pdf-structure") is None
+
+
 def test_detect_file_type_returns_none_for_binary_garbage():
     assert detect_file_type(bytes(range(256))) is None
 
@@ -1166,6 +1174,7 @@ from io import BytesIO
 
 from docx import Document
 from fastapi import HTTPException, status
+from pypdf import PdfReader
 
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB
 
@@ -1178,6 +1187,16 @@ def detect_file_type(content: bytes) -> str | None:
     the client-supplied filename or MIME type, both fully attacker-
     controlled and never consulted here."""
     if content.startswith(_PDF_MAGIC):
+        # The magic prefix alone doesn't guarantee a well-formed PDF —
+        # confirm it's actually parseable, symmetric with the DOCX check
+        # below. Without this, a "%PDF-"-prefixed but corrupted payload
+        # would pass validation here and then crash uncaught later, in
+        # extract_text_from_pdf (pypdf.errors.PdfStreamError).
+        try:
+            reader = PdfReader(BytesIO(content))
+            len(reader.pages)
+        except Exception:
+            return None
         return "pdf"
 
     if content.startswith(_ZIP_MAGIC):
@@ -1215,7 +1234,7 @@ def validate_upload(content: bytes) -> str:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_file_validation.py -v`
-Expected: PASS (9 passed)
+Expected: PASS (10 passed)
 
 - [ ] **Step 5: Write app/schemas/resume.py**
 
