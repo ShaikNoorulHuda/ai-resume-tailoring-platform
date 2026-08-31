@@ -71,3 +71,9 @@ def test_login_rate_limited_after_five_attempts(real_app_client):
     body = sixth.json()
     assert body["data"] is None
     assert "message" in body["error"]
+
+
+def test_resume_router_is_mounted(real_app_client):
+    resp = real_app_client.get("/api/resume")
+    assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated,
+                                      # not a 404 that would mean the router isn't mounted
