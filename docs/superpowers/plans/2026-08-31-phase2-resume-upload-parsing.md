@@ -1440,6 +1440,37 @@ def test_reupload_deletes_previous_stored_file(client):
     stored_files_after_second = list(tmp_path.iterdir())
     assert len(stored_files_after_second) == 1
     assert stored_files_after_second[0] != stored_files_after_first[0]
+
+
+def test_upload_handles_parser_crash_without_500(client, monkeypatch):
+    """validate_upload only confirms a PDF is *structurally* parseable
+    (PdfReader() succeeds and reports a page count) — it never calls
+    page.extract_text(), which is a separate parsing step that can still
+    raise on a page whose content stream is corrupt even though the PDF's
+    xref/page-tree structure is fine. That real gap is simulated here by
+    forcing extract_text to blow up on an otherwise-valid upload, since
+    fabricating actual bytes that pass PdfReader() but fail
+    page.extract_text() isn't reliably reproducible by hand. The route
+    must turn that into a clean 4xx, not an unhandled exception / raw
+    500 — and it must not touch storage or the DB before doing so.
+    """
+    test_client, user, tmp_path = client
+
+    import app.api.resume as resume_module
+
+    def _boom(content, file_type):
+        raise ValueError("simulated corrupt content stream")
+
+    monkeypatch.setattr(resume_module, "extract_text", _boom)
+
+    resp = test_client.post(
+        "/api/resume/upload",
+        files={"file": ("resume.pdf", _make_test_pdf_bytes("Jane Doe"), "application/pdf")},
+        headers=CSRF,
+    )
+
+    assert resp.status_code == 400
+    assert list(tmp_path.iterdir()) == []
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -1450,7 +1481,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.api.resume'`
 - [ ] **Step 3: Write app/api/resume.py**
 
 ```python
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -1489,8 +1520,25 @@ async def upload_resume(
     content = await file.read()
     file_type = validate_upload(content)
 
-    raw_text = extract_text(content, file_type)
-    structured_profile, field_provenance = structure_resume(raw_text)
+    # validate_upload only confirms the file is structurally well-formed
+    # enough to be *recognized* as a pdf/docx/txt (e.g. for PDF it checks
+    # PdfReader() can open it and report a page count) — it does not
+    # guarantee every subsequent parsing step will succeed. A page with a
+    # corrupt content stream, for example, can still blow up inside
+    # page.extract_text() even though the PDF's structure looked fine.
+    # Without this guard that would surface as an unhandled 500 instead of
+    # a clean, actionable error — and it must fail before any storage.save
+    # or DB write so a bad upload never overwrites a user's existing resume.
+    try:
+        raw_text = extract_text(content, file_type)
+        structured_profile, field_provenance = structure_resume(raw_text)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Could not read this file — it may be corrupted or not a valid resume document",
+        )
 
     original_filename = file.filename or f"resume.{file_type}"
     storage_path = storage.save(content, original_filename)
@@ -1528,7 +1576,7 @@ async def upload_resume(
 - [ ] **Step 4: Run test to verify it passes**
 
 Run (from `backend/`): `pytest tests/test_resume_upload.py -v`
-Expected: PASS (7 passed)
+Expected: PASS (8 passed)
 
 - [ ] **Step 5: Commit**
 
@@ -1663,10 +1711,9 @@ Expected: FAIL — `404 Not Found` for `GET /api/resume`.
 
 - [ ] **Step 3: Append to app/api/resume.py**
 
-Add these imports to the existing import block:
+`HTTPException`/`status` are already imported (Task 6 added them for its own error handling). Add this one new import to the existing import block:
 
 ```python
-from fastapi import HTTPException, status
 from app.schemas.resume import ResumeUpdate
 ```
 
