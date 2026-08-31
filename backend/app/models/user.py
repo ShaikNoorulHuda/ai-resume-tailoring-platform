@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     # Only a typing-time import — see app/models/profile.py for why this is
     # safe at runtime despite "UserProfile" never being imported here.
     from app.models.profile import UserProfile
+    from app.models.resume import Resume
 
 
 class UserRole(str, enum.Enum):
@@ -34,5 +35,8 @@ class User(Base):
     last_login_at: Mapped["datetime | None"] = mapped_column(DateTime, nullable=True)
 
     profile: Mapped["UserProfile"] = relationship(
+        back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    resume: Mapped["Resume | None"] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
     )

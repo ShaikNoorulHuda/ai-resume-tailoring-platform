@@ -8,6 +8,7 @@
 # configuration ever runs.
 from app.models.audit import AuditLog
 from app.models.profile import UserProfile
+from app.models.resume import Resume
 from app.models.token import PasswordResetToken, RefreshToken
 from app.models.user import User, UserRole
 
@@ -15,6 +16,7 @@ __all__ = [
     "AuditLog",
     "PasswordResetToken",
     "RefreshToken",
+    "Resume",
     "User",
     "UserProfile",
     "UserRole",
