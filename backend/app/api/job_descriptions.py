@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_csrf_header
@@ -68,3 +69,50 @@ async def create_job_description(
     db.commit()
     db.refresh(jd)
     return {"data": _serialize(jd), "error": None}
+
+
+@router.get("")
+def list_job_descriptions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jds = db.scalars(
+        select(JobDescription)
+        .where(JobDescription.user_id == current_user.id)
+        .order_by(JobDescription.created_at.desc())
+    ).all()
+    return {"data": [_summarize(jd) for jd in jds], "error": None}
+
+
+@router.get("/{job_description_id}")
+def get_job_description(
+    job_description_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jd = db.scalar(
+        select(JobDescription).where(
+            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
+        )
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    return {"data": _serialize(jd), "error": None}
+
+
+@router.delete("/{job_description_id}", dependencies=[Depends(require_csrf_header)])
+def delete_job_description(
+    job_description_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jd = db.scalar(
+        select(JobDescription).where(
+            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
+        )
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    db.delete(jd)
+    db.commit()
+    return {"data": {"deleted": True}, "error": None}
