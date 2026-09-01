@@ -69,3 +69,192 @@ def _score_terms(
 
     score = (matched_weight / total_weight) * 100 if total_weight else 100.0
     return round(score, 10), requirements
+
+
+from app.core.timeutil import utcnow
+
+WEIGHTS = {
+    "skills": 0.30,
+    "experience": 0.20,
+    "responsibilities": 0.15,
+    "technology": 0.15,
+    "education": 0.10,
+    "keywords": 0.05,
+    "ats_compatibility": 0.05,
+}
+
+DEGREE_LEVELS = ["phd", "doctorate", "master", "bachelor", "associate"]
+DEGREE_RANK = {"associate": 1, "bachelor": 2, "master": 3, "phd": 4, "doctorate": 4}
+
+
+def _extract_year(text: str | None) -> int | None:
+    if not text:
+        return None
+    match = re.search(r"(19|20)\d{2}", text)
+    return int(match.group(0)) if match else None
+
+
+def _extract_years_required(text: str) -> int | None:
+    match = re.search(r"(\d+)\+?\s*years?", text.lower())
+    return int(match.group(1)) if match else None
+
+
+def _resume_total_years(experience: list[dict]) -> float:
+    total = 0.0
+    current_year = utcnow().year
+    for entry in experience:
+        start = _extract_year(entry.get("start_date"))
+        end_raw = (entry.get("end_date") or "").strip().lower()
+        end = current_year if end_raw in ("present", "current", "") else _extract_year(entry.get("end_date"))
+        if start and end and end >= start:
+            total += end - start
+    return total
+
+
+def _score_experience(jd_reqs: list[str], resume_experience: list[dict]) -> tuple[float, list[dict]]:
+    resume_years = _resume_total_years(resume_experience)
+    requirements = []
+    total = 0.0
+    matched = 0.0
+    for req in jd_reqs:
+        required_years = _extract_years_required(req)
+        if required_years is None:
+            continue
+        total += 1
+        if resume_years >= required_years:
+            status = "strong"
+            matched += 1
+        elif resume_years >= required_years * 0.7:
+            status = "weak"
+            matched += 0.5
+        else:
+            status = "missing"
+        requirements.append({"text": req, "category": "experience", "status": status})
+    score = (matched / total * 100) if total else 100.0
+    return round(score, 10), requirements
+
+
+def _extract_degree_level(text: str) -> str | None:
+    lowered = text.lower()
+    for level in DEGREE_LEVELS:
+        if level in lowered:
+            return level
+    return None
+
+
+def _score_education(jd_reqs: list[str], resume_education: list[dict]) -> tuple[float, list[dict]]:
+    if not jd_reqs:
+        return 100.0, []
+
+    resume_levels = [_extract_degree_level(e.get("degree") or "") for e in resume_education]
+    resume_levels = [level for level in resume_levels if level]
+    resume_max_rank = max((DEGREE_RANK[level] for level in resume_levels), default=0)
+
+    requirements = []
+    total = 0.0
+    matched = 0.0
+    for req in jd_reqs:
+        level = _extract_degree_level(req)
+        if level is None:
+            continue
+        total += 1
+        required_rank = DEGREE_RANK[level]
+        if resume_max_rank >= required_rank:
+            status = "strong"
+            matched += 1
+        elif resume_max_rank == required_rank - 1:
+            status = "weak"
+            matched += 0.5
+        else:
+            status = "missing"
+        requirements.append({"text": req, "category": "education", "status": status})
+    score = (matched / total * 100) if total else 100.0
+    return round(score, 10), requirements
+
+
+def _score_prose_overlap(jd_phrases: list[str], text: str) -> float:
+    if not jd_phrases:
+        return 100.0
+    text_tokens = _tokens(text)
+    hits = 0
+    for phrase in jd_phrases:
+        phrase_tokens = _tokens(phrase)
+        if not phrase_tokens:
+            continue
+        overlap_fraction = len(phrase_tokens & text_tokens) / len(phrase_tokens)
+        if overlap_fraction >= 0.5:
+            hits += 1
+    return round((hits / len(jd_phrases)) * 100, 10)
+
+
+def _flatten_skills(profile: dict) -> set[str]:
+    skills = profile.get("skills") or {}
+    flat = set()
+    for category_list in skills.values():
+        for item in category_list:
+            flat.add(_normalize(item))
+    return flat
+
+
+def _experience_text(profile: dict) -> str:
+    parts = [profile.get("summary") or ""]
+    for entry in profile.get("experience") or []:
+        parts.append(entry.get("description") or "")
+    return " ".join(parts)
+
+
+def _full_resume_text(profile: dict) -> str:
+    parts = [profile.get("summary") or ""]
+    for entry in profile.get("experience") or []:
+        parts.append(entry.get("title") or "")
+        parts.append(entry.get("company") or "")
+        parts.append(entry.get("description") or "")
+    for entry in profile.get("education") or []:
+        parts.append(entry.get("degree") or "")
+    for category_list in (profile.get("skills") or {}).values():
+        parts.extend(category_list)
+    parts.extend(profile.get("projects") or [])
+    parts.extend(profile.get("certifications") or [])
+    parts.extend(profile.get("achievements") or [])
+    return " ".join(parts)
+
+
+def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
+    resume_terms = _flatten_skills(resume_profile)
+
+    skills_weight_map: dict[str, float] = {s: 2.0 for s in jd_analysis.get("required_skills", [])}
+    for s in jd_analysis.get("preferred_skills", []):
+        skills_weight_map.setdefault(s, 1.0)
+    skills_score, skills_reqs = _score_terms(
+        list(skills_weight_map.keys()), resume_terms, skills_weight_map, category="skills"
+    )
+
+    tech_score, tech_reqs = _score_terms(
+        jd_analysis.get("technologies", []), resume_terms, None, category="technology"
+    )
+
+    exp_score, exp_reqs = _score_experience(
+        jd_analysis.get("experience_requirements", []), resume_profile.get("experience") or []
+    )
+
+    edu_score, edu_reqs = _score_education(
+        jd_analysis.get("education_requirements", []), resume_profile.get("education") or []
+    )
+
+    resp_score = _score_prose_overlap(jd_analysis.get("responsibilities", []), _experience_text(resume_profile))
+    keywords_score = _score_prose_overlap(jd_analysis.get("keywords", []), _full_resume_text(resume_profile))
+    ats_score = round((skills_score + keywords_score) / 2, 10)
+
+    categories = {
+        "skills": round(skills_score),
+        "experience": round(exp_score),
+        "education": round(edu_score),
+        "technology": round(tech_score),
+        "keywords": round(keywords_score),
+        "responsibilities": round(resp_score),
+        "ats_compatibility": round(ats_score),
+    }
+    overall_score = round(sum(categories[c] * WEIGHTS[c] for c in WEIGHTS))
+    requirements = skills_reqs + tech_reqs + exp_reqs + edu_reqs
+
+    return {"overall_score": overall_score, "categories": categories, "requirements": requirements}
