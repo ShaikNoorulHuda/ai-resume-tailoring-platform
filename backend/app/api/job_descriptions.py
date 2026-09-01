@@ -39,6 +39,17 @@ def _serialize(jd: JobDescription) -> dict:
     }
 
 
+def _get_owned_jd(db: Session, job_description_id: str, user: User) -> JobDescription:
+    jd = db.scalar(
+        select(JobDescription).where(
+            JobDescription.id == job_description_id, JobDescription.user_id == user.id
+        )
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    return jd
+
+
 @router.post("", dependencies=[Depends(require_csrf_header)], status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 async def create_job_description(
@@ -103,13 +114,7 @@ def get_job_description(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    jd = db.scalar(
-        select(JobDescription).where(
-            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
-        )
-    )
-    if jd is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    jd = _get_owned_jd(db, job_description_id, current_user)
     return {"data": _serialize(jd), "error": None}
 
 
@@ -119,33 +124,23 @@ def delete_job_description(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    jd = db.scalar(
-        select(JobDescription).where(
-            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
-        )
-    )
-    if jd is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    jd = _get_owned_jd(db, job_description_id, current_user)
     db.delete(jd)
     db.commit()
     return {"data": {"deleted": True}, "error": None}
 
 
 @router.post("/{job_description_id}/analyze", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
 async def analyze_job_description_route(
+    request: Request,
     job_description_id: str,
     force: bool = False,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     llm: LLMProvider = Depends(get_llm_provider),
 ):
-    jd = db.scalar(
-        select(JobDescription).where(
-            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
-        )
-    )
-    if jd is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    jd = _get_owned_jd(db, job_description_id, current_user)
 
     if jd.analysis is not None and not force:
         return {"data": jd.analysis, "error": None}
@@ -167,13 +162,7 @@ def match_job_description(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    jd = db.scalar(
-        select(JobDescription).where(
-            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
-        )
-    )
-    if jd is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    jd = _get_owned_jd(db, job_description_id, current_user)
     if jd.analysis is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This job description hasn't been analyzed yet")
 
