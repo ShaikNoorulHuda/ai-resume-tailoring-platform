@@ -84,7 +84,47 @@ export type JobDescriptionSummary = {
   created_at: string;
 };
 
+export type JobDescriptionAnalysis = {
+  required_skills: string[];
+  preferred_skills: string[];
+  responsibilities: string[];
+  qualifications: string[];
+  experience_requirements: string[];
+  education_requirements: string[];
+  technologies: string[];
+  certifications: string[];
+  keywords: string[];
+  soft_skills: string[];
+};
+
+export type JdRequirementStatus = "strong" | "weak" | "missing";
+
+export type MatchRequirement = {
+  text: string;
+  category: string;
+  status: JdRequirementStatus;
+};
+
+export type MatchResult = {
+  overall_score: number;
+  categories: Record<string, number>;
+  requirements: MatchRequirement[];
+};
+
+export type AtsIssue = {
+  check: string;
+  message: string;
+  severity: "warning";
+};
+
+export type AtsScoreResult = {
+  score: number;
+  issues: AtsIssue[];
+};
+
 export type JobDescription = JobDescriptionSummary & {
   source_url: string | null;
   raw_text: string;
+  analysis: JobDescriptionAnalysis | null;
+  analyzed_at: string | null;
 };
