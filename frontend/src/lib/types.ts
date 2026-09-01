@@ -76,3 +76,15 @@ export type Resume = {
   uploaded_at: string;
   updated_at: string;
 };
+
+export type JobDescriptionSummary = {
+  id: string;
+  title: string;
+  source: "pasted" | "url";
+  created_at: string;
+};
+
+export type JobDescription = JobDescriptionSummary & {
+  source_url: string | null;
+  raw_text: string;
+};
