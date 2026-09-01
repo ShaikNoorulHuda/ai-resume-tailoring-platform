@@ -66,6 +66,8 @@ export function MatchPanel({
       }
       const body = await matchRes.json();
       setResult(body.data as MatchResult);
+    } catch {
+      setError("Couldn't reach the server — check your connection and try again");
     } finally {
       setLoading(false);
     }
