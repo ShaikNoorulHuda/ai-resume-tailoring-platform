@@ -94,8 +94,9 @@ async def fetch_and_extract_text(
         # rejected — a true fix needs a streaming read (`client.stream`)
         # that aborts once MAX_RESPONSE_BYTES is exceeded. Deferred: this
         # is an authenticated, per-user feature, not an anonymous public
-        # endpoint, and the existing global rate limits bound how often
-        # any one user can trigger it.
+        # endpoint, and POST /api/job-descriptions (the only caller of this
+        # function) is rate-limited to 10/minute per client, which bounds
+        # how often any one user can trigger it.
         if len(response.content) > MAX_RESPONSE_BYTES:
             raise UrlFetchError("That page is too large to import")
 
