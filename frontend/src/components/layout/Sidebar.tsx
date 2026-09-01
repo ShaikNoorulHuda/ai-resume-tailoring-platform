@@ -6,6 +6,7 @@ import { useState } from "react";
 import {
   Bookmark,
   Briefcase,
+  ClipboardList,
   FileText,
   History,
   LayoutDashboard,
@@ -29,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", enabled: true, icon: LayoutDashboard },
   { label: "My Resume", href: "/resume", enabled: true, icon: FileText },
   { label: "Career Profile", href: "/profile", enabled: true, icon: UserIcon },
+  { label: "Job Descriptions", href: "/job-descriptions", enabled: true, icon: ClipboardList },
   { label: "Find Jobs", href: "/jobs", enabled: false, icon: Search },
   { label: "Saved Jobs", href: "/saved-jobs", enabled: false, icon: Bookmark },
   { label: "Applications", href: "/applications", enabled: false, icon: Briefcase },
