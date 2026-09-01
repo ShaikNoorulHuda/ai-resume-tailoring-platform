@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 import uuid
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timeutil import utcnow
@@ -22,6 +22,8 @@ class JobDescription(Base):
     source: Mapped[str] = mapped_column(String(10), nullable=False)  # "pasted" | "url"
     source_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="job_descriptions")

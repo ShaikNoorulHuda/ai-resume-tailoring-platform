@@ -26,7 +26,13 @@ def _summarize(jd: JobDescription) -> dict:
 
 
 def _serialize(jd: JobDescription) -> dict:
-    return {**_summarize(jd), "source_url": jd.source_url, "raw_text": jd.raw_text}
+    return {
+        **_summarize(jd),
+        "source_url": jd.source_url,
+        "raw_text": jd.raw_text,
+        "analysis": jd.analysis,
+        "analyzed_at": jd.analyzed_at.isoformat() if jd.analyzed_at else None,
+    }
 
 
 @router.post("", dependencies=[Depends(require_csrf_header)], status_code=status.HTTP_201_CREATED)
