@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.ats_score import compute_ats_score
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.file_validation import validate_upload
 from app.core.storage import StorageProvider, get_storage
@@ -188,3 +189,11 @@ def download_resume(
         media_type=_CONTENT_TYPES.get(resume.file_type, "application/octet-stream"),
         headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
+
+
+@router.get("/ats-score")
+def get_resume_ats_score(current_user: User = Depends(get_current_user)):
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No resume uploaded yet")
+    return {"data": compute_ats_score(resume.structured_profile or {}), "error": None}
