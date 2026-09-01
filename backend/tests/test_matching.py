@@ -166,6 +166,14 @@ def test_compute_match_skills_weighs_required_above_preferred():
     assert round(result["categories"]["skills"]) == 67
 
 
+def test_compute_match_empty_skill_string_does_not_weak_match_everything():
+    resume = {**EMPTY_RESUME, "skills": {**EMPTY_RESUME["skills"], "tools": ["", "  ", "python"]}}
+    jd = {**EMPTY_JD_ANALYSIS, "required_skills": ["Kubernetes"]}
+    result = compute_match(resume, jd)
+    skills_reqs = [r for r in result["requirements"] if r["category"] == "skills"]
+    assert skills_reqs[0]["status"] == "missing"
+
+
 def test_compute_match_overall_score_is_weighted_average():
     result = compute_match(EMPTY_RESUME, EMPTY_JD_ANALYSIS)
     # sanity: overall must be a plain int/float in [0, 100]

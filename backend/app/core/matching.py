@@ -192,7 +192,9 @@ def _flatten_skills(profile: dict) -> set[str]:
     flat = set()
     for category_list in skills.values():
         for item in category_list:
-            flat.add(_normalize(item))
+            norm = _normalize(item)
+            if norm:
+                flat.add(norm)
     return flat
 
 
