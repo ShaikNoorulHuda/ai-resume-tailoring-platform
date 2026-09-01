@@ -3,7 +3,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_csrf_header
+from app.core.jd_analysis import JdAnalysisError, analyze_job_description
+from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.rate_limit import limiter
+from app.core.timeutil import utcnow
 from app.core.url_fetch import UrlFetchError, fetch_and_extract_text
 from app.database import get_db
 from app.models.job_description import JobDescription
@@ -125,3 +128,33 @@ def delete_job_description(
     db.delete(jd)
     db.commit()
     return {"data": {"deleted": True}, "error": None}
+
+
+@router.post("/{job_description_id}/analyze", dependencies=[Depends(require_csrf_header)])
+async def analyze_job_description_route(
+    job_description_id: str,
+    force: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    llm: LLMProvider = Depends(get_llm_provider),
+):
+    jd = db.scalar(
+        select(JobDescription).where(
+            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
+        )
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+
+    if jd.analysis is not None and not force:
+        return {"data": jd.analysis, "error": None}
+
+    try:
+        analysis = await analyze_job_description(llm, jd.raw_text)
+    except JdAnalysisError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    jd.analysis = analysis
+    jd.analyzed_at = utcnow()
+    db.commit()
+    return {"data": analysis, "error": None}
