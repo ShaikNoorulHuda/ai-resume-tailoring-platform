@@ -77,3 +77,8 @@ def test_resume_router_is_mounted(real_app_client):
     resp = real_app_client.get("/api/resume")
     assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated,
                                       # not a 404 that would mean the router isn't mounted
+
+
+def test_job_descriptions_router_is_mounted(real_app_client):
+    resp = real_app_client.get("/api/job-descriptions")
+    assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated
