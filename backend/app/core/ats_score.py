@@ -11,7 +11,7 @@ ACTION_VERBS = {
 def _has_metric_or_verb(bullet: str) -> bool:
     if re.search(r"\d", bullet):
         return True
-    first_word_match = re.match(r"[a-zA-Z]+", bullet.strip())
+    first_word_match = re.search(r"[a-zA-Z]+", bullet)
     if first_word_match and first_word_match.group(0).lower() in ACTION_VERBS:
         return True
     return False

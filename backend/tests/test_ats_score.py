@@ -78,6 +78,15 @@ def test_bullet_starting_with_action_verb_counts_as_quantified():
     assert not any(i["check"] == "quantified_bullets" for i in result["issues"])
 
 
+def test_bullet_with_leading_marker_and_action_verb_counts_as_quantified():
+    profile = {**FULL_PROFILE, "experience": [
+        {"title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present",
+         "description": "• Led the migration effort across three teams."}
+    ]}
+    result = compute_ats_score(profile)
+    assert not any(i["check"] == "quantified_bullets" for i in result["issues"])
+
+
 def test_score_is_between_0_and_100():
     for profile in (FULL_PROFILE, EMPTY_PROFILE):
         result = compute_ats_score(profile)
