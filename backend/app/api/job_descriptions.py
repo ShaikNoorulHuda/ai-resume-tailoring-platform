@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.matching import compute_match
 from app.core.rate_limit import limiter
 from app.core.timeutil import utcnow
 from app.core.url_fetch import UrlFetchError, fetch_and_extract_text
@@ -158,3 +159,27 @@ async def analyze_job_description_route(
     jd.analyzed_at = utcnow()
     db.commit()
     return {"data": analysis, "error": None}
+
+
+@router.get("/{job_description_id}/match")
+def match_job_description(
+    job_description_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jd = db.scalar(
+        select(JobDescription).where(
+            JobDescription.id == job_description_id, JobDescription.user_id == current_user.id
+        )
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
+    if jd.analysis is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This job description hasn't been analyzed yet")
+
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
+
+    result = compute_match(resume.structured_profile or {}, jd.analysis)
+    return {"data": result, "error": None}
