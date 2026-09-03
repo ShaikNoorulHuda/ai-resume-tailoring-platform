@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
@@ -74,3 +75,31 @@ def delete_resume_version(
     db.commit()
     storage.delete(pdf_storage_path)
     return {"data": {"deleted": True}, "error": None}
+
+
+@router.get("/{version_id}/pdf")
+def download_resume_version_pdf(
+    version_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: StorageProvider = Depends(get_storage),
+):
+    version = _get_owned_version(db, version_id, current_user)
+    try:
+        content = storage.read(version.pdf_storage_path)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The stored PDF is no longer available — try regenerating this version",
+        )
+
+    job_title = version.job_description.title
+    raw_filename = f"{job_title}_v{version.version_number}.pdf"
+    # Same escaping principle as resume.py's download_resume — a JD title is
+    # user-supplied and never trusted verbatim in a header value.
+    safe_filename = raw_filename.replace("\\", "\\\\").replace('"', '\\"')
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+    )
