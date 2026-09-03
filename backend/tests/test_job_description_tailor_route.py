@@ -1,0 +1,158 @@
+import uuid
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.api.job_descriptions import router as jd_router
+from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.security import create_access_token
+from app.core.storage import LocalStorage, get_storage
+from app.database import get_db
+from app.models.job_description import JobDescription
+from app.models.resume import Resume
+from app.models.resume_version import ResumeVersion
+from app.models.user import User, UserRole
+
+CSRF = {"X-Requested-With": "career-intel-frontend"}
+
+VALID_TAILOR_JSON = """{
+  "summary": "Backend engineer focused on Python APIs.",
+  "experience_order": [0],
+  "experience_descriptions": {"0": "Led API development in Python."},
+  "education_order": [0],
+  "projects_order": [],
+  "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []}
+}"""
+
+VALID_ANALYSIS_JSON = """{
+  "required_skills": ["Python"], "preferred_skills": [], "responsibilities": [],
+  "qualifications": [], "experience_requirements": [], "education_requirements": [],
+  "technologies": [], "certifications": [], "keywords": [], "soft_skills": []
+}"""
+
+PROFILE = {
+    "personal_information": {"name": "Jane", "email": "jane@example.com", "phone": "555-1234"},
+    "summary": "Backend engineer.",
+    "education": [{"degree": "BS CS", "institution": "State U", "start_date": "2016", "end_date": "2020"}],
+    "experience": [{"title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present", "description": "Worked on stuff."}],
+    "projects": [], "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+    "certifications": [], "languages": [], "achievements": [],
+}
+
+
+class FakeLLMProvider(LLMProvider):
+    def __init__(self, tailor_response: str = VALID_TAILOR_JSON, analysis_response: str = VALID_ANALYSIS_JSON):
+        self.tailor_response = tailor_response
+        self.analysis_response = analysis_response
+        self.call_count = 0
+
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+        self.call_count += 1
+        # jd_analysis system prompt starts differently from tailoring's — route on that
+        if "job description analyzer" in system:
+            return self.analysis_response
+        return self.tailor_response
+
+
+@pytest.fixture()
+def app_client(db_session, tmp_path):
+    user = User(id=str(uuid.uuid4()), email="tailor@example.com", password_hash="x", full_name="Tailor", role=UserRole.USER)
+    other = User(id=str(uuid.uuid4()), email="other@example.com", password_hash="x", full_name="Other", role=UserRole.USER)
+    db_session.add_all([user, other])
+    db_session.commit()
+
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    jd = JobDescription(user_id=user.id, title="Backend Role", source="pasted", raw_text="Python backend role.")
+    db_session.add(jd)
+    db_session.commit()
+
+    fake_llm = FakeLLMProvider()
+    storage = LocalStorage(str(tmp_path))
+
+    app = FastAPI()
+    app.include_router(jd_router, prefix="/api/job-descriptions")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_llm_provider] = lambda: fake_llm
+    app.dependency_overrides[get_storage] = lambda: storage
+    from app.main import http_exception_handler
+
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    client = TestClient(app)
+    return client, user, other, jd, fake_llm, storage, db_session
+
+
+def test_tailor_creates_version_with_scores_and_pdf(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert body["version_number"] == 1
+    assert body["structured_profile"]["summary"] == "Backend engineer focused on Python APIs."
+    assert body["structured_profile"]["experience"][0]["company"] == "Acme"  # locked field preserved
+    assert "score" in body["ats_result"]
+    assert "overall_score" in body["match_result"]
+
+    versions = db_session.query(ResumeVersion).all()
+    assert len(versions) == 1
+    assert storage.read(versions[0].pdf_storage_path)  # PDF bytes were actually written
+    assert fake_llm.call_count == 2  # one analyze call + one tailor call
+
+
+def test_tailor_reuses_cached_analysis_without_reanalyzing(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert fake_llm.call_count == 1
+
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 2  # cached analyze (0 more calls) + 1 tailor call
+
+
+def test_tailor_increments_version_number_on_regenerate(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    first = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF).json()["data"]
+    second = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF).json()["data"]
+    assert first["version_number"] == 1
+    assert second["version_number"] == 2
+    assert first["id"] != second["id"]
+
+
+def test_tailor_404s_when_no_resume(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    jd2 = JobDescription(user_id=other.id, title="No Resume JD", source="pasted", raw_text="text")
+    db_session.add(jd2)
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(other.id))
+    resp = client.post(f"/api/job-descriptions/{jd2.id}/tailor", headers=CSRF)
+    assert resp.status_code == 404
+
+
+def test_tailor_404s_for_non_owner(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(other.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 404
+
+
+def test_tailor_requires_csrf(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor")
+    assert resp.status_code == 403
+
+
+def test_tailor_returns_502_and_creates_no_version_on_fabrication(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    fake_llm.tailor_response = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 502
+    assert db_session.query(ResumeVersion).count() == 0
