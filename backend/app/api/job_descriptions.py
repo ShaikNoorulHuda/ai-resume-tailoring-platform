@@ -258,3 +258,18 @@ async def tailor_job_description(
     db.commit()
     db.refresh(version)
     return {"data": _serialize_version(version, jd.title), "error": None}
+
+
+@router.get("/{job_description_id}/versions")
+def list_job_description_versions(
+    job_description_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jd = _get_owned_jd(db, job_description_id, current_user)
+    versions = db.scalars(
+        select(ResumeVersion)
+        .where(ResumeVersion.job_description_id == jd.id, ResumeVersion.user_id == current_user.id)
+        .order_by(ResumeVersion.version_number.desc())
+    ).all()
+    return {"data": [_summarize_version(v, jd.title) for v in versions], "error": None}

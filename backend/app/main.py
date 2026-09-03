@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api import admin, auth, job_descriptions, profile, resume
+from app.api import admin, auth, job_descriptions, profile, resume, resume_versions
 from app.config import settings
 from app.core.rate_limit import limiter
 
@@ -71,3 +71,4 @@ app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(job_descriptions.router, prefix="/api/job-descriptions", tags=["job-descriptions"])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(resume.router, prefix="/api/resume", tags=["resume"])
+app.include_router(resume_versions.router, prefix="/api/resume-versions", tags=["resume-versions"])
