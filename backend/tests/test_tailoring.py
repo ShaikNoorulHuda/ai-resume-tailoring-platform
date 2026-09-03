@@ -156,3 +156,67 @@ def test_validate_no_fabrication_catches_changed_personal_information():
     tailored["personal_information"] = {**tailored["personal_information"], "email": "hacked@example.com"}
     violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
     assert any("personal_information was changed" in v for v in violations)
+
+
+import pytest
+
+from app.core.llm_provider import LLMProvider
+from app.core.tailoring import TailoringError, generate_tailored_profile
+
+VALID_TAILOR_JSON = """{
+  "summary": "Backend engineer focused on APIs.",
+  "experience_order": [0],
+  "experience_descriptions": {"0": "Led API development."},
+  "education_order": [0],
+  "projects_order": [0],
+  "skills": {"programming": ["Python"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": []}
+}"""
+
+
+class FakeLLMProvider(LLMProvider):
+    def __init__(self, response: str = VALID_TAILOR_JSON):
+        self.response = response
+        self.call_count = 0
+
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+        self.call_count += 1
+        return self.response
+
+
+@pytest.mark.asyncio
+async def test_generate_tailored_profile_returns_clean_merged_profile():
+    llm = FakeLLMProvider()
+    result = await generate_tailored_profile(llm, SOURCE_PROFILE, {"required_skills": ["Python"]})
+    assert result["summary"] == "Backend engineer focused on APIs."
+    assert result["experience"][0]["description"] == "Led API development."
+    assert result["experience"][0]["company"] == "Acme"  # locked field preserved
+    assert llm.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_generate_tailored_profile_strips_markdown_fences():
+    llm = FakeLLMProvider(response=f"```json\n{VALID_TAILOR_JSON}\n```")
+    result = await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+    assert result["summary"] == "Backend engineer focused on APIs."
+
+
+@pytest.mark.asyncio
+async def test_generate_tailored_profile_raises_on_invalid_json():
+    llm = FakeLLMProvider(response="not valid json")
+    with pytest.raises(TailoringError, match="not valid JSON"):
+        await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+
+
+@pytest.mark.asyncio
+async def test_generate_tailored_profile_raises_on_non_object_json():
+    llm = FakeLLMProvider(response="[1, 2, 3]")
+    with pytest.raises(TailoringError, match="not a JSON object"):
+        await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+
+
+@pytest.mark.asyncio
+async def test_generate_tailored_profile_raises_on_fabricated_skill():
+    fabricated_json = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
+    llm = FakeLLMProvider(response=fabricated_json)
+    with pytest.raises(TailoringError, match="fabrication check"):
+        await generate_tailored_profile(llm, SOURCE_PROFILE, {})

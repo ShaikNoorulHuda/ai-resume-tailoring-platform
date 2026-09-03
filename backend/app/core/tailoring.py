@@ -1,3 +1,7 @@
+import json
+
+from app.core.llm_provider import LLMProvider
+
 _LOCKED_EXPERIENCE_FIELDS = ("title", "company", "start_date", "end_date")
 _LOCKED_EDUCATION_FIELDS = ("degree", "institution", "start_date", "end_date")
 
@@ -112,3 +116,68 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
         violations.append(f"skills not present in source: {sorted(invented)}")
 
     return violations
+
+
+SYSTEM_PROMPT = """You are a resume tailoring assistant. You will be given a job description's structured analysis and a list of the candidate's existing resume content, each item identified by its index. Rewrite ONLY what is provided to make it more relevant to the job.
+
+Rules:
+- Do not invent new companies, job titles, dates, degrees, institutions, or skills not already listed.
+- You may rewrite the professional summary.
+- You may rewrite experience and project text to emphasize relevant work, using only facts implied by the original text.
+- You may reorder experience, education, and project entries by index (most relevant first).
+- You may omit an entry by leaving its index out of the corresponding "_order" list.
+- You may reorder or recategorize skills, but only using skill strings that already appear in the provided skills list — never add a new skill string.
+
+Return ONLY a JSON object with exactly these keys:
+summary (string), experience_order (list of integers), experience_descriptions (object mapping index-as-string to new text, only for indices you changed), education_order (list of integers), projects_order (list of integers), projects_descriptions (object mapping index-as-string to new text, only for indices you changed), skills (object with the same category keys you were given, each a list of strings drawn only from the skills you were given).
+
+Do not include any text outside the JSON object — no markdown code fences, no explanation, just the raw JSON object."""
+
+
+class TailoringError(Exception):
+    """Raised when the LLM response can't be parsed/merged into a valid, fabrication-free tailored profile."""
+
+
+def _build_user_prompt(resume_profile: dict, jd_analysis: dict) -> str:
+    experience = [
+        {"index": i, "description": e.get("description")}
+        for i, e in enumerate(resume_profile.get("experience") or [])
+    ]
+    projects = [
+        {"index": i, "text": p}
+        for i, p in enumerate(resume_profile.get("projects") or [])
+    ]
+    payload = {
+        "job_description_analysis": jd_analysis,
+        "summary": resume_profile.get("summary"),
+        "experience": experience,
+        "education_count": len(resume_profile.get("education") or []),
+        "projects": projects,
+        "skills": resume_profile.get("skills") or {},
+    }
+    return json.dumps(payload)
+
+
+async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> dict:
+    user_prompt = _build_user_prompt(resume_profile, jd_analysis)
+    response = await llm.complete(system=SYSTEM_PROMPT, user=user_prompt, max_tokens=4096)
+    cleaned = response.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+        cleaned = cleaned.strip()
+
+    try:
+        llm_output = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise TailoringError(f"LLM response was not valid JSON: {exc}") from exc
+    if not isinstance(llm_output, dict):
+        raise TailoringError("LLM response was not a JSON object")
+
+    tailored = _merge(resume_profile, llm_output)
+    violations = validate_no_fabrication(tailored, resume_profile)
+    if violations:
+        raise TailoringError("Tailored resume failed fabrication check: " + "; ".join(violations))
+
+    return tailored
