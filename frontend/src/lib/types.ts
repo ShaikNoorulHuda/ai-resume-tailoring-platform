@@ -128,3 +128,24 @@ export type JobDescription = JobDescriptionSummary & {
   analysis: JobDescriptionAnalysis | null;
   analyzed_at: string | null;
 };
+
+export type ResumeVersionSummary = {
+  id: string;
+  job_description_id: string;
+  job_title: string;
+  version_number: number;
+  overall_score: number;
+  ats_score: number;
+  created_at: string;
+};
+
+export type ResumeVersionDetail = ResumeVersionSummary & {
+  structured_profile: ResumeProfile;
+  match_result: MatchResult;
+  ats_result: AtsScoreResult;
+};
+
+export type VersionComparison = {
+  a: ResumeVersionDetail;
+  b: ResumeVersionDetail;
+};
