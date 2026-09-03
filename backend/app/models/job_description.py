@@ -9,6 +9,7 @@ from app.core.timeutil import utcnow
 from app.database import Base
 
 if TYPE_CHECKING:
+    from app.models.resume_version import ResumeVersion
     from app.models.user import User
 
 
@@ -27,3 +28,7 @@ class JobDescription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="job_descriptions")
+
+    resume_versions: Mapped[list["ResumeVersion"]] = relationship(
+        back_populates="job_description", cascade="all, delete-orphan"
+    )
