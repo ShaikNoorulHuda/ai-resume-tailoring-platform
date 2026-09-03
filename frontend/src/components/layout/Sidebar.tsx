@@ -34,7 +34,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Find Jobs", href: "/jobs", enabled: false, icon: Search },
   { label: "Saved Jobs", href: "/saved-jobs", enabled: false, icon: Bookmark },
   { label: "Applications", href: "/applications", enabled: false, icon: Briefcase },
-  { label: "Resume Tailor", href: "/tailor", enabled: false, icon: Wand2 },
+  { label: "Resume Tailor", href: "/tailor", enabled: true, icon: Wand2 },
   { label: "Search History", href: "/search-history", enabled: false, icon: History },
   { label: "Settings", href: "/settings", enabled: true, icon: Settings },
 ];
