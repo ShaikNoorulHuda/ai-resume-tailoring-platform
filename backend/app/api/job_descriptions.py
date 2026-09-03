@@ -12,6 +12,7 @@ from app.core.storage import StorageProvider, get_storage
 from app.core.tailoring import TailoringError, generate_tailored_profile
 from app.core.timeutil import utcnow
 from app.core.url_fetch import UrlFetchError, fetch_and_extract_text
+from app.core.version_serializers import _serialize_version, _summarize_version
 from app.database import get_db
 from app.models.job_description import JobDescription
 from app.models.resume_version import ResumeVersion
@@ -53,27 +54,6 @@ def _get_owned_jd(db: Session, job_description_id: str, user: User) -> JobDescri
     if jd is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found")
     return jd
-
-
-def _summarize_version(version: ResumeVersion, job_title: str) -> dict:
-    return {
-        "id": version.id,
-        "job_description_id": version.job_description_id,
-        "job_title": job_title,
-        "version_number": version.version_number,
-        "overall_score": version.match_result.get("overall_score"),
-        "ats_score": version.ats_score.get("score"),
-        "created_at": version.created_at.isoformat(),
-    }
-
-
-def _serialize_version(version: ResumeVersion, job_title: str) -> dict:
-    return {
-        **_summarize_version(version, job_title),
-        "structured_profile": version.structured_profile,
-        "match_result": version.match_result,
-        "ats_result": version.ats_score,
-    }
 
 
 @router.post("", dependencies=[Depends(require_csrf_header)], status_code=status.HTTP_201_CREATED)

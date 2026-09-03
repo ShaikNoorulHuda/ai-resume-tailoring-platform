@@ -3,32 +3,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_user
+from app.core.version_serializers import _serialize_version, _summarize_version
 from app.database import get_db
 from app.models.resume_version import ResumeVersion
 from app.models.user import User
 
 router = APIRouter()
-
-
-def _summarize_version(version: ResumeVersion, job_title: str) -> dict:
-    return {
-        "id": version.id,
-        "job_description_id": version.job_description_id,
-        "job_title": job_title,
-        "version_number": version.version_number,
-        "overall_score": version.match_result.get("overall_score"),
-        "ats_score": version.ats_score.get("score"),
-        "created_at": version.created_at.isoformat(),
-    }
-
-
-def _serialize_version(version: ResumeVersion, job_title: str) -> dict:
-    return {
-        **_summarize_version(version, job_title),
-        "structured_profile": version.structured_profile,
-        "match_result": version.match_result,
-        "ats_result": version.ats_score,
-    }
 
 
 def _get_owned_version(db: Session, version_id: str, user: User) -> ResumeVersion:
