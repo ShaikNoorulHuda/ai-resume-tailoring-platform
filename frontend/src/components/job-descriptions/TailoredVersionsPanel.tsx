@@ -31,7 +31,7 @@ export function TailoredVersionsPanel({
         return;
       }
       const body = await res.json();
-      setVersions((prev) => [body.data, ...prev]);
+      setVersions((prev) => [body.data as ResumeVersionSummary, ...prev]);
     } catch {
       setError("Couldn't reach the server — check your connection and try again");
     } finally {
@@ -43,10 +43,13 @@ export function TailoredVersionsPanel({
     setDeletingId(id);
     try {
       const res = await fetch(`/api/resume-versions/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setVersions((prev) => prev.filter((v) => v.id !== id));
-        setSelected((prev) => prev.filter((s) => s !== id));
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(body?.error?.message ?? "Couldn't delete this resume version");
+        return;
       }
+      setVersions((prev) => prev.filter((v) => v.id !== id));
+      setSelected((prev) => prev.filter((s) => s !== id));
     } catch {
       setError("Couldn't reach the server — check your connection and try again");
     } finally {
