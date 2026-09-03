@@ -125,6 +125,25 @@ def test_tailor_increments_version_number_on_regenerate(app_client):
     assert first["id"] != second["id"]
 
 
+def test_tailor_version_number_stays_monotonic_after_deletion(app_client):
+    # Regression: version_number used to be COUNT(*) + 1, which collides
+    # after a version is deleted. It must be MAX(version_number) + 1 instead.
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    first = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF).json()["data"]
+    second = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF).json()["data"]
+    assert first["version_number"] == 1
+    assert second["version_number"] == 2
+
+    v1 = db_session.get(ResumeVersion, first["id"])
+    db_session.delete(v1)
+    db_session.commit()
+    assert db_session.query(ResumeVersion).count() == 1  # only v2 remains
+
+    third = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF).json()["data"]
+    assert third["version_number"] == 3
+
+
 def test_tailor_404s_when_no_resume(app_client):
     client, user, other, jd, fake_llm, storage, db_session = app_client
     jd2 = JobDescription(user_id=other.id, title="No Resume JD", source="pasted", raw_text="text")

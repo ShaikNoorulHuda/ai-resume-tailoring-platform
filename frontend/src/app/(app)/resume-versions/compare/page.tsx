@@ -50,7 +50,9 @@ export default async function CompareVersionsPage({
     notFound();
   }
 
-  const { status, body } = await serverGet<VersionComparison>(`/api/resume-versions/compare?a=${a}&b=${b}`);
+  const { status, body } = await serverGet<VersionComparison>(
+    `/api/resume-versions/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`,
+  );
   if (status === 404 || !body.data) {
     notFound();
   }

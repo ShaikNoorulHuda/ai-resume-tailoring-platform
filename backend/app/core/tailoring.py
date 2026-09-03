@@ -14,7 +14,7 @@ def _reordered_entries(source_list: list, order: list, overrides: dict | None, o
             continue
         entry = dict(source_list[idx])
         override = overrides.get(str(idx))
-        if override is not None:
+        if isinstance(override, str):
             entry[override_field] = override
         result.append(entry)
     return result
@@ -47,7 +47,8 @@ def _merge(source: dict, llm_output: dict) -> dict:
     for idx in projects_order:
         if not (isinstance(idx, int) and 0 <= idx < len(source_projects)):
             continue
-        projects.append(projects_descriptions.get(str(idx), source_projects[idx]))
+        override = projects_descriptions.get(str(idx))
+        projects.append(override if isinstance(override, str) else source_projects[idx])
 
     skills = llm_output.get("skills")
     if not isinstance(skills, dict):
@@ -97,6 +98,9 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
         if not match:
             violations.append(f"experience entry not found in source: {entry.get('title')!r} at {entry.get('company')!r}")
 
+    if len(tailored.get("experience") or []) > len(source_experience):
+        violations.append("more experience entries than source had")
+
     source_education = source.get("education") or []
     for entry in tailored.get("education") or []:
         match = any(
@@ -104,6 +108,9 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
         )
         if not match:
             violations.append(f"education entry not found in source: {entry.get('degree')!r} at {entry.get('institution')!r}")
+
+    if len(tailored.get("education") or []) > len(source_education):
+        violations.append("more education entries than source had")
 
     source_project_count = len(source.get("projects") or [])
     if len(tailored.get("projects") or []) > source_project_count:

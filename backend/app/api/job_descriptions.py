@@ -223,8 +223,12 @@ async def tailor_job_description(
     # same JD (a race could produce a duplicate version_number) — acceptable
     # for this app's scale, same simple-over-locked stance the rest of the
     # codebase takes (e.g. resume upsert has no row lock either).
-    existing_count = db.scalar(
-        select(func.count(ResumeVersion.id)).where(
+    # Uses MAX(version_number), not COUNT(*), so numbering stays monotonic
+    # even after a version has been deleted (COUNT alone would reuse a
+    # version_number that's already been shown to the user / embedded in a
+    # downloaded PDF filename).
+    highest = db.scalar(
+        select(func.max(ResumeVersion.version_number)).where(
             ResumeVersion.job_description_id == jd.id, ResumeVersion.user_id == current_user.id
         )
     ) or 0
@@ -232,7 +236,7 @@ async def tailor_job_description(
     version = ResumeVersion(
         user_id=current_user.id,
         job_description_id=jd.id,
-        version_number=existing_count + 1,
+        version_number=highest + 1,
         structured_profile=tailored_profile,
         ats_score=ats_score,
         match_result=match_result,

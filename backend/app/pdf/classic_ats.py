@@ -61,7 +61,7 @@ class ClassicAtsTemplate(ResumeTemplate):
         contact_parts = [p for p in (personal.get("email"), personal.get("phone")) if p]
         if contact_parts:
             pdf.set_font("Helvetica", size=_BODY_SIZE)
-            pdf.cell(w=0, h=6, text=_sanitize(" | ".join(contact_parts)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.cell(w=0, h=6, text=" | ".join(_sanitize(p) for p in contact_parts), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         summary = profile.get("summary")
         if summary:
@@ -99,7 +99,7 @@ class ClassicAtsTemplate(ResumeTemplate):
         if certifications:
             self._section(pdf, "Certifications")
             pdf.set_font("Helvetica", size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=_sanitize(", ".join(certifications)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.multi_cell(w=0, h=5, text=", ".join(_sanitize(c) for c in certifications), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         return bytes(pdf.output())
 

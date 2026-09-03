@@ -151,6 +151,28 @@ def test_validate_no_fabrication_catches_more_projects_than_source():
     assert any("more project entries than source" in v for v in violations)
 
 
+def test_validate_no_fabrication_catches_duplicate_experience_indices():
+    # experience_order repeats index 0 three times — each entry individually
+    # traces back to a real source entry, but the count guard must still catch
+    # the amplification (more experience entries than source ever had).
+    tailored = _merge(
+        SOURCE_PROFILE,
+        {"experience_order": [0, 0, 0], "education_order": [], "projects_order": [], "skills": {}},
+    )
+    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
+    assert any("more experience entries than source" in v for v in violations)
+
+
+def test_validate_no_fabrication_catches_duplicate_education_indices():
+    # education_order repeats index 0 twice — source only has one education entry.
+    tailored = _merge(
+        SOURCE_PROFILE,
+        {"experience_order": [], "education_order": [0, 0], "projects_order": [], "skills": {}},
+    )
+    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
+    assert any("more education entries than source" in v for v in violations)
+
+
 def test_validate_no_fabrication_catches_changed_personal_information():
     tailored = _merge(SOURCE_PROFILE, {"experience_order": [], "education_order": [], "projects_order": [], "skills": {}})
     tailored["personal_information"] = {**tailored["personal_information"], "email": "hacked@example.com"}
