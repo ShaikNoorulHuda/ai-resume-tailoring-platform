@@ -1,7 +1,7 @@
 import uuid
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.job_descriptions import router as jd_router
@@ -94,3 +94,38 @@ def test_delete_requires_csrf(client_and_users):
     client.cookies.set("access_token", create_access_token(user_a.id))
     resp = client.delete(f"/api/job-descriptions/{jd_a1.id}")
     assert resp.status_code == 403
+
+
+def test_delete_job_description_also_deletes_its_resume_version_pdfs(db_session, tmp_path):
+    from app.core.storage import LocalStorage, get_storage
+    from app.models.resume_version import ResumeVersion
+
+    user = User(id=str(uuid.uuid4()), email="cascade-pdf@example.com", password_hash="x", full_name="X", role=UserRole.USER)
+    db_session.add(user)
+    db_session.commit()
+    jd = JobDescription(user_id=user.id, title="Temp", source="pasted", raw_text="x")
+    db_session.add(jd)
+    db_session.commit()
+
+    storage = LocalStorage(str(tmp_path))
+    pdf_path = storage.save(b"pdf-bytes", "pdf")
+    db_session.add(ResumeVersion(
+        user_id=user.id, job_description_id=jd.id, version_number=1,
+        structured_profile={}, ats_score={}, match_result={}, pdf_storage_path=pdf_path,
+    ))
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(jd_router, prefix="/api/job-descriptions")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_storage] = lambda: storage
+    from app.main import http_exception_handler
+
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    client = TestClient(app)
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.delete(f"/api/job-descriptions/{jd.id}", headers=CSRF)
+    assert resp.status_code == 200
+
+    with pytest.raises(FileNotFoundError):
+        storage.read(pdf_path)

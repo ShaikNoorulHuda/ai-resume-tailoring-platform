@@ -129,10 +129,14 @@ def delete_job_description(
     job_description_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    storage: StorageProvider = Depends(get_storage),
 ):
     jd = _get_owned_jd(db, job_description_id, current_user)
+    pdf_paths = [v.pdf_storage_path for v in jd.resume_versions]
     db.delete(jd)
     db.commit()
+    for path in pdf_paths:
+        storage.delete(path)
     return {"data": {"deleted": True}, "error": None}
 
 

@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_csrf_header
+from app.core.storage import StorageProvider, get_storage
 from app.core.version_serializers import _serialize_version, _summarize_version
 from app.database import get_db
 from app.models.resume_version import ResumeVersion
@@ -58,3 +59,18 @@ def get_resume_version(
 ):
     version = _get_owned_version(db, version_id, current_user)
     return {"data": _serialize_version(version, version.job_description.title), "error": None}
+
+
+@router.delete("/{version_id}", dependencies=[Depends(require_csrf_header)])
+def delete_resume_version(
+    version_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: StorageProvider = Depends(get_storage),
+):
+    version = _get_owned_version(db, version_id, current_user)
+    pdf_storage_path = version.pdf_storage_path
+    db.delete(version)
+    db.commit()
+    storage.delete(pdf_storage_path)
+    return {"data": {"deleted": True}, "error": None}
