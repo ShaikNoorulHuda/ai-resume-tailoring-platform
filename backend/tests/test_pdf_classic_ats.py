@@ -59,3 +59,29 @@ def test_render_falls_back_to_generic_heading_when_name_missing():
     reader = PdfReader(BytesIO(pdf_bytes))
     text = reader.pages[0].extract_text()
     assert "Resume" in text
+
+
+def test_render_sanitizes_smart_typography_instead_of_crashing():
+    profile = {
+        **EMPTY_PROFILE,
+        "personal_information": {"name": "Jane Doe", "email": None, "phone": None},
+        "summary": "Delivered results — exceeded goals… team said ‘great’ and “impactful” work.",
+        "experience": [
+            {
+                "title": "Senior Engineer",
+                "company": "Acme Corp",
+                "start_date": "2020",
+                "end_date": "Present",
+                "description": "Key wins:\n• Cut latency 40%\n• Led team — shipped early",
+            },
+        ],
+    }
+
+    pdf_bytes = ClassicAtsTemplate().render(profile)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = reader.pages[0].extract_text()
+    assert "Delivered results - exceeded goals..." in text
+    assert "'great'" in text
+    assert '"impactful"' in text
+    assert "- Cut latency 40%" in text
