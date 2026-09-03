@@ -1,0 +1,121 @@
+"use client";
+
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { ResumeVersionSummary } from "@/lib/types";
+
+export function TailoredVersionsPanel({
+  jobDescriptionId,
+  initialVersions,
+  hasResume,
+}: {
+  jobDescriptionId: string;
+  initialVersions: ResumeVersionSummary[];
+  hasResume: boolean;
+}) {
+  const [versions, setVersions] = useState<ResumeVersionSummary[]>(initialVersions);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+
+  async function tailor() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/job-descriptions/${jobDescriptionId}/tailor`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(body?.error?.message ?? "Couldn't tailor this resume");
+        return;
+      }
+      const body = await res.json();
+      setVersions((prev) => [body.data, ...prev]);
+    } catch {
+      setError("Couldn't reach the server — check your connection and try again");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteVersion(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/resume-versions/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setVersions((prev) => prev.filter((v) => v.id !== id));
+        setSelected((prev) => prev.filter((s) => s !== id));
+      }
+    } catch {
+      setError("Couldn't reach the server — check your connection and try again");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      if (prev.includes(id)) return prev.filter((s) => s !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  }
+
+  return (
+    <div className="mt-8 flex flex-col gap-4 rounded-xl border border-border/60 p-6">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-lg font-semibold">Tailored Resumes</h2>
+        <div className="flex items-center gap-2">
+          {selected.length === 2 && (
+            <Button variant="ghost" size="sm" asChild>
+              <a href={`/resume-versions/compare?a=${selected[0]}&b=${selected[1]}`}>Compare Selected</a>
+            </Button>
+          )}
+          <Button size="sm" onClick={tailor} disabled={loading || !hasResume}>
+            {loading ? "Tailoring..." : versions.length > 0 ? "Regenerate" : "Tailor Resume"}
+          </Button>
+        </div>
+      </div>
+
+      {!hasResume && <p className="text-sm text-muted-foreground">Upload a resume first to tailor it for this job.</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+
+      {versions.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {versions.map((version) => (
+            <li
+              key={version.id}
+              className="flex items-center justify-between gap-4 rounded-lg border border-border/60 px-4 py-2.5"
+            >
+              <label className="flex items-center gap-2.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(version.id)}
+                  onChange={() => toggleSelected(version.id)}
+                  aria-label={`Select v${version.version_number} for comparison`}
+                />
+                <span className="font-medium">v{version.version_number}</span>
+                <span className="text-muted-foreground">{version.overall_score}% match</span>
+                <span className="text-muted-foreground">ATS {version.ats_score}/100</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" asChild>
+                  <a href={`/api/resume-versions/${version.id}/pdf`}>Download PDF</a>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => deleteVersion(version.id)}
+                  disabled={deletingId === version.id}
+                >
+                  {deletingId === version.id ? "Deleting..." : "Delete"}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
