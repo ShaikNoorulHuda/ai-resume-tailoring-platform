@@ -188,6 +188,43 @@ async def test_search_raises_on_malformed_response_missing_results():
 
 
 @pytest.mark.asyncio
+async def test_search_raises_on_non_list_results():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"count": 0, "results": None})
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    with pytest.raises(JobProviderError, match="results"):
+        await provider.search(JobSearchParams(), http_client=client)
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_search_skips_non_dict_entries_in_results():
+    response = {
+        "count": 2,
+        "results": [
+            ADZUNA_RESPONSE_FULL["results"][0],
+            "not a job object",
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    result = await provider.search(JobSearchParams(country="gb"), http_client=client)
+    await client.aclose()
+
+    assert len(result.jobs) == 1
+    job = result.jobs[0]
+    assert job.external_id == "123456"
+    assert job.title == "Senior Data Scientist"
+    assert job.company == "Acme Corp"
+
+
+@pytest.mark.asyncio
 async def test_search_raises_on_non_json_response():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="not json")

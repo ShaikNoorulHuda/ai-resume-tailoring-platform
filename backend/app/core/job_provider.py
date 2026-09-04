@@ -139,7 +139,14 @@ class AdzunaProvider(JobProvider):
             if not isinstance(payload, dict) or "results" not in payload:
                 raise JobProviderError("Adzuna response was missing the results field")
 
-            jobs = [_normalize_job(raw, params.country) for raw in payload["results"]]
+            if not isinstance(payload["results"], list):
+                raise JobProviderError("Adzuna response's results field was not a list")
+
+            jobs = [
+                _normalize_job(raw, params.country)
+                for raw in payload["results"]
+                if isinstance(raw, dict)
+            ]
             return JobSearchResult(jobs=jobs, total_results=payload.get("count", len(jobs)), page=params.page)
         finally:
             if owns_client:
