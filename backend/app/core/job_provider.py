@@ -20,6 +20,8 @@ _CURRENCY_BY_COUNTRY = {
     "sg": "SGD", "us": "USD", "za": "ZAR",
 }
 
+SUPPORTED_COUNTRIES = frozenset(_CURRENCY_BY_COUNTRY)
+
 _JOB_TYPE_FLAGS = {"full_time", "part_time", "contract", "permanent"}
 
 _HYBRID_PATTERN = re.compile(r"\bhybrid\b", re.IGNORECASE)

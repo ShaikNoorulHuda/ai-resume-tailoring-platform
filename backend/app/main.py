@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api import admin, auth, job_descriptions, profile, resume, resume_versions
+from app.api import admin, auth, job_descriptions, jobs, profile, resume, resume_versions
 from app.config import settings
 from app.core.rate_limit import limiter
 
@@ -69,6 +69,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(job_descriptions.router, prefix="/api/job-descriptions", tags=["job-descriptions"])
+app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(resume.router, prefix="/api/resume", tags=["resume"])
 app.include_router(resume_versions.router, prefix="/api/resume-versions", tags=["resume-versions"])
