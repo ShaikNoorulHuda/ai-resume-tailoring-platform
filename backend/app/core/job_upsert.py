@@ -1,4 +1,7 @@
+from datetime import datetime
+
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import utcnow
@@ -22,27 +25,54 @@ def _apply_fields(job: Job, normalized: NormalizedJob) -> None:
     job.remote_type = normalized.remote_type
 
 
+def _find_existing(db: Session, normalized: NormalizedJob) -> Job | None:
+    return db.scalar(
+        select(Job).where(Job.source == normalized.source, Job.external_id == normalized.external_id)
+    )
+
+
+def _upsert_one(db: Session, normalized: NormalizedJob, now: datetime) -> Job:
+    existing = _find_existing(db, normalized)
+    if existing is not None:
+        _apply_fields(existing, normalized)
+        existing.last_seen_at = now
+        return existing
+
+    # The jobs table is global/shared, so a concurrent request can insert
+    # the same (source, external_id) between our SELECT above and this
+    # INSERT. A SAVEPOINT lets just this insert fail and roll back without
+    # poisoning the whole batch's outer transaction; on a race loss, fall
+    # through to updating the row the other request created.
+    try:
+        with db.begin_nested():
+            job = Job(source=normalized.source, external_id=normalized.external_id, first_seen_at=now, last_seen_at=now)
+            _apply_fields(job, normalized)
+            db.add(job)
+            db.flush()
+        return job
+    except IntegrityError:
+        existing = _find_existing(db, normalized)
+        if existing is None:
+            raise  # some other integrity error - don't swallow it
+        _apply_fields(existing, normalized)
+        existing.last_seen_at = now
+        return existing
+
+
 def upsert_jobs(db: Session, normalized_jobs: list[NormalizedJob]) -> list[Job]:
     """Upserts each NormalizedJob into the jobs table keyed on
     (source, external_id): updates every field + bumps last_seen_at for an
     existing row, inserts a new row with first_seen_at == last_seen_at for
     a new one. One shared timestamp for the whole batch (a single search's
-    results all "arrive" at the same moment). One commit for the batch."""
+    results all "arrive" at the same moment). One commit for the batch.
+
+    The jobs table is global/shared across all users, so concurrent
+    requests upserting the same (source, external_id) is expected; see
+    _upsert_one for the SAVEPOINT-based race recovery."""
     now = utcnow()
     result: list[Job] = []
     for normalized in normalized_jobs:
-        existing = db.scalar(
-            select(Job).where(Job.source == normalized.source, Job.external_id == normalized.external_id)
-        )
-        if existing is not None:
-            _apply_fields(existing, normalized)
-            existing.last_seen_at = now
-            result.append(existing)
-        else:
-            job = Job(source=normalized.source, external_id=normalized.external_id, first_seen_at=now, last_seen_at=now)
-            _apply_fields(job, normalized)
-            db.add(job)
-            result.append(job)
+        result.append(_upsert_one(db, normalized, now))
     db.commit()
     for job in result:
         db.refresh(job)

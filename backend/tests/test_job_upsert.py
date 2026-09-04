@@ -1,4 +1,5 @@
 from app.core.job_upsert import upsert_jobs
+from app.core.timeutil import utcnow
 from app.models.job import Job
 from app.schemas.job import NormalizedJob
 
@@ -55,3 +56,37 @@ def test_upsert_keeps_different_sources_with_same_external_id_as_distinct_rows(d
 def test_upsert_returns_empty_list_for_empty_input(db_session):
     assert upsert_jobs(db_session, []) == []
     assert db_session.query(Job).count() == 0
+
+
+def test_upsert_recovers_when_a_concurrent_insert_wins_the_race(db_session, monkeypatch):
+    """Simulates the race window: our own existence-check misses a row
+    that another (simulated-concurrent) transaction already committed, so
+    our own insert attempt hits the real unique constraint — upsert_jobs
+    must recover by falling back to updating that row, not propagate a
+    raw IntegrityError."""
+    existing = Job(
+        source="adzuna", external_id="1", title="Original", company="Acme",
+        location="London", description="Old.", requirements=[], skills=[],
+        url="https://example.com/1", first_seen_at=utcnow(), last_seen_at=utcnow(),
+    )
+    db_session.add(existing)
+    db_session.commit()
+    original_id = existing.id
+
+    real_scalar = db_session.scalar
+    call_count = {"n": 0}
+
+    def fake_scalar(stmt, *args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            return None  # simulate our transaction's snapshot missing the other transaction's commit
+        return real_scalar(stmt, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "scalar", fake_scalar)
+
+    result = upsert_jobs(db_session, [_normalized(external_id="1", title="Updated")])
+
+    assert len(result) == 1
+    assert result[0].id == original_id  # same row, not a duplicate
+    assert result[0].title == "Updated"
+    assert db_session.query(Job).count() == 1
