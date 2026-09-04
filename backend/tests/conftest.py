@@ -11,6 +11,16 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 
+# Ensure all models are registered on Base before any tests run
+import app.models.user  # noqa: F401
+import app.models.profile  # noqa: F401
+import app.models.token  # noqa: F401
+import app.models.audit  # noqa: F401
+import app.models.resume  # noqa: F401
+import app.models.job_description  # noqa: F401
+import app.models.resume_version  # noqa: F401
+import app.models.job  # noqa: F401
+
 
 @pytest.fixture()
 def db_session():
@@ -26,11 +36,6 @@ def db_session():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    import app.models.user  # noqa: F401  (ensures models are registered on Base)
-    import app.models.profile  # noqa: F401
-    import app.models.token  # noqa: F401
-    import app.models.audit  # noqa: F401
-
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
     session = Session()
