@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     ENV: str = "development"
     ANTHROPIC_API_KEY: str | None = None
     ANTHROPIC_MODEL: str = "claude-haiku-4-5-20251001"
+    ADZUNA_APP_ID: str | None = None
+    ADZUNA_APP_KEY: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

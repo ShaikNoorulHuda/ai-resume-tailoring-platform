@@ -1,0 +1,162 @@
+from abc import ABC, abstractmethod
+from datetime import datetime
+import re
+
+import httpx
+
+from app.config import settings
+from app.schemas.job import JobSearchParams, JobSearchResult, NormalizedJob
+
+ADZUNA_BASE_URL = "https://api.adzuna.com/v1/api/jobs"
+REQUEST_TIMEOUT_SECONDS = 10.0
+
+# Adzuna's supported country codes and their job-market currency. Adzuna's
+# job payload carries no currency field, so this is the only source of
+# truth for NormalizedJob.currency.
+_CURRENCY_BY_COUNTRY = {
+    "at": "EUR", "au": "AUD", "br": "BRL", "ca": "CAD", "ch": "CHF",
+    "de": "EUR", "es": "EUR", "fr": "EUR", "gb": "GBP", "in": "INR",
+    "it": "EUR", "mx": "MXN", "nl": "EUR", "nz": "NZD", "pl": "PLN",
+    "sg": "SGD", "us": "USD", "za": "ZAR",
+}
+
+_JOB_TYPE_FLAGS = {"full_time", "part_time", "contract", "permanent"}
+
+_HYBRID_PATTERN = re.compile(r"\bhybrid\b", re.IGNORECASE)
+_REMOTE_PATTERN = re.compile(r"\bremote\b|\bwork from home\b|\bwfh\b", re.IGNORECASE)
+
+
+class JobProviderError(Exception):
+    """Raised for any condition that should surface as a clean error to a
+    caller — network failure, timeout, non-2xx response, or a response
+    that isn't shaped like a job search result. A raw httpx exception
+    must never escape this module."""
+
+
+class JobProvider(ABC):
+    @abstractmethod
+    async def search(self, params: JobSearchParams) -> JobSearchResult:
+        """Returns one page of normalized job results. Raises
+        JobProviderError on any failure."""
+        raise NotImplementedError
+
+
+def _remote_type(title: str, description: str) -> str:
+    """Best-effort keyword scan — not authoritative. Checked in
+    hybrid-before-remote order since "hybrid" is the more specific claim
+    when a listing mentions both."""
+    text = f"{title} {description}"
+    if _HYBRID_PATTERN.search(text):
+        return "hybrid"
+    if _REMOTE_PATTERN.search(text):
+        return "remote"
+    return "on_site"
+
+
+def _employment_type(raw: dict) -> str | None:
+    contract_time = raw.get("contract_time")
+    contract_type = raw.get("contract_type")
+    if contract_time and contract_type:
+        return f"{contract_time}_{contract_type}"
+    return contract_type or contract_time
+
+
+def _posted_at(raw: dict) -> datetime | None:
+    created = raw.get("created")
+    if not created:
+        return None
+    try:
+        return datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+
+
+def _normalize_job(raw: dict, country: str) -> NormalizedJob:
+    title = raw.get("title") or ""
+    description = raw.get("description") or ""
+    return NormalizedJob(
+        external_id=str(raw.get("id") or ""),
+        title=title,
+        company=(raw.get("company") or {}).get("display_name") or "",
+        location=(raw.get("location") or {}).get("display_name") or "",
+        salary_min=raw.get("salary_min"),
+        salary_max=raw.get("salary_max"),
+        currency=_CURRENCY_BY_COUNTRY.get(country),
+        employment_type=_employment_type(raw),
+        description=description,
+        url=raw.get("redirect_url") or "",
+        posted_at=_posted_at(raw),
+        remote_type=_remote_type(title, description),
+    )
+
+
+class AdzunaProvider(JobProvider):
+    def __init__(self, app_id: str, app_key: str):
+        self._app_id = app_id
+        self._app_key = app_key
+
+    async def search(
+        self, params: JobSearchParams, *, http_client: httpx.AsyncClient | None = None
+    ) -> JobSearchResult:
+        query: dict[str, str | int] = {
+            "app_id": self._app_id,
+            "app_key": self._app_key,
+            "results_per_page": params.results_per_page,
+            "content-type": "application/json",
+        }
+        if params.keywords:
+            query["what"] = params.keywords
+        if params.location:
+            query["where"] = params.location
+        if params.salary_min is not None:
+            query["salary_min"] = params.salary_min
+        if params.salary_max is not None:
+            query["salary_max"] = params.salary_max
+        if params.posted_within_days is not None:
+            query["max_days_old"] = params.posted_within_days
+        for job_type in params.job_type or []:
+            if job_type in _JOB_TYPE_FLAGS:
+                query[job_type] = 1
+
+        url = f"{ADZUNA_BASE_URL}/{params.country}/search/{params.page}"
+
+        client = http_client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+        owns_client = http_client is None
+        try:
+            try:
+                response = await client.get(url, params=query)
+            except httpx.HTTPError as exc:
+                raise JobProviderError(f"Adzuna request failed: {exc}") from exc
+
+            if response.status_code >= 400:
+                raise JobProviderError(f"Adzuna returned status {response.status_code}")
+
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise JobProviderError("Adzuna response was not valid JSON") from exc
+
+            if not isinstance(payload, dict) or "results" not in payload:
+                raise JobProviderError("Adzuna response was missing the results field")
+
+            jobs = [_normalize_job(raw, params.country) for raw in payload["results"]]
+            return JobSearchResult(jobs=jobs, total_results=payload.get("count", len(jobs)), page=params.page)
+        finally:
+            if owns_client:
+                await client.aclose()
+
+
+_provider: JobProvider | None = None
+
+
+def get_job_provider() -> JobProvider:
+    """FastAPI dependency — routes take `Depends(get_job_provider)` rather
+    than constructing a provider directly, same pattern as
+    `get_llm_provider`/`get_storage`. Lazily constructs a single
+    AdzunaProvider on first use, not at import time, so importing this
+    module never requires ADZUNA_APP_ID/ADZUNA_APP_KEY to be set — only
+    actually calling the provider does."""
+    global _provider
+    if _provider is None:
+        _provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")
+    return _provider
