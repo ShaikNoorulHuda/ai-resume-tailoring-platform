@@ -7,18 +7,22 @@
 # enough to also register `User` (and vice versa) before ORM mapper
 # configuration ever runs.
 from app.models.audit import AuditLog
+from app.models.job import Job
 from app.models.job_description import JobDescription
 from app.models.profile import UserProfile
 from app.models.resume import Resume
+from app.models.resume_version import ResumeVersion
 from app.models.token import PasswordResetToken, RefreshToken
 from app.models.user import User, UserRole
 
 __all__ = [
     "AuditLog",
+    "Job",
     "JobDescription",
     "PasswordResetToken",
     "RefreshToken",
     "Resume",
+    "ResumeVersion",
     "User",
     "UserProfile",
     "UserRole",
