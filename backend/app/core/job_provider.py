@@ -71,14 +71,22 @@ def _posted_at(raw: dict) -> datetime | None:
         return None
 
 
+def _display_name(value: object) -> str:
+    """Adzuna's `company` and `location` are normally `{"display_name":
+    ...}` objects, but untrusted JSON can put anything there (a string, a
+    list, null). Anything that isn't a dict safely normalizes to ""
+    rather than raising AttributeError from a stray `.get()` call."""
+    return (value.get("display_name") or "") if isinstance(value, dict) else ""
+
+
 def _normalize_job(raw: dict, country: str) -> NormalizedJob:
     title = raw.get("title") or ""
     description = raw.get("description") or ""
     return NormalizedJob(
         external_id=str(raw.get("id") or ""),
         title=title,
-        company=(raw.get("company") or {}).get("display_name") or "",
-        location=(raw.get("location") or {}).get("display_name") or "",
+        company=_display_name(raw.get("company")),
+        location=_display_name(raw.get("location")),
         salary_min=raw.get("salary_min"),
         salary_max=raw.get("salary_max"),
         currency=_CURRENCY_BY_COUNTRY.get(country),
@@ -139,15 +147,32 @@ class AdzunaProvider(JobProvider):
             if not isinstance(payload, dict) or "results" not in payload:
                 raise JobProviderError("Adzuna response was missing the results field")
 
-            if not isinstance(payload["results"], list):
+            results = payload["results"]
+            if not isinstance(results, list):
                 raise JobProviderError("Adzuna response's results field was not a list")
 
-            jobs = [
-                _normalize_job(raw, params.country)
-                for raw in payload["results"]
-                if isinstance(raw, dict)
-            ]
-            return JobSearchResult(jobs=jobs, total_results=payload.get("count", len(jobs)), page=params.page)
+            # Everything from here converts untrusted parsed JSON into typed
+            # domain objects. Any exception raised during that conversion
+            # (pydantic.ValidationError — a ValueError subclass — plus
+            # AttributeError/TypeError/KeyError from malformed shapes we
+            # haven't anticipated) must become a JobProviderError: it is the
+            # only exception type allowed to escape this module.
+            try:
+                jobs = [
+                    _normalize_job(raw, params.country)
+                    for raw in results
+                    if isinstance(raw, dict)
+                ]
+                # Adzuna's `count` is the corpus-wide match total used for
+                # pagination, not len(jobs) — it can legitimately exceed the
+                # number of jobs on this page (or when some entries were
+                # filtered out above as malformed). Only fall back to
+                # len(jobs) when count is absent or not the int it should be.
+                count = payload.get("count")
+                total = count if isinstance(count, int) else len(jobs)
+                return JobSearchResult(jobs=jobs, total_results=total, page=params.page)
+            except (ValueError, TypeError, AttributeError, KeyError) as exc:
+                raise JobProviderError(f"Adzuna response could not be normalized: {exc}") from exc
         finally:
             if owns_client:
                 await client.aclose()

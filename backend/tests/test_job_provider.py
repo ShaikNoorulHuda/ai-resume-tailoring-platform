@@ -278,6 +278,87 @@ async def test_remote_type_defaults_to_on_site():
     assert result.jobs[0].remote_type == "on_site"
 
 
+@pytest.mark.asyncio
+async def test_search_tolerates_company_as_wrong_type():
+    # `company` is OPTIONAL on NormalizedJob's construction path — a safe
+    # "" default exists via _display_name — so a malformed individual field
+    # (a string instead of a {"display_name": ...} object) is tolerated,
+    # not raised.
+    response = {
+        "count": 1,
+        "results": [{**ADZUNA_RESPONSE_FULL["results"][0], "company": "Acme Corp"}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    result = await provider.search(JobSearchParams(country="gb"), http_client=client)
+    await client.aclose()
+
+    assert result.jobs[0].company == ""
+
+
+@pytest.mark.asyncio
+async def test_search_tolerates_location_as_wrong_type():
+    # Same reasoning as company: `location` is OPTIONAL via _display_name's
+    # "" fallback, so a list in place of a display_name object is tolerated.
+    response = {
+        "count": 1,
+        "results": [{**ADZUNA_RESPONSE_FULL["results"][0], "location": ["London", "UK"]}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    result = await provider.search(JobSearchParams(country="gb"), http_client=client)
+    await client.aclose()
+
+    assert result.jobs[0].location == ""
+
+
+@pytest.mark.asyncio
+async def test_search_raises_job_provider_error_on_title_wrong_type():
+    # `title` is a REQUIRED str field on NormalizedJob with no safe default
+    # to fall back to, so pydantic.ValidationError during NormalizedJob(...)
+    # construction must surface as JobProviderError, not escape raw.
+    response = {
+        "count": 1,
+        "results": [{**ADZUNA_RESPONSE_FULL["results"][0], "title": 12345}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    with pytest.raises(JobProviderError, match="normalized"):
+        await provider.search(JobSearchParams(country="gb"), http_client=client)
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_search_falls_back_to_len_jobs_when_count_is_non_numeric():
+    response = {
+        "count": "many",
+        "results": [ADZUNA_RESPONSE_FULL["results"][0]],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    provider = AdzunaProvider(app_id="id", app_key="key")
+    client = _client(handler)
+    result = await provider.search(JobSearchParams(country="gb"), http_client=client)
+    await client.aclose()
+
+    assert result.total_results == 1
+    assert len(result.jobs) == 1
+
+
 def test_get_job_provider_returns_singleton_adzuna_provider(monkeypatch):
     import app.core.job_provider as job_provider_module
 
