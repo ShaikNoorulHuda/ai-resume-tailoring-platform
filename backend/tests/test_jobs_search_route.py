@@ -261,3 +261,33 @@ def test_search_still_succeeds_even_if_record_event_raises(app_client, monkeypat
 
     assert resp.status_code == 200
     assert db_session.query(UsageEvent).count() == 0  # the broken call recorded nothing, but didn't break the route either
+
+
+def test_search_still_succeeds_even_if_commit_fails_during_tracking(app_client, monkeypatch):
+    """Proves that when db.commit() fails during usage_tracking, the rollback
+    prevents PendingRollbackError from cascading to subsequent queries."""
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    original_commit = db_session.commit
+    commit_call_count = [0]
+
+    def _commit_with_failure_on_tracking():
+        commit_call_count[0] += 1
+        # First commit: upsert_jobs succeeds
+        # Second commit: tracking's db.commit() raises
+        if commit_call_count[0] == 2:
+            raise RuntimeError("DB constraint violation during tracking insert")
+        return original_commit()
+
+    monkeypatch.setattr(db_session, "commit", _commit_with_failure_on_tracking)
+
+    # Without the db.rollback() fix, this would raise PendingRollbackError
+    # when hidden_job_ids() tries to query after the failed commit.
+    resp = client.get("/api/jobs/search", params={"keywords": "data scientist"})
+
+    assert resp.status_code == 200
+    # The route succeeds despite tracking commit failure
+    body = resp.json()["data"]
+    assert body["total_results"] == 1
+    assert len(body["jobs"]) == 1

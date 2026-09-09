@@ -96,6 +96,7 @@ async def search_jobs(
             )
             db.commit()
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a failed job search", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -108,6 +109,7 @@ async def search_jobs(
         )
         db.commit()
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
 
     hidden_ids = hidden_job_ids(db, current_user.id)
@@ -252,6 +254,7 @@ async def export_jobs(
         )
         db.commit()
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a job export", exc_info=True)
 
     filename = f"jobs-export-{utcnow().strftime('%Y-%m-%d')}.xlsx"
