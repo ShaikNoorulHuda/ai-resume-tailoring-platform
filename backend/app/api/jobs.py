@@ -191,7 +191,23 @@ async def export_jobs(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    jobs = [job for job in (db.get(Job, job_id) for job_id in payload.job_ids) if job is not None]
+    # Resolve every requested id to its canonical job and collapse to
+    # unique canonicals, preserving first-appearance order -- same
+    # resolve_canonical step every other job route takes before acting on
+    # a job id (search_jobs, match_job, job_states.py's get_job_detail/
+    # put_job_state/delete_job_state), so exporting a duplicate's id
+    # exports the canonical (fully-populated) row instead of the
+    # duplicate stub, and a repeated id in the request produces one row.
+    jobs: list[Job] = []
+    seen_ids: set[str] = set()
+    for job_id in payload.job_ids:
+        job = db.get(Job, job_id)
+        if job is None:
+            continue
+        canonical = resolve_canonical(db, job)
+        if canonical.id not in seen_ids:
+            seen_ids.add(canonical.id)
+            jobs.append(canonical)
     if not jobs:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="None of the requested jobs were found")
 

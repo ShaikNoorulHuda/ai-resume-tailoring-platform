@@ -176,6 +176,38 @@ def test_export_rejects_empty_job_ids(app_client):
     assert resp.status_code == 422
 
 
+def test_export_resolves_duplicate_job_id_to_canonical(app_client):
+    """Mirrors search_jobs/match_job/get_job_detail's existing
+    resolve_canonical behavior -- exporting a duplicate's id should export
+    the canonical (fully-populated) row, not the duplicate stub."""
+    client, user, db_session = app_client
+    canonical = _job(source="adzuna", external_id="1", title="Canonical Title")
+    db_session.add(canonical)
+    db_session.commit()
+    duplicate = _job(source="indeed", external_id="1", title="Duplicate Title", duplicate_of_job_id=canonical.id)
+    db_session.add(duplicate)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/export", json={"job_ids": [duplicate.id]}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    wb = load_workbook(BytesIO(resp.content))
+    ws = wb["Matched Jobs"]
+    assert ws.max_row == 2  # header + the one canonical row
+    assert ws.cell(row=2, column=1).value == "Canonical Title"
+
+
+def test_export_dedupes_repeated_job_id_to_a_single_row(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/export", json={"job_ids": [job.id, job.id]}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    wb = load_workbook(BytesIO(resp.content))
+    assert wb["Matched Jobs"].max_row == 2  # header + one row, not two
+
+
 def test_export_rejects_malformed_search_criteria_shape_instead_of_500ing(app_client):
     """A nested dict value (e.g. {"keywords": {"a": 1}}) previously reached
     job_export.py unvalidated and raised an unhandled ValueError there
