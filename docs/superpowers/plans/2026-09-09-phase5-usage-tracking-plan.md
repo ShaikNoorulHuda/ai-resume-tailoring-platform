@@ -12,7 +12,7 @@
 
 - Design doc: `docs/superpowers/specs/2026-09-09-phase5-usage-tracking-design.md` — read it before starting; this plan implements it exactly, including its pre-implementation correction of the instrumented-call-site list.
 - `record_event()` never commits — the caller's existing `db.commit()` covers it (same convention as `app/core/job_dedup.py`; contrast with `app/core/job_state.py`, which commits itself because it has no wrapping route transaction to rely on — here every call site already commits or returns without needing to).
-- Every call site wraps its `record_event` call in `try/except Exception`, logs via `logger.warning(...)`, and never re-raises — a tracking failure must be invisible to the caller.
+- Every call site wraps its `record_event` call in `try/except Exception`, calls `db.rollback()` first (a failed `db.commit()` — not just a failed `record_event()` — otherwise leaves the session in SQLAlchemy's pending-rollback state, so the next query on that session raises unhandled), then logs via `logger.warning(...)`, and never re-raises — a tracking failure must be invisible to the caller. *(Correction, added after Task 3's review: the task bodies below were originally written without `db.rollback()` — every `except Exception:` block in this plan now includes it; this was a real gap, not a style choice.)*
 - Token counts are explicitly out of scope for this spec — every `llm_request` event's `meta` has no `tokens_used` key at all (not `null` — just absent, since nothing computes it yet).
 - No new Pydantic schema, no new API route — nothing in this spec is exposed over HTTP.
 - Migration numbering: this repo's latest is `migrations/versions/0008_job_states.py` (`revision = 'e1b4a7f92c3d'`) — the new migration's `down_revision` must be `'e1b4a7f92c3d'`.
@@ -481,6 +481,7 @@ with:
             )
             db.commit()
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a failed job search", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -493,6 +494,7 @@ with:
         )
         db.commit()
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
 ```
 
@@ -512,6 +514,7 @@ Modify `app/api/jobs.py`'s `export_jobs` — insert after `content = build_expor
         )
         db.commit()
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a job export", exc_info=True)
 
     filename = f"jobs-export-{utcnow().strftime('%Y-%m-%d')}.xlsx"
@@ -654,6 +657,7 @@ with:
                 )
                 db.commit()
             except Exception:
+                db.rollback()
                 logger.warning("usage_tracking.record_event failed for a failed job match analysis", exc_info=True)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -663,6 +667,7 @@ with:
                 success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
             )
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a successful job match analysis", exc_info=True)
 
         job.analysis = analysis
@@ -826,6 +831,7 @@ with:
             )
             db.commit()
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a failed JD analysis", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -835,6 +841,7 @@ with:
             success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
         )
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful JD analysis", exc_info=True)
 
     jd.analysis = analysis
@@ -953,6 +960,7 @@ with:
                 )
                 db.commit()
             except Exception:
+                db.rollback()
                 logger.warning("usage_tracking.record_event failed for a failed JD analysis in tailor", exc_info=True)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -962,6 +970,7 @@ with:
                 success=True, meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": None},
             )
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a successful JD analysis in tailor", exc_info=True)
 
         jd.analyzed_at = utcnow()
@@ -978,6 +987,7 @@ with:
             )
             db.commit()
         except Exception:
+            db.rollback()
             logger.warning("usage_tracking.record_event failed for a failed resume tailoring", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -987,6 +997,7 @@ with:
             success=True, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": None},
         )
     except Exception:
+        db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful resume tailoring", exc_info=True)
 ```
 
