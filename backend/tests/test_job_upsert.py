@@ -90,3 +90,69 @@ def test_upsert_recovers_when_a_concurrent_insert_wins_the_race(db_session, monk
     assert result[0].id == original_id  # same row, not a duplicate
     assert result[0].title == "Updated"
     assert db_session.query(Job).count() == 1
+
+
+def test_upsert_sets_experience_level_from_title(db_session):
+    job = upsert_jobs(db_session, [_normalized(title="Senior Engineer")])[0]
+    assert job.experience_level == "senior"
+
+
+def test_upsert_recomputes_experience_level_on_update(db_session):
+    first = upsert_jobs(db_session, [_normalized(title="Engineer")])[0]
+    assert first.experience_level is None
+
+    updated = upsert_jobs(db_session, [_normalized(title="Senior Engineer")])[0]
+    assert updated.experience_level == "senior"
+
+
+def test_upsert_sets_duplicate_of_job_id_when_a_matching_canonical_exists(db_session):
+    first = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/1",
+        )
+    ])[0]
+    assert first.duplicate_of_job_id is None  # first-seen is canonical
+
+    second = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="indeed", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/2",
+        )
+    ])[0]
+    assert second.duplicate_of_job_id == first.id
+
+
+def test_upsert_leaves_duplicate_of_job_id_unset_when_no_match_exists(db_session):
+    job = upsert_jobs(db_session, [_normalized()])[0]
+    assert job.duplicate_of_job_id is None
+
+
+def test_upsert_never_touches_duplicate_of_job_id_on_update(db_session):
+    from app.models.job import Job
+
+    canonical = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/1",
+        )
+    ])[0]
+    duplicate = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="indeed", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/2",
+        )
+    ])[0]
+    assert duplicate.duplicate_of_job_id == canonical.id
+
+    # Re-upserting the duplicate (an update, not a new insert) must not
+    # re-evaluate or clear its canonical pointer.
+    updated_duplicate = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="indeed", title="Engineer (Updated)", company="Acme",
+            location="London", description="Build things.", url="https://example.com/2",
+        )
+    ])[0]
+    assert updated_duplicate.id == duplicate.id
+    assert updated_duplicate.duplicate_of_job_id == canonical.id
+    assert db_session.query(Job).count() == 2

@@ -4,6 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.experience_level import experience_level
+from app.core.job_dedup import find_canonical_match
 from app.core.timeutil import utcnow
 from app.models.job import Job
 from app.schemas.job import NormalizedJob
@@ -23,6 +25,7 @@ def _apply_fields(job: Job, normalized: NormalizedJob) -> None:
     job.url = normalized.url
     job.posted_at = normalized.posted_at
     job.remote_type = normalized.remote_type
+    job.experience_level = experience_level(normalized.title, normalized.description)
 
 
 def _find_existing(db: Session, normalized: NormalizedJob) -> Job | None:
@@ -43,9 +46,18 @@ def _upsert_one(db: Session, normalized: NormalizedJob, now: datetime) -> Job:
     # INSERT. A SAVEPOINT lets just this insert fail and roll back without
     # poisoning the whole batch's outer transaction; on a race loss, fall
     # through to updating the row the other request created.
+    #
+    # Dedup is evaluated only here, on the genuine-insert path — a row
+    # reached via _find_existing above is an update, not a new dedup
+    # candidate, and duplicate_of_job_id is never touched on that path.
     try:
         with db.begin_nested():
-            job = Job(source=normalized.source, external_id=normalized.external_id, first_seen_at=now, last_seen_at=now)
+            canonical = find_canonical_match(db, normalized.title, normalized.company, normalized.location)
+            job = Job(
+                source=normalized.source, external_id=normalized.external_id,
+                first_seen_at=now, last_seen_at=now,
+                duplicate_of_job_id=canonical.id if canonical is not None else None,
+            )
             _apply_fields(job, normalized)
             db.add(job)
             db.flush()
