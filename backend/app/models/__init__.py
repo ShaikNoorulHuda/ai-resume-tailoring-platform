@@ -9,6 +9,7 @@
 from app.models.audit import AuditLog
 from app.models.job import Job
 from app.models.job_description import JobDescription
+from app.models.job_state import JobState
 from app.models.profile import UserProfile
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
@@ -19,6 +20,7 @@ __all__ = [
     "AuditLog",
     "Job",
     "JobDescription",
+    "JobState",
     "PasswordResetToken",
     "RefreshToken",
     "Resume",
