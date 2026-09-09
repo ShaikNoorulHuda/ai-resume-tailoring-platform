@@ -60,6 +60,12 @@ def test_location_remote_job_with_non_remote_preference_falls_back_to_city_check
     assert _score_location(job, profile) == 100.0
 
 
+def test_location_remote_preference_is_case_insensitive():
+    job = _job(remote_type="remote")
+    profile = {"remote_preference": "  Remote  ", "preferred_cities": [], "preferred_countries": []}
+    assert _score_location(job, profile) == 100.0
+
+
 # --- salary scoring ---
 
 def test_salary_scores_100_when_job_salary_max_unset():

@@ -34,7 +34,7 @@ class Job(Base):
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     remote_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     experience_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    duplicate_of_job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=True)
+    duplicate_of_job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=True, index=True)
     analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

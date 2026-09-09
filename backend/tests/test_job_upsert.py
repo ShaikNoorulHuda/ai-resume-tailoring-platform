@@ -123,6 +123,22 @@ def test_upsert_sets_duplicate_of_job_id_when_a_matching_canonical_exists(db_ses
     assert second.duplicate_of_job_id == first.id
 
 
+def test_upsert_does_not_dedup_two_jobs_from_the_same_source(db_session):
+    first = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="1", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/1",
+        )
+    ])[0]
+    second = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="2", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/2",
+        )
+    ])[0]
+    assert second.duplicate_of_job_id is None  # same source, same triple -> NOT deduped
+
+
 def test_upsert_leaves_duplicate_of_job_id_unset_when_no_match_exists(db_session):
     job = upsert_jobs(db_session, [_normalized()])[0]
     assert job.duplicate_of_job_id is None

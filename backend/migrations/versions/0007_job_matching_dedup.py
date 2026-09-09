@@ -22,13 +22,18 @@ def upgrade() -> None:
     op.add_column('jobs', sa.Column('duplicate_of_job_id', sa.String(length=36), nullable=True))
     op.add_column('jobs', sa.Column('analysis', sa.JSON(), nullable=True))
     op.add_column('jobs', sa.Column('analyzed_at', sa.DateTime(), nullable=True))
-    op.create_foreign_key(
-        'fk_jobs_duplicate_of_job_id', 'jobs', 'jobs', ['duplicate_of_job_id'], ['id']
-    )
+    # batch_alter_table is a no-op passthrough on Postgres and does the
+    # correct copy-and-move rewrite on SQLite, which cannot ALTER TABLE to
+    # add/drop constraints directly.
+    with op.batch_alter_table('jobs') as batch_op:
+        batch_op.create_foreign_key('fk_jobs_duplicate_of_job_id', 'jobs', ['duplicate_of_job_id'], ['id'])
+        batch_op.create_index('ix_jobs_duplicate_of_job_id', ['duplicate_of_job_id'])
 
 
 def downgrade() -> None:
-    op.drop_constraint('fk_jobs_duplicate_of_job_id', 'jobs', type_='foreignkey')
+    with op.batch_alter_table('jobs') as batch_op:
+        batch_op.drop_index('ix_jobs_duplicate_of_job_id')
+        batch_op.drop_constraint('fk_jobs_duplicate_of_job_id', type_='foreignkey')
     op.drop_column('jobs', 'analyzed_at')
     op.drop_column('jobs', 'analysis')
     op.drop_column('jobs', 'duplicate_of_job_id')

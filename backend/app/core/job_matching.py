@@ -17,7 +17,7 @@ _REMOTE_ACCEPTING = {"remote", "any"}
 
 
 def _score_location(job: Job, user_profile: dict) -> float:
-    remote_preference = user_profile.get("remote_preference")
+    remote_preference = (user_profile.get("remote_preference") or "").strip().lower()
     preferred_cities = [c.lower() for c in (user_profile.get("preferred_cities") or [])]
     preferred_countries = [c.lower() for c in (user_profile.get("preferred_countries") or [])]
 

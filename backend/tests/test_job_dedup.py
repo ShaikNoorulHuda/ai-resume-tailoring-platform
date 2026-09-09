@@ -15,7 +15,7 @@ def test_normalize_ignores_case_and_extra_whitespace(db_session):
     db_session.add(canonical)
     db_session.commit()
 
-    match = find_canonical_match(db_session, "senior engineer", "acme ltd", "london")
+    match = find_canonical_match(db_session, "indeed", "senior engineer", "acme ltd", "london")
     assert match.id == canonical.id
 
 
@@ -23,7 +23,7 @@ def test_no_match_when_triple_differs(db_session):
     db_session.add(_job("adzuna", "1", title="Senior Engineer", company="Acme", location="London"))
     db_session.commit()
 
-    assert find_canonical_match(db_session, "Senior Engineer", "Acme", "Manchester") is None
+    assert find_canonical_match(db_session, "indeed", "Senior Engineer", "Acme", "Manchester") is None
 
 
 def test_ignores_non_canonical_rows(db_session):
@@ -35,8 +35,15 @@ def test_ignores_non_canonical_rows(db_session):
     db_session.commit()
 
     # A third source with the same triple must match the canonical, not the duplicate
-    match = find_canonical_match(db_session, "Engineer", "Acme", "London")
+    match = find_canonical_match(db_session, "reed", "Engineer", "Acme", "London")
     assert match.id == canonical.id
+
+
+def test_no_match_when_same_source_even_with_matching_triple(db_session):
+    db_session.add(_job("adzuna", "1", title="Engineer", company="Acme", location="London"))
+    db_session.commit()
+
+    assert find_canonical_match(db_session, "adzuna", "Engineer", "Acme", "London") is None
 
 
 def test_resolve_canonical_returns_self_when_canonical(db_session):

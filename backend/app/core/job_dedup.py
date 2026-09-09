@@ -8,20 +8,31 @@ def _normalize(s: str) -> str:
     return " ".join(s.split()).strip().lower()
 
 
-def find_canonical_match(db: Session, title: str, company: str, location: str) -> Job | None:
-    """Linear scan over canonical jobs (duplicate_of_job_id IS NULL),
-    comparing normalized (title, company, location) triples in Python —
-    whitespace collapsing isn't expressible as a portable SQL filter, and a
-    plain scan is acceptable at this app's scale (job_upsert.py takes the
-    same simple-over-optimized stance elsewhere). Only called on the insert
-    path of upsert_jobs; a fuzzier or indexed approach is explicitly future
-    work per the Spec 3 design doc."""
+def find_canonical_match(db: Session, source: str, title: str, company: str, location: str) -> Job | None:
+    """Linear scan over canonical jobs (duplicate_of_job_id IS NULL) from a
+    DIFFERENT source than `source`, comparing normalized (title, company,
+    location) triples in Python — whitespace collapsing isn't expressible
+    as a portable SQL filter, and a plain scan is acceptable at this app's
+    scale (job_upsert.py takes the same simple-over-optimized stance
+    elsewhere). Only compares against other sources: two listings from the
+    SAME source are already distinguished by (source, external_id) — Spec
+    2's upsert key — so a same-source triple collision here would silently
+    and permanently hide a second genuinely distinct listing from that
+    source, which is not what cross-source dedup means. The scan selects
+    only the (id, title, company, location) columns it actually compares,
+    rather than hydrating full Job rows with their Text description and
+    JSON analysis blob. Only called on the insert path of upsert_jobs; a
+    fuzzier or indexed approach is explicitly future work per the Spec 3
+    design doc."""
     target = (_normalize(title), _normalize(company), _normalize(location))
-    canonicals = db.scalars(select(Job).where(Job.duplicate_of_job_id.is_(None))).all()
-    for candidate in canonicals:
-        candidate_triple = (_normalize(candidate.title), _normalize(candidate.company), _normalize(candidate.location))
+    candidates = db.execute(
+        select(Job.id, Job.title, Job.company, Job.location)
+        .where(Job.duplicate_of_job_id.is_(None), Job.source != source)
+    ).all()
+    for candidate_id, candidate_title, candidate_company, candidate_location in candidates:
+        candidate_triple = (_normalize(candidate_title), _normalize(candidate_company), _normalize(candidate_location))
         if candidate_triple == target:
-            return candidate
+            return db.get(Job, candidate_id)
     return None
 
 
