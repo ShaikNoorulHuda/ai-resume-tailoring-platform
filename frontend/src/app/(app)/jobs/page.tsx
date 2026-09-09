@@ -18,9 +18,9 @@ export default async function JobsPage({
   return (
     <main className="mx-auto max-w-4xl px-6 py-10">
       <h1 className="mb-8 text-2xl font-semibold">Find Jobs</h1>
-      <JobFilters initialFilters={filters} />
+      <JobFilters key={qs} initialFilters={filters} />
       <div className="mt-8">
-        <JobDashboardResults initialJobs={jobs} />
+        <JobDashboardResults key={qs} initialJobs={jobs} />
       </div>
     </main>
   );

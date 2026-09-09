@@ -82,3 +82,12 @@ def test_resume_router_is_mounted(real_app_client):
 def test_job_descriptions_router_is_mounted(real_app_client):
     resp = real_app_client.get("/api/job-descriptions")
     assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated
+
+
+def test_jobs_search_route_is_registered_before_job_states_catchall():
+    from app.main import app
+
+    paths = [route.path for route in app.routes if hasattr(route, "path")]
+    search_index = paths.index("/api/jobs/search")
+    catchall_index = paths.index("/api/jobs/{job_id}")
+    assert search_index < catchall_index

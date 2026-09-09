@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.job_states import router as job_states_router
-from app.core.job_state import set_state
+from app.core.job_state import get_state, set_state
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
@@ -181,3 +181,36 @@ def test_job_detail_route_requires_authentication(app_client):
 
     resp = client.get(f"/api/jobs/{job.id}")
     assert resp.status_code == 401
+
+
+def test_put_state_on_duplicates_id_resolves_to_canonical(app_client):
+    client, user, db_session = app_client
+    canonical = _job(source="adzuna", external_id="1")
+    db_session.add(canonical)
+    db_session.commit()
+    duplicate = _job(source="indeed", external_id="1", duplicate_of_job_id=canonical.id)
+    db_session.add(duplicate)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{duplicate.id}/state", json={"state": "saved"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    assert get_state(db_session, user.id, canonical.id) == "saved"
+    assert get_state(db_session, user.id, duplicate.id) is None
+
+
+def test_delete_state_on_duplicates_id_resolves_to_canonical(app_client):
+    client, user, db_session = app_client
+    canonical = _job(source="adzuna", external_id="1")
+    db_session.add(canonical)
+    db_session.commit()
+    duplicate = _job(source="indeed", external_id="1", duplicate_of_job_id=canonical.id)
+    db_session.add(duplicate)
+    db_session.commit()
+
+    set_state(db_session, user.id, canonical.id, "saved")
+
+    resp = client.delete(f"/api/jobs/{duplicate.id}/state", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    assert get_state(db_session, user.id, canonical.id) is None
