@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
+from app.core.job_dedup import count_sources, resolve_canonical
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
 from app.core.job_upsert import upsert_jobs
@@ -18,7 +19,7 @@ from app.schemas.job import JobSearchParams
 router = APIRouter()
 
 
-def _serialize(job: Job) -> dict:
+def _serialize(job: Job, source_count: int) -> dict:
     return {
         "id": job.id,
         "source": job.source,
@@ -36,6 +37,8 @@ def _serialize(job: Job) -> dict:
         "url": job.url,
         "posted_at": job.posted_at.isoformat() if job.posted_at else None,
         "remote_type": job.remote_type,
+        "experience_level": job.experience_level,
+        "source_count": source_count,
         "first_seen_at": job.first_seen_at.isoformat(),
         "last_seen_at": job.last_seen_at.isoformat(),
     }
@@ -79,9 +82,23 @@ async def search_jobs(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
     jobs = upsert_jobs(db, result.jobs)
+
+    # Resolve every result to its canonical job and collapse to unique
+    # canonicals, preserving first-appearance order — a page can otherwise
+    # show the same canonical job twice if two of its duplicates both
+    # appear in one search's raw results. total_results/page stay Adzuna's
+    # own corpus-wide numbers, unaffected by this display-level collapse.
+    canonical_jobs: list[Job] = []
+    seen_ids: set[str] = set()
+    for job in jobs:
+        canonical = resolve_canonical(db, job)
+        if canonical.id not in seen_ids:
+            seen_ids.add(canonical.id)
+            canonical_jobs.append(canonical)
+
     return {
         "data": {
-            "jobs": [_serialize(job) for job in jobs],
+            "jobs": [_serialize(job, count_sources(db, job.id)) for job in canonical_jobs],
             "total_results": result.total_results,
             "page": result.page,
         },

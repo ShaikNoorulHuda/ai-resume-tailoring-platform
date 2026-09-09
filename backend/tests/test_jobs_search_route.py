@@ -110,3 +110,57 @@ def test_search_rejects_results_per_page_over_50(app_client):
     client.cookies.set("access_token", create_access_token(user.id))
     resp = client.get("/api/jobs/search", params={"results_per_page": 100})
     assert resp.status_code == 422
+
+
+def test_search_collapses_duplicate_across_sources_to_one_result_with_source_count(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    fake_provider.result = JobSearchResult(
+        jobs=[_normalized(external_id="1", title="Engineer")], total_results=1, page=1
+    )
+    resp1 = client.get("/api/jobs/search")
+    assert len(resp1.json()["data"]["jobs"]) == 1
+
+    fake_provider.result = JobSearchResult(
+        jobs=[
+            NormalizedJob(
+                external_id="1", source="indeed", title="Engineer", company="Acme",
+                location="London", description="Build things.", url="https://example.com/indeed/1",
+            )
+        ],
+        total_results=1, page=1,
+    )
+    resp2 = client.get("/api/jobs/search")
+    body = resp2.json()["data"]
+    assert len(body["jobs"]) == 1
+    assert body["jobs"][0]["source"] == "adzuna"  # first-seen stays canonical
+    assert body["jobs"][0]["source_count"] == 2
+
+
+def test_search_result_includes_experience_level(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    fake_provider.result = JobSearchResult(
+        jobs=[_normalized(external_id="1", title="Senior Engineer")], total_results=1, page=1
+    )
+    resp = client.get("/api/jobs/search")
+    assert resp.json()["data"]["jobs"][0]["experience_level"] == "senior"
+
+
+def test_search_non_duplicate_jobs_each_have_source_count_one(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    # Distinct titles so the two jobs don't collide on the (title, company,
+    # location) triple that find_canonical_match dedupes on (Task 3) — the
+    # brief's verbatim test data reused _normalized()'s shared defaults for
+    # both jobs, which made them collapse to one canonical instead of
+    # exercising the "two genuinely different jobs" case this test names.
+    fake_provider.result = JobSearchResult(
+        jobs=[_normalized(external_id="1"), _normalized(external_id="2", title="Data Scientist")],
+        total_results=2, page=1,
+    )
+    resp = client.get("/api/jobs/search")
+    body = resp.json()["data"]
+    assert len(body["jobs"]) == 2
+    assert all(j["source_count"] == 1 for j in body["jobs"])
