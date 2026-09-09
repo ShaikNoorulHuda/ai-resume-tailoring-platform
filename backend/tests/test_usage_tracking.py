@@ -43,13 +43,21 @@ def test_record_event_defaults_meta_to_none_not_empty_dict(db_session):
 def test_record_event_does_not_commit_itself(db_session):
     """The caller's transaction owns the commit — record_event only adds to
     the session, matching app/core/job_dedup.py's convention (contrast
-    with job_state.py, which commits itself because nothing else does)."""
+    with job_state.py, which commits itself because nothing else does).
+    Checked via Session.new (pending-add tracking) rather than a
+    same-session query count, since SQLAlchemy autoflushes pending changes
+    before executing any query — an uncommitted add IS visible to a query
+    on the same session, so a query-based check can't distinguish
+    "added" from "committed" here."""
     user = _user(db_session)
-    record_event(db_session, user_id=user.id, event_type="job_search")
+    event = record_event(db_session, user_id=user.id, event_type="job_search")
 
-    assert db_session.query(UsageEvent).count() == 0  # nothing committed yet
+    assert event in db_session.new  # pending, not yet committed
+
     db_session.commit()
-    assert db_session.query(UsageEvent).count() == 1
+
+    assert event not in db_session.new
+    assert db_session.query(UsageEvent).filter_by(id=event.id).count() == 1
 
 
 def test_two_events_with_different_types_are_independently_queryable(db_session):
