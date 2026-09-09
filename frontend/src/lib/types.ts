@@ -149,3 +149,35 @@ export type VersionComparison = {
   a: ResumeVersionDetail;
   b: ResumeVersionDetail;
 };
+
+export type JobState = "saved" | "hidden" | null;
+
+export type JobSummary = {
+  id: string;
+  source: string;
+  external_id: string;
+  title: string;
+  company: string;
+  location: string;
+  salary_min: number | null;
+  salary_max: number | null;
+  currency: string | null;
+  employment_type: string | null;
+  description: string;
+  requirements: string[];
+  skills: string[];
+  url: string;
+  posted_at: string | null;
+  remote_type: string | null;
+  experience_level: string | null;
+  source_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  state: JobState;
+};
+
+export type JobSearchResponse = {
+  jobs: JobSummary[];
+  total_results: number;
+  page: number;
+};
