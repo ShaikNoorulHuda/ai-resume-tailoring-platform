@@ -47,3 +47,41 @@ def test_first_seen_and_last_seen_default_to_now(db_session):
     job = db_session.query(Job).one()
     assert job.first_seen_at is not None
     assert job.last_seen_at is not None
+
+
+def test_new_fields_default_to_none():
+    job = _job()
+    assert job.experience_level is None
+    assert job.duplicate_of_job_id is None
+    assert job.analysis is None
+    assert job.analyzed_at is None
+
+
+def test_experience_level_and_analysis_can_be_set(db_session):
+    job = _job()
+    job.experience_level = "senior"
+    job.analysis = {"required_skills": ["Python"]}
+    from app.core.timeutil import utcnow
+
+    job.analyzed_at = utcnow()
+    db_session.add(job)
+    db_session.commit()
+
+    fetched = db_session.get(Job, job.id)
+    assert fetched.experience_level == "senior"
+    assert fetched.analysis == {"required_skills": ["Python"]}
+    assert fetched.analyzed_at is not None
+
+
+def test_duplicate_of_job_id_points_at_another_job(db_session):
+    canonical = _job(source="adzuna", external_id="1")
+    db_session.add(canonical)
+    db_session.commit()
+
+    duplicate = _job(source="indeed", external_id="1")
+    duplicate.duplicate_of_job_id = canonical.id
+    db_session.add(duplicate)
+    db_session.commit()
+
+    fetched = db_session.get(Job, duplicate.id)
+    assert fetched.duplicate_of_job_id == canonical.id

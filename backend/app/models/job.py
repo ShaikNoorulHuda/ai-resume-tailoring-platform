@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import JSON, DateTime, Float, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.timeutil import utcnow
@@ -33,6 +33,10 @@ class Job(Base):
     url: Mapped[str] = mapped_column(String(2000), nullable=False)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     remote_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    experience_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    duplicate_of_job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=True)
+    analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
