@@ -140,3 +140,30 @@ def test_cell_values_longer_than_xlsx_limit_are_truncated():
     row = [c.value for c in ws[2]]
     assert len(row[19]) == 32767
     assert row[19].endswith(" …[truncated]")
+
+
+def test_formula_like_strings_round_trip_as_literal_text_not_formulas():
+    """Untrusted data (provider-sourced title/description, user-typed
+    search_criteria) can carry a leading '=', '+', '-' or '@' — openpyxl's
+    default type inference would turn that into a live formula when opened
+    in Excel. Every string cell must be forced back to literal-text type
+    (data_type == 's') after its value is set."""
+    content = build_export_workbook(
+        [_job(title="=1+1", description="=cmd|' /C calc'!A1")],
+        {"job-1": None},
+        {"keywords": '=HYPERLINK("http://evil")'},
+    )
+    wb = load_workbook(BytesIO(content))
+
+    matched_ws = wb["Matched Jobs"]
+    title_cell = matched_ws.cell(row=2, column=1)
+    description_cell = matched_ws.cell(row=2, column=20)
+    assert title_cell.value == "=1+1"
+    assert title_cell.data_type == "s"
+    assert description_cell.value == "=cmd|' /C calc'!A1"
+    assert description_cell.data_type == "s"
+
+    criteria_ws = wb["Search Criteria"]
+    criteria_cell = criteria_ws.cell(row=2, column=2)
+    assert criteria_cell.value == '=HYPERLINK("http://evil")'
+    assert criteria_cell.data_type == "s"

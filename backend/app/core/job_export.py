@@ -27,6 +27,20 @@ def _clean_cell_value(value):
     return value
 
 
+def _force_text_data_type(ws: Worksheet, row_idx: int) -> None:
+    """openpyxl infers a cell's data_type from its value, including at
+    ws.append() time — a string starting with '=', '+', '-', or '@' becomes
+    a live formula (or DDE payload) when the workbook is opened in Excel.
+    Exported values include untrusted data (job titles/descriptions from
+    the job provider, user-typed search_criteria), so every string cell in
+    a just-written row must be forced back to literal-text type. This must
+    run AFTER the row's values are set — reassigning a cell's .value resets
+    its data_type."""
+    for cell in ws[row_idx]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 _MATCHED_JOBS_HEADERS = [
     "Job Title", "Company", "Location", "Salary Min", "Salary Max", "Currency",
     "Employment Type", "Remote Type", "Experience Level", "Posted Date", "Source",
@@ -101,8 +115,10 @@ def _autosize_and_style(ws: Worksheet, headers: list[str]) -> None:
 def _write_matched_jobs_sheet(ws: Worksheet, jobs: list[Job], match_results: dict[str, dict | None]) -> None:
     ws.title = "Matched Jobs"
     ws.append(_MATCHED_JOBS_HEADERS)
+    _force_text_data_type(ws, ws.max_row)
     for job in jobs:
         ws.append(_job_row(job, match_results.get(job.id)))
+        _force_text_data_type(ws, ws.max_row)
 
     for header_index, header in enumerate(_MATCHED_JOBS_HEADERS, start=1):
         if header not in _DATE_COLUMNS:
@@ -118,6 +134,7 @@ def _write_search_criteria_sheet(ws: Worksheet, search_criteria: dict) -> None:
     ws.title = "Search Criteria"
     headers = ["Filter", "Value"]
     ws.append(headers)
+    _force_text_data_type(ws, ws.max_row)
     for key, label in _SEARCH_CRITERIA_LABELS.items():
         value = search_criteria.get(key)
         if isinstance(value, list):
@@ -125,6 +142,7 @@ def _write_search_criteria_sheet(ws: Worksheet, search_criteria: dict) -> None:
         if not value:
             continue
         ws.append([label, _clean_cell_value(value)])
+        _force_text_data_type(ws, ws.max_row)
     _autosize_and_style(ws, headers)
 
 
