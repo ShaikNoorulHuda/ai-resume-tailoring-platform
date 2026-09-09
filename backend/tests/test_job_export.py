@@ -1,0 +1,121 @@
+from datetime import datetime
+from io import BytesIO
+
+from openpyxl import load_workbook
+
+from app.core.job_export import build_export_workbook
+from app.models.job import Job
+
+_MATCHED_JOBS_HEADERS = [
+    "Job Title", "Company", "Location", "Salary Min", "Salary Max", "Currency",
+    "Employment Type", "Remote Type", "Experience Level", "Posted Date", "Source",
+    "Job URL", "Match Score", "Skills Match %", "Experience Match %", "Education Match %",
+    "Technology Match %", "Matching Skills", "Missing Skills", "Full Job Description",
+    "Job Requirements", "Last Seen Date",
+]
+
+_MATCH_RESULT = {
+    "overall_score": 82,
+    "categories": {"skills": 90, "experience": 80, "education": 100, "technology": 70},
+    "requirements": [
+        {"text": "Python", "category": "skills", "status": "strong"},
+        {"text": "Kubernetes", "category": "technology", "status": "missing"},
+    ],
+}
+
+
+def _job(job_id="job-1", **overrides):
+    defaults = dict(
+        id=job_id, source="adzuna", external_id=job_id, title="Senior Engineer", company="Acme",
+        location="London", salary_min=50000.0, salary_max=70000.0, currency="GBP",
+        employment_type="full_time", remote_type="remote", experience_level="senior",
+        description="Build things with Python.", requirements=["3+ years Python"], skills=["Python"],
+        url="https://example.com/1",
+    )
+    defaults.update(overrides)
+    return Job(**defaults)
+
+
+def test_matched_jobs_sheet_is_the_only_sheet_when_no_search_criteria():
+    content = build_export_workbook([_job()], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    assert wb.sheetnames == ["Matched Jobs"]
+
+
+def test_search_criteria_sheet_added_when_criteria_present():
+    content = build_export_workbook([_job()], {"job-1": None}, {"keywords": "Data Scientist"})
+    wb = load_workbook(BytesIO(content))
+    assert wb.sheetnames == ["Matched Jobs", "Search Criteria"]
+
+
+def test_matched_jobs_header_row_matches_spec_order():
+    content = build_export_workbook([_job()], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    assert [c.value for c in ws[1]] == _MATCHED_JOBS_HEADERS
+
+
+def test_job_row_values_without_match_result():
+    content = build_export_workbook([_job()], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    row = [c.value for c in ws[2]]
+    assert row[0] == "Senior Engineer"
+    assert row[1] == "Acme"
+    assert row[5] == "GBP"
+    assert row[12] is None  # Match Score blank when uncached
+    assert row[17] == ""  # Matching Skills blank
+    assert row[18] == ""  # Missing Skills blank
+
+
+def test_job_row_values_with_match_result():
+    content = build_export_workbook([_job()], {"job-1": _MATCH_RESULT}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    row = [c.value for c in ws[2]]
+    assert row[12] == 82  # Match Score
+    assert row[13] == 90  # Skills Match %
+    assert row[14] == 80  # Experience Match %
+    assert row[15] == 100  # Education Match %
+    assert row[16] == 70  # Technology Match %
+    assert row[17] == "Python"  # Matching Skills (strong/weak)
+    assert row[18] == "Kubernetes"  # Missing Skills
+
+
+def test_frozen_panes_and_autofilter_cover_full_range():
+    content = build_export_workbook([_job()], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    assert ws.freeze_panes == "A2"
+    assert ws.auto_filter.ref == "A1:V2"
+
+
+def test_date_columns_are_real_dates_not_strings():
+    content = build_export_workbook(
+        [_job(posted_at=datetime(2026, 9, 1), last_seen_at=datetime(2026, 9, 5))], {"job-1": None}, None
+    )
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    posted_cell = ws.cell(row=2, column=10)
+    last_seen_cell = ws.cell(row=2, column=22)
+    assert isinstance(posted_cell.value, datetime)
+    assert isinstance(last_seen_cell.value, datetime)
+
+
+def test_search_criteria_sheet_omits_empty_fields_and_labels_correctly():
+    content = build_export_workbook(
+        [_job()], {"job-1": None},
+        {"keywords": "Data Scientist", "location": "", "job_type": ["full_time", ""], "country": "gb"},
+    )
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Search Criteria"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert rows == [["Keywords", "Data Scientist"], ["Country", "gb"], ["Job Type", "full_time"]]
+
+
+def test_multiple_jobs_produce_multiple_rows():
+    content = build_export_workbook([_job("job-1"), _job("job-2", title="Data Scientist")], {}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    assert ws.max_row == 3  # header + 2 jobs
+    assert ws.cell(row=3, column=1).value == "Data Scientist"
