@@ -263,31 +263,45 @@ def test_search_still_succeeds_even_if_record_event_raises(app_client, monkeypat
     assert db_session.query(UsageEvent).count() == 0  # the broken call recorded nothing, but didn't break the route either
 
 
-def test_search_still_succeeds_even_if_commit_fails_during_tracking(app_client, monkeypatch):
-    """Proves that when db.commit() fails during usage_tracking, the rollback
-    prevents PendingRollbackError from cascading to subsequent queries."""
+def test_search_calls_rollback_when_commit_fails_during_tracking(app_client, monkeypatch):
+    """Proves the except block actually calls db.rollback() when
+    db.commit() fails for the tracking event, not just that some
+    exception got swallowed somehow.
+
+    Monkeypatching commit to raise directly (rather than corrupting real
+    SQLAlchemy state) never puts the session into a genuine invalid state,
+    so a test that only asserts the route still returns 200 would pass
+    whether or not db.rollback() is called. This test instead spies on
+    db.rollback() itself and asserts it was actually invoked.
+    """
     client, user, fake_provider, db_session = app_client
     client.cookies.set("access_token", create_access_token(user.id))
 
-    original_commit = db_session.commit
+    rollback_calls = []
+    real_rollback = db_session.rollback
+
+    def _tracking_rollback():
+        rollback_calls.append(True)
+        return real_rollback()
+
+    monkeypatch.setattr(db_session, "rollback", _tracking_rollback)
+
+    real_commit = db_session.commit
     commit_call_count = [0]
 
-    def _commit_with_failure_on_tracking():
+    def _commit_fails_on_tracking():
         commit_call_count[0] += 1
-        # First commit: upsert_jobs succeeds
-        # Second commit: tracking's db.commit() raises
+        # Commit #1 is upsert_jobs's own commit (must succeed so the route
+        # proceeds past it); commit #2 is the tracking record_event commit
+        # this test targets. Verified against the current search_jobs call
+        # order in app/api/jobs.py.
         if commit_call_count[0] == 2:
             raise RuntimeError("DB constraint violation during tracking insert")
-        return original_commit()
+        return real_commit()
 
-    monkeypatch.setattr(db_session, "commit", _commit_with_failure_on_tracking)
+    monkeypatch.setattr(db_session, "commit", _commit_fails_on_tracking)
 
-    # Without the db.rollback() fix, this would raise PendingRollbackError
-    # when hidden_job_ids() tries to query after the failed commit.
     resp = client.get("/api/jobs/search", params={"keywords": "data scientist"})
 
     assert resp.status_code == 200
-    # The route succeeds despite tracking commit failure
-    body = resp.json()["data"]
-    assert body["total_results"] == 1
-    assert len(body["jobs"]) == 1
+    assert len(rollback_calls) == 1  # the except block actually called db.rollback()
