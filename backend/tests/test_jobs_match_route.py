@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models.job import Job
 from app.models.profile import UserProfile
 from app.models.resume import Resume
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 VALID_ANALYSIS_JSON = """{
@@ -241,3 +242,73 @@ def test_match_on_duplicates_id_resolves_and_reuses_canonical_analysis(app_clien
     resp2 = client.get(f"/api/jobs/{canonical.id}/match")
     assert resp2.status_code == 200
     assert fake_llm.call_count == 1  # reused, not re-analyzed
+
+
+def test_match_records_an_llm_request_event_when_analyzing(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="usage-a@example.com", password_hash="x", full_name="A", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert len(events) == 1
+    assert events[0].provider == "anthropic"
+    assert events[0].success is True
+    assert "latency_ms" in events[0].meta
+
+
+def test_match_records_no_llm_request_event_when_analysis_already_cached(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="usage-b@example.com", password_hash="x", full_name="B", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get(f"/api/jobs/{job.id}/match")  # first call analyzes + records 1 event
+    resp = client.get(f"/api/jobs/{job.id}/match")  # second call reuses cached analysis
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 1
+
+    assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1  # not 2
+
+
+def test_match_records_a_failed_llm_request_event_on_analysis_error(app_client):
+    client, db_session, fake_llm = app_client
+    fake_llm.response = "not valid json"
+    user = User(id=str(uuid.uuid4()), email="usage-c@example.com", password_hash="x", full_name="C", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 502
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert len(events) == 1
+    assert events[0].success is False
+    assert events[0].meta["error"]

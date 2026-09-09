@@ -1,4 +1,5 @@
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
@@ -187,10 +188,29 @@ async def match_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
 
     if job.analysis is None:
+        start = time.monotonic()
         try:
             analysis = await analyze_job_description(llm, job.description)
         except JdAnalysisError as exc:
+            try:
+                record_event(
+                    db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                    success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.warning("usage_tracking.record_event failed for a failed job match analysis", exc_info=True)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
+            )
+        except Exception:
+            db.rollback()
+            logger.warning("usage_tracking.record_event failed for a successful job match analysis", exc_info=True)
 
         job.analysis = analysis
         job.analyzed_at = utcnow()
