@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.job_dedup import count_sources, resolve_canonical
+from app.core.job_export import build_export_workbook
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
 from app.core.job_state import hidden_job_ids, state_for_jobs
@@ -16,6 +18,7 @@ from app.models.job import Job
 from app.models.profile import UserProfile
 from app.models.user import User
 from app.schemas.job import JobSearchParams
+from app.schemas.job_export import JobExportRequest
 
 router = APIRouter()
 
@@ -178,3 +181,35 @@ async def match_job(
         resume.structured_profile or {}, _user_profile_dict(current_user.profile), job, job.analysis
     )
     return {"data": result, "error": None}
+
+
+@router.post("/export", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
+async def export_jobs(
+    request: Request,
+    payload: JobExportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jobs = [job for job in (db.get(Job, job_id) for job_id in payload.job_ids) if job is not None]
+    if not jobs:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="None of the requested jobs were found")
+
+    resume = current_user.resume
+    match_results: dict[str, dict | None] = {}
+    for job in jobs:
+        if job.analysis is not None and resume is not None:
+            match_results[job.id] = compute_job_match(
+                resume.structured_profile or {}, _user_profile_dict(current_user.profile), job, job.analysis
+            )
+        else:
+            match_results[job.id] = None
+
+    content = build_export_workbook(jobs, match_results, payload.search_criteria)
+
+    filename = f"jobs-export-{utcnow().strftime('%Y-%m-%d')}.xlsx"
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
