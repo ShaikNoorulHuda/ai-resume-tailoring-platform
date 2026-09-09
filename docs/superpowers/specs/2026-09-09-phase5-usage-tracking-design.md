@@ -69,13 +69,19 @@ No commit inside `record_event` — same convention as `job_state.py`/`job_dedup
 
 ## Instrumented call sites
 
-1. **`app/core/tailoring.py`** — around the existing `llm_provider.complete(...)` call for resume tailoring. Records `event_type="llm_request", provider="anthropic"`, `success=True` and `meta={"latency_ms": ..., "error": None}` on success; on the provider raising, records `success=False, meta={"latency_ms": ..., "error": <truncated str(exc)>}` in an `except` that re-raises afterward (tracking observes, never suppresses, the real error).
-2. **`app/core/jd_analysis.py`** — same pattern, around the JD-analysis LLM call.
-3. **`app/core/ats_score.py`** — same pattern, around the ATS-scoring LLM call.
-4. **`app/api/jobs.py`, `search_jobs`** — around the existing `job_provider.search_jobs(...)` call. Records `event_type="job_search", provider="adzuna"`, `success` per whether the provider call raised, `meta={"result_count": len(...), "query": params.what}` (or `None` query field if the search was profile-based with no free-text `what`).
-5. **`app/api/jobs.py`, the `POST /export` route** (Phase 4) — after `build_export_workbook` succeeds, records `event_type="job_export", provider=None, success=True, meta={"job_count": len(jobs)}`. No provider is involved here, so `provider` stays `None` — exports don't call Adzuna or Anthropic.
+*(Correction, pre-implementation: the original draft named `tailoring.py`/`jd_analysis.py`/`ats_score.py` as the instrumentation points. Wrong on two counts — `ats_score.py`'s `compute_ats_score` makes no LLM call at all (it's a pure heuristic scorer), and `generate_tailored_profile`/`analyze_job_description` themselves take no `db`/`user_id` parameter, so they can't call `record_event`. Every actual `llm.complete(...)` invocation happens inside a **route**, which is where `db` and `current_user` are already in scope — that's where instrumentation has to live.)*
 
-All 5 sites: `record_event(db, user_id=current_user.id, ...)` — `current_user` is already in scope at every one of them (all are inside `Depends(get_current_user)`-protected routes/functions that receive the user).
+There are 6 wrap points across 5 routes in 2 files (`tailor_job_description` contains two, since it conditionally analyzes then always tailors):
+
+1. **`app/api/jobs.py::search_jobs`** — around the existing `provider.search(params)` call. Records `event_type="job_search", provider="adzuna"`, `success` per whether `JobProviderError` was raised, `meta={"result_count": ..., "query": params.keywords}`.
+2. **`app/api/jobs.py::export_jobs`** (Phase 4's `POST /export`) — after `build_export_workbook` succeeds, records `event_type="job_export", provider=None, success=True, meta={"job_count": len(jobs)}`. No provider call happens here, so `provider` stays `None`.
+3. **`app/api/jobs.py::match_job`** — around the conditional `analyze_job_description(llm, job.description)` call (only runs when `job.analysis is None`). Records `event_type="llm_request", provider="anthropic"`.
+4. **`app/api/job_descriptions.py::analyze_job_description_route`** — around its `analyze_job_description(llm, jd.raw_text)` call. Same `llm_request`/`anthropic` shape.
+5. **`app/api/job_descriptions.py::tailor_job_description`** — two separate events: around the conditional `analyze_job_description(llm, jd.raw_text)` call, and around the unconditional `generate_tailored_profile(llm, resume.structured_profile or {}, jd.analysis)` call. Both `llm_request`/`anthropic`.
+
+Every `llm_request` event: `success=True` and `meta={"latency_ms": ..., "error": None}` on success; on the wrapped call raising (`JdAnalysisError`/`TailoringError`), `success=False, meta={"latency_ms": ..., "error": <truncated str(exc)>}`, recorded in an `except` clause that re-raises afterward (tracking observes, never suppresses, the real error — the route's existing `HTTPException` mapping is unchanged).
+
+All 6 sites: `record_event(db, user_id=current_user.id, ...)` — `current_user` is already a parameter of every one of these 5 routes.
 
 ## Error handling
 
@@ -85,6 +91,6 @@ All 5 sites: `record_event(db, user_id=current_user.id, ...)` — `current_user`
 ## Testing
 
 - `test_usage_tracking.py`: `record_event` creates a row with the given fields; `meta=None` round-trips as `None` (not an empty dict); two events with different `event_type` values are independently queryable.
-- Migration test: round-trip `0009_usage_events` against a real SQLite file (not `Base.metadata.create_all()`) — apply, insert a row via raw SQL matching the table shape, downgrade if the migration defines one, matching the verification rigor from Phase 3's migration-0007 postmortem.
-- One test per instrumented call site (5 total), each in that call site's existing test file: a successful call produces exactly one new `usage_events` row with the expected `event_type`/`provider`/`success=True`/`meta` shape; a call where the underlying provider raises produces one row with `success=False` and a non-empty `meta["error"]`, and confirms the original exception/HTTP error response is unchanged from today's behavior (i.e. instrumentation is provably invisible to the caller on both paths).
+- Migration verification: `alembic upgrade head` against the real dev SQLite file (not `Base.metadata.create_all()`, which is all `conftest.py`'s `db_session` fixture exercises and is exactly what let migration 0007's SQLite-incompatible `op.create_foreign_key` slip through unnoticed in Phase 3) — run manually as a plan step, confirm the table exists with `sqlite3`, no automated test for this since no prior migration in this repo has one either.
+- One success test + one failure test per instrumented call site (6 sites → up to 12 tests, minus `export_jobs` which has no failure path), each added to that call site's existing test file (`test_jobs_search_route.py`, `test_jobs_export_route.py`, `test_jobs_match_route.py`, `test_job_description_analyze_route.py`, `test_job_description_tailor_route.py` — the last gets two success/failure pairs, one per event): a successful call produces exactly one new `usage_events` row with the expected `event_type`/`provider`/`success=True`/`meta` shape; a call where the underlying provider raises produces one row with `success=False` and a non-empty `meta["error"]`, and confirms the original exception/HTTP error response is unchanged from today's behavior (i.e. instrumentation is provably invisible to the caller on both paths).
 - A test asserting that a `record_event` failure (monkeypatched to raise) does not prevent the wrapping route from returning its normal success response — proves the fail-safe wrapping actually works, not just that it's present in the code.
