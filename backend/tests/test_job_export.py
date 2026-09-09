@@ -64,8 +64,8 @@ def test_job_row_values_without_match_result():
     assert row[1] == "Acme"
     assert row[5] == "GBP"
     assert row[12] is None  # Match Score blank when uncached
-    assert row[17] == ""  # Matching Skills blank
-    assert row[18] == ""  # Missing Skills blank
+    assert row[17] is None  # Matching Skills blank (openpyxl round-trips "" as None)
+    assert row[18] is None  # Missing Skills blank (openpyxl round-trips "" as None)
 
 
 def test_job_row_values_with_match_result():
