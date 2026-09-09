@@ -1,3 +1,6 @@
+import logging
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -12,6 +15,7 @@ from app.core.storage import StorageProvider, get_storage
 from app.core.tailoring import TailoringError, generate_tailored_profile
 from app.core.timeutil import utcnow
 from app.core.url_fetch import UrlFetchError, fetch_and_extract_text
+from app.core.usage_tracking import record_event
 from app.core.version_serializers import _serialize_version, _summarize_version
 from app.database import get_db
 from app.models.job_description import JobDescription
@@ -21,6 +25,8 @@ from app.pdf.classic_ats import TEMPLATES
 from app.schemas.job_description import JobDescriptionCreate
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 MAX_RAW_TEXT_LENGTH = 50_000
 DEFAULT_TITLE_LENGTH = 60
@@ -155,10 +161,29 @@ async def analyze_job_description_route(
     if jd.analysis is not None and not force:
         return {"data": jd.analysis, "error": None}
 
+    start = time.monotonic()
     try:
         analysis = await analyze_job_description(llm, jd.raw_text)
     except JdAnalysisError as exc:
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.warning("usage_tracking.record_event failed for a failed JD analysis", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
+        )
+    except Exception:
+        db.rollback()
+        logger.warning("usage_tracking.record_event failed for a successful JD analysis", exc_info=True)
 
     jd.analysis = analysis
     jd.analyzed_at = utcnow()

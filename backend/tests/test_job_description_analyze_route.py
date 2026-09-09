@@ -9,6 +9,7 @@ from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job_description import JobDescription
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 CSRF = {"X-Requested-With": "career-intel-frontend"}
@@ -120,3 +121,27 @@ def test_analyze_returns_502_on_malformed_llm_response(client_and_users):
 
     db_session.refresh(jd)
     assert jd.analysis is None  # nothing stored on failure
+
+
+def test_analyze_records_an_llm_request_event_on_success(client_and_users):
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert resp.status_code == 200
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert len(events) == 1
+    assert events[0].provider == "anthropic"
+    assert events[0].success is True
+
+
+def test_analyze_records_a_failed_llm_request_event_on_malformed_response(client_and_users):
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+    fake_llm.response = "not valid json"
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert resp.status_code == 502
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert len(events) == 1
+    assert events[0].success is False
