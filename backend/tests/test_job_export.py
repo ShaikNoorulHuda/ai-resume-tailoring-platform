@@ -135,6 +135,19 @@ def test_search_criteria_sheet_stringifies_list_of_dicts_instead_of_crashing():
     assert rows == [["Keywords", "{'a': 1}"]]
 
 
+def test_search_criteria_sheet_includes_remote_type_label():
+    """remote_type is client-side-only state (JobDashboardResults' toggle),
+    not part of JobFilterState, but the frontend threads it into
+    search_criteria at export time so the applied filter is visible."""
+    content = build_export_workbook(
+        [_job()], {"job-1": None}, {"keywords": "Data Scientist", "remote_type": "remote"},
+    )
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Search Criteria"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert rows == [["Keywords", "Data Scientist"], ["Remote Type", "remote"]]
+
+
 def test_multiple_jobs_produce_multiple_rows():
     content = build_export_workbook([_job("job-1"), _job("job-2", title="Data Scientist")], {}, None)
     wb = load_workbook(BytesIO(content))

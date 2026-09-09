@@ -31,6 +31,13 @@ export function JobDashboardResults({ initialJobs, filters }: { initialJobs: Job
     [jobs, remoteFilter]
   );
 
+  // `filters` (JobFilterState) never carries remote_type -- it's this
+  // component's own client-side-only state, applied to `jobs` above
+  // rather than sent to the search backend. Thread it into what's sent
+  // as search_criteria so the exported Search Criteria sheet reflects the
+  // filter that actually produced `visible`.
+  const searchCriteria = remoteFilter === "all" ? filters : { ...filters, remote_type: remoteFilter };
+
   function handleStateChange(jobId: string, next: JobState) {
     if (next === "hidden") {
       setJobs((current) => current.filter((job) => job.id !== jobId));
@@ -57,7 +64,7 @@ export function JobDashboardResults({ initialJobs, filters }: { initialJobs: Job
             </button>
           ))}
         </div>
-        <ExportButton jobIds={visible.map((job) => job.id)} searchCriteria={filters} />
+        <ExportButton jobIds={visible.map((job) => job.id)} searchCriteria={searchCriteria} />
       </div>
 
       {visible.length === 0 ? (
