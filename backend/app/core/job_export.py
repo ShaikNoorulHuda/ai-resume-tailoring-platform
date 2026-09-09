@@ -1,6 +1,7 @@
 from io import BytesIO
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -8,6 +9,17 @@ from openpyxl.worksheet.worksheet import Worksheet
 from app.models.job import Job
 
 _MAX_COLUMN_WIDTH = 60
+_MAX_CELL_LENGTH = 32767  # XLSX per-cell character limit
+
+
+def _clean_cell_value(value):
+    """Strips characters openpyxl rejects (IllegalCharacterError) and truncates
+    to the XLSX per-cell character limit. Non-string values (None, numbers,
+    datetimes) pass through unchanged."""
+    if isinstance(value, str):
+        return ILLEGAL_CHARACTERS_RE.sub("", value)[:_MAX_CELL_LENGTH]
+    return value
+
 
 _MATCHED_JOBS_HEADERS = [
     "Job Title", "Company", "Location", "Salary Min", "Salary Max", "Currency",
@@ -43,17 +55,20 @@ def _requirement_texts(match_result: dict | None, statuses: tuple[str, ...]) -> 
 def _job_row(job: Job, match_result: dict | None) -> list:
     categories = match_result["categories"] if match_result else {}
     return [
-        job.title, job.company, job.location, job.salary_min, job.salary_max, job.currency,
-        job.employment_type, job.remote_type, job.experience_level, job.posted_at, job.source,
-        job.url,
-        match_result["overall_score"] if match_result else None,
-        categories.get("skills"), categories.get("experience"), categories.get("education"),
-        categories.get("technology"),
-        _requirement_texts(match_result, ("strong", "weak")),
-        _requirement_texts(match_result, ("missing",)),
-        job.description,
-        "; ".join(job.requirements),
-        job.last_seen_at,
+        _clean_cell_value(v)
+        for v in [
+            job.title, job.company, job.location, job.salary_min, job.salary_max, job.currency,
+            job.employment_type, job.remote_type, job.experience_level, job.posted_at, job.source,
+            job.url,
+            match_result["overall_score"] if match_result else None,
+            categories.get("skills"), categories.get("experience"), categories.get("education"),
+            categories.get("technology"),
+            _requirement_texts(match_result, ("strong", "weak")),
+            _requirement_texts(match_result, ("missing",)),
+            job.description,
+            "; ".join(job.requirements),
+            job.last_seen_at,
+        ]
     ]
 
 
@@ -103,7 +118,7 @@ def _write_search_criteria_sheet(ws: Worksheet, search_criteria: dict) -> None:
             value = ", ".join(v for v in value if v)
         if not value:
             continue
-        ws.append([label, value])
+        ws.append([label, _clean_cell_value(value)])
     _autosize_and_style(ws, headers)
 
 

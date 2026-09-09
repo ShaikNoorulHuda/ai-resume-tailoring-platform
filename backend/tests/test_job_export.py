@@ -119,3 +119,23 @@ def test_multiple_jobs_produce_multiple_rows():
     ws = wb["Matched Jobs"]
     assert ws.max_row == 3  # header + 2 jobs
     assert ws.cell(row=3, column=1).value == "Data Scientist"
+
+
+def test_illegal_control_characters_are_stripped_not_crashed_on():
+    content = build_export_workbook(
+        [_job(description="Build \x0b things \x1f now", title="Role\x00Name")], {"job-1": None}, None
+    )
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    row = [c.value for c in ws[2]]
+    assert row[0] == "RoleName"
+    assert row[19] == "Build  things  now"
+
+
+def test_cell_values_longer_than_xlsx_limit_are_truncated():
+    long_description = "x" * 40000
+    content = build_export_workbook([_job(description=long_description)], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    row = [c.value for c in ws[2]]
+    assert len(row[19]) == 32767
