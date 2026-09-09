@@ -36,16 +36,16 @@ def _job(job_id="job-1", **overrides):
     return Job(**defaults)
 
 
-def test_matched_jobs_sheet_is_the_only_sheet_when_no_search_criteria():
+def test_matched_and_summary_sheets_present_when_no_search_criteria():
     content = build_export_workbook([_job()], {"job-1": None}, None)
     wb = load_workbook(BytesIO(content))
-    assert wb.sheetnames == ["Matched Jobs"]
+    assert wb.sheetnames == ["Matched Jobs", "Summary"]
 
 
 def test_search_criteria_sheet_added_when_criteria_present():
     content = build_export_workbook([_job()], {"job-1": None}, {"keywords": "Data Scientist"})
     wb = load_workbook(BytesIO(content))
-    assert wb.sheetnames == ["Matched Jobs", "Search Criteria"]
+    assert wb.sheetnames == ["Matched Jobs", "Search Criteria", "Summary"]
 
 
 def test_matched_jobs_header_row_matches_spec_order():
@@ -202,3 +202,52 @@ def test_formula_like_strings_round_trip_as_literal_text_not_formulas():
     criteria_cell = criteria_ws.cell(row=2, column=2)
     assert criteria_cell.value == '=HYPERLINK("http://evil")'
     assert criteria_cell.data_type == "s"
+
+
+def _summary_rows(content: bytes) -> dict:
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Summary"]
+    return {row[0].value: row[1].value for row in ws.iter_rows(min_row=2)}
+
+
+def test_summary_sheet_stats_over_a_fixed_set_of_jobs():
+    jobs = [
+        _job("job-1", company="Acme", salary_min=50000.0, salary_max=70000.0),
+        _job("job-2", company="Acme", title="Data Scientist", salary_min=60000.0, salary_max=80000.0),
+        _job("job-3", company="Globex", title="ML Engineer", salary_min=None, salary_max=None),
+    ]
+    match_results = {
+        "job-1": {**_MATCH_RESULT, "overall_score": 80},
+        "job-2": {**_MATCH_RESULT, "overall_score": 90},
+        "job-3": None,  # excluded from average/median
+    }
+    content = build_export_workbook(jobs, match_results, None)
+    rows = _summary_rows(content)
+
+    assert rows["Total Jobs"] == 3
+    assert rows["Average Match Score"] == 85  # mean(80, 90), job-3 excluded
+    assert rows["Median Match Score"] == 85  # median(80, 90), job-3 excluded
+    assert rows["Top Companies"] == "Acme (2), Globex (1)"
+    assert rows["Salary Min"] == 50000.0
+    assert rows["Salary Max"] == 80000.0
+    assert rows["Export Generated At"] is not None
+
+
+def test_summary_sheet_on_empty_job_list_does_not_crash():
+    content = build_export_workbook([], {}, None)
+    rows = _summary_rows(content)
+
+    assert rows["Total Jobs"] == 0
+    assert rows["Average Match Score"] == "N/A"
+    assert rows["Median Match Score"] == "N/A"
+    assert rows["Top Companies"] == "N/A"
+    assert rows["Salary Min"] == "N/A"
+    assert rows["Salary Max"] == "N/A"
+
+
+def test_summary_sheet_reuses_autosize_and_freeze_panes_style():
+    content = build_export_workbook([_job()], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Summary"]
+    assert ws.freeze_panes == "A2"
+    assert [c.value for c in ws[1]] == ["Metric", "Value"]

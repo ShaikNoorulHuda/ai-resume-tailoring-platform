@@ -1,4 +1,6 @@
+from collections import Counter
 from io import BytesIO
+from statistics import mean, median
 
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -6,7 +8,10 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from app.core.timeutil import utcnow
 from app.models.job import Job
+
+_TOP_COMPANIES_COUNT = 5
 
 _MAX_COLUMN_WIDTH = 60
 _MAX_CELL_LENGTH = 32767  # XLSX per-cell character limit
@@ -157,6 +162,44 @@ def _write_search_criteria_sheet(ws: Worksheet, search_criteria: dict) -> None:
     _autosize_and_style(ws, headers)
 
 
+def _write_summary_sheet(ws: Worksheet, jobs: list[Job], match_results: dict[str, dict | None]) -> None:
+    """Aggregate stats over the exported jobs — the master prompt's Phase 4
+    bullet list names this sheet as an implement item. Scores are read only
+    from jobs with a cached match_result; a job with none (never viewed on
+    its detail page, or no resume on file) is excluded from the average/
+    median rather than treated as a zero."""
+    ws.title = "Summary"
+    headers = ["Metric", "Value"]
+    ws.append(headers)
+    _force_text_data_type(ws, ws.max_row)
+
+    scores = [match_results[job.id]["overall_score"] for job in jobs if match_results.get(job.id) is not None]
+    salary_mins = [job.salary_min for job in jobs if job.salary_min is not None]
+    salary_maxs = [job.salary_max for job in jobs if job.salary_max is not None]
+    top_companies = Counter(job.company for job in jobs).most_common(_TOP_COMPANIES_COUNT)
+
+    rows: list[tuple[str, object]] = [
+        ("Total Jobs", len(jobs)),
+        ("Average Match Score", round(mean(scores), 1) if scores else "N/A"),
+        ("Median Match Score", round(median(scores), 1) if scores else "N/A"),
+        (
+            "Top Companies",
+            ", ".join(f"{company} ({count})" for company, count in top_companies) if top_companies else "N/A",
+        ),
+        ("Salary Min", min(salary_mins) if salary_mins else "N/A"),
+        ("Salary Max", max(salary_maxs) if salary_maxs else "N/A"),
+        # openpyxl can't write a tz-aware datetime cell ("Excel does not
+        # support timezones in datetimes") -- utcnow() returns one, so
+        # strip tzinfo the same way a naive UTC timestamp would read.
+        ("Export Generated At", utcnow().replace(tzinfo=None)),
+    ]
+    for metric, value in rows:
+        ws.append([metric, _clean_cell_value(value)])
+        _force_text_data_type(ws, ws.max_row)
+
+    _autosize_and_style(ws, headers)
+
+
 def build_export_workbook(
     jobs: list[Job], match_results: dict[str, dict | None], search_criteria: dict | None
 ) -> bytes:
@@ -166,7 +209,8 @@ def build_export_workbook(
     that job's match/skills columns are left blank, never re-computed via
     a new LLM call here. `search_criteria` (the frontend's JobFilterState,
     as a plain dict) adds a second "Search Criteria" sheet only when
-    truthy — omitted entirely for a saved-jobs export."""
+    truthy — omitted entirely for a saved-jobs export. A "Summary" sheet
+    (aggregate stats over `jobs`) is always added last."""
     wb = Workbook()
     matched_ws = wb.active
     _write_matched_jobs_sheet(matched_ws, jobs, match_results)
@@ -174,6 +218,9 @@ def build_export_workbook(
     if search_criteria:
         criteria_ws = wb.create_sheet()
         _write_search_criteria_sheet(criteria_ws, search_criteria)
+
+    summary_ws = wb.create_sheet()
+    _write_summary_sheet(summary_ws, jobs, match_results)
 
     buffer = BytesIO()
     wb.save(buffer)

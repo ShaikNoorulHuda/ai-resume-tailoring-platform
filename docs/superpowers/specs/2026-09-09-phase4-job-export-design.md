@@ -13,9 +13,11 @@ Phase 4 ("Export") per [[career_intel_master_prompt]]'s §25 and the 6-phase bui
 **Explicitly out of scope** (deferred, matching two prior specs' own stated deferrals):
 - A "AI Recommendation" column — no free-text match-explanation generator exists anywhere in the codebase; Spec 3 and Spec 4 (Phase 3) both already deferred this as future work. Adding it now would be new capability, not exporting existing data.
 - A "Country" column — the `Job` model has no separate country field, only a free-text `location` string.
-- A separate "Job Descriptions" sheet or a "Summary" sheet (master-prompt's §25 lists these as *possible* sheets, not required).
+- A separate "Job Descriptions" sheet (master-prompt's §25 lists this as a *possible* sheet, not required).
 - Triggering new match analysis at export time (see above).
 - Persisting/listing past exports.
+
+*(Correction, final-review fix round: the master prompt's Phase 4 bullet list — §25, "Implement: Excel export / Full JD export / Search criteria sheet / Summary sheet" — lists the Summary sheet as an implement item, not a possible one. The line above deferring it was wrong; see "Summary sheet" below.)*
 
 ## Data model
 
@@ -63,6 +65,22 @@ One row per job, in this order. Every value maps to an existing field — nothin
 ## Search Criteria sheet
 
 Only written when the request's `search_criteria` is non-null. Two columns (`Filter`, `Value`), one row per non-empty entry in the `JobFilterState` the frontend sent (keywords, location, country, salary_min, salary_max, job_type, posted_within_days) — reuses the same shape `jobFiltersToQueryString` already builds from, just rendered as rows instead of a query string.
+
+## Summary sheet
+
+A third worksheet, "Summary", always added last (after Matched Jobs, and after Search Criteria when present) — unlike Search Criteria, it's never conditional, since aggregate stats over the exported jobs make sense for both a filtered-search export and a saved-jobs export. Same `Filter`/`Value`-shaped two-column table as Search Criteria, built with the same `_autosize_and_style` helper, over `jobs`/`match_results` (no new data source):
+
+| Metric | Source |
+|---|---|
+| Total Jobs | `len(jobs)` |
+| Average Match Score | `mean()` of `match_result["overall_score"]` for jobs with a cached result; `"N/A"` if none |
+| Median Match Score | `median()` of the same set; `"N/A"` if none |
+| Top Companies | up to 5 most common `job.company` values with their counts, e.g. `"Acme (3), Globex (1)"`; `"N/A"` if `jobs` is empty |
+| Salary Min | `min()` of `job.salary_min` across jobs where it's set; `"N/A"` if none set |
+| Salary Max | `max()` of `job.salary_max` across jobs where it's set; `"N/A"` if none set |
+| Export Generated At | `utcnow()` (tzinfo stripped — openpyxl rejects tz-aware datetime cells) |
+
+A job with no cached `match_result` (never viewed on its detail page, or the caller has no resume) is excluded from the average/median rather than counted as a zero — consistent with how that same job's Match Score column is left blank in Matched Jobs. An empty `jobs` list produces a sheet with `Total Jobs: 0` and `"N/A"` for every stat that would otherwise divide by zero, rather than crashing.
 
 ## Formatting
 

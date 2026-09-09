@@ -66,7 +66,7 @@ def test_export_returns_a_valid_workbook(app_client):
     assert resp.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     assert "attachment" in resp.headers["content-disposition"]
     wb = load_workbook(BytesIO(resp.content))
-    assert wb.sheetnames == ["Matched Jobs"]
+    assert wb.sheetnames == ["Matched Jobs", "Summary"]
 
 
 def test_export_with_search_criteria_adds_second_sheet(app_client):
@@ -82,7 +82,7 @@ def test_export_with_search_criteria_adds_second_sheet(app_client):
     )
     assert resp.status_code == 200
     wb = load_workbook(BytesIO(resp.content))
-    assert wb.sheetnames == ["Matched Jobs", "Search Criteria"]
+    assert wb.sheetnames == ["Matched Jobs", "Search Criteria", "Summary"]
 
 
 def test_export_fills_match_columns_when_analysis_cached_and_resume_present(app_client):
