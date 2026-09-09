@@ -10,6 +10,7 @@ from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
 from app.models.user import User, UserRole
+from app.models.usage_event import UsageEvent
 from app.schemas.job import JobSearchParams, JobSearchResult, NormalizedJob
 
 
@@ -215,3 +216,48 @@ def test_search_result_state_field_is_none_by_default(app_client):
     client.cookies.set("access_token", create_access_token(user.id))
     resp = client.get("/api/jobs/search")
     assert resp.json()["data"]["jobs"][0]["state"] is None
+
+
+def test_search_records_a_job_search_event_on_success(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get("/api/jobs/search", params={"keywords": "data scientist"})
+
+    events = db_session.query(UsageEvent).filter_by(event_type="job_search").all()
+    assert len(events) == 1
+    assert events[0].user_id == user.id
+    assert events[0].provider == "adzuna"
+    assert events[0].success is True
+    assert events[0].meta["result_count"] == 1
+    assert events[0].meta["query"] == "data scientist"
+
+
+def test_search_records_a_failed_job_search_event_on_provider_error(app_client):
+    client, user, fake_provider, db_session = app_client
+    fake_provider.error = JobProviderError("Adzuna returned status 401")
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search")
+
+    assert resp.status_code == 502  # unchanged existing behavior
+    events = db_session.query(UsageEvent).filter_by(event_type="job_search").all()
+    assert len(events) == 1
+    assert events[0].success is False
+    assert "401" in events[0].meta["error"]
+
+
+def test_search_still_succeeds_even_if_record_event_raises(app_client, monkeypatch):
+    """Proves the fail-safe try/except actually works, not just that it's
+    present in the code."""
+    import app.api.jobs as jobs_module
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("tracking is broken")
+
+    monkeypatch.setattr(jobs_module, "record_event", _boom)
+
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"keywords": "data scientist"})
+
+    assert resp.status_code == 200
+    assert db_session.query(UsageEvent).count() == 0  # the broken call recorded nothing, but didn't break the route either

@@ -11,6 +11,7 @@ from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
 from app.models.resume import Resume
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 CSRF_HEADERS = {"X-Requested-With": "career-intel-frontend"}
@@ -232,3 +233,22 @@ def test_export_rejects_too_many_job_ids(app_client):
         "/api/jobs/export", json={"job_ids": [str(uuid.uuid4()) for _ in range(201)]}, headers=CSRF_HEADERS
     )
     assert resp.status_code == 422
+
+
+def test_export_records_a_job_export_event(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.post(
+        "/api/jobs/export", json={"job_ids": [job.id], "search_criteria": None}, headers=CSRF_HEADERS,
+    )
+
+    assert resp.status_code == 200
+    events = db_session.query(UsageEvent).filter_by(event_type="job_export").all()
+    assert len(events) == 1
+    assert events[0].user_id == user.id
+    assert events[0].provider is None
+    assert events[0].success is True
+    assert events[0].meta["job_count"] == 1

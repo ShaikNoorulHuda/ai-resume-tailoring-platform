@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -13,6 +15,7 @@ from app.core.job_upsert import upsert_jobs
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.rate_limit import limiter
 from app.core.timeutil import utcnow
+from app.core.usage_tracking import record_event
 from app.database import get_db
 from app.models.job import Job
 from app.models.profile import UserProfile
@@ -21,6 +24,8 @@ from app.schemas.job import JobSearchParams
 from app.schemas.job_export import JobExportRequest
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 def _serialize(job: Job, source_count: int, state: str | None = None) -> dict:
@@ -84,9 +89,26 @@ async def search_jobs(
     try:
         result = await provider.search(params)
     except JobProviderError as exc:
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="job_search", provider="adzuna",
+                success=False, meta={"result_count": 0, "query": keywords, "error": str(exc)[:500]},
+            )
+            db.commit()
+        except Exception:
+            logger.warning("usage_tracking.record_event failed for a failed job search", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
     jobs = upsert_jobs(db, result.jobs)
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="job_search", provider="adzuna",
+            success=True, meta={"result_count": len(result.jobs), "query": keywords},
+        )
+        db.commit()
+    except Exception:
+        logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
 
     hidden_ids = hidden_job_ids(db, current_user.id)
 
@@ -222,6 +244,15 @@ async def export_jobs(
             match_results[job.id] = None
 
     content = build_export_workbook(jobs, match_results, payload.search_criteria)
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="job_export", provider=None,
+            success=True, meta={"job_count": len(jobs)},
+        )
+        db.commit()
+    except Exception:
+        logger.warning("usage_tracking.record_event failed for a job export", exc_info=True)
 
     filename = f"jobs-export-{utcnow().strftime('%Y-%m-%d')}.xlsx"
     return Response(
