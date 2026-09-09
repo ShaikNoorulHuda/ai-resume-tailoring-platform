@@ -113,6 +113,28 @@ def test_search_criteria_sheet_omits_empty_fields_and_labels_correctly():
     assert rows == [["Keywords", "Data Scientist"], ["Country", "gb"], ["Job Type", "full_time"]]
 
 
+def test_search_criteria_sheet_stringifies_a_nested_dict_value_instead_of_crashing():
+    """Defensive fallback for a malformed shape the schema shouldn't let
+    through the API (e.g. a nested dict) — build_export_workbook itself
+    must never raise; it degrades to a stringified value. Previously
+    openpyxl raised ValueError trying to write a dict as a cell value."""
+    content = build_export_workbook([_job()], {"job-1": None}, {"keywords": {"a": 1}})
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Search Criteria"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert rows == [["Keywords", "{'a': 1}"]]
+
+
+def test_search_criteria_sheet_stringifies_list_of_dicts_instead_of_crashing():
+    """Previously `", ".join(v for v in value if v)` raised TypeError on a
+    list containing a non-string (dict) item."""
+    content = build_export_workbook([_job()], {"job-1": None}, {"keywords": [{"a": 1}]})
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Search Criteria"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert rows == [["Keywords", "{'a': 1}"]]
+
+
 def test_multiple_jobs_produce_multiple_rows():
     content = build_export_workbook([_job("job-1"), _job("job-2", title="Data Scientist")], {}, None)
     wb = load_workbook(BytesIO(content))

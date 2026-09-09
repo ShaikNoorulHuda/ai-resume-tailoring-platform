@@ -138,7 +138,13 @@ def _write_search_criteria_sheet(ws: Worksheet, search_criteria: dict) -> None:
     for key, label in _SEARCH_CRITERIA_LABELS.items():
         value = search_criteria.get(key)
         if isinstance(value, list):
-            value = ", ".join(v for v in value if v)
+            value = ", ".join(str(v) for v in value if v)
+        elif value is not None and not isinstance(value, (str, int, float)):
+            # Defensive fallback for a shape the schema shouldn't let
+            # through (e.g. a nested dict) — degrade to a stringified
+            # value instead of openpyxl raising ValueError on an
+            # unsupported cell type.
+            value = str(value)
         if not value:
             continue
         ws.append([label, _clean_cell_value(value)])

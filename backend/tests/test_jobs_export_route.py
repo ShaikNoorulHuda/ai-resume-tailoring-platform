@@ -176,6 +176,24 @@ def test_export_rejects_empty_job_ids(app_client):
     assert resp.status_code == 422
 
 
+def test_export_rejects_malformed_search_criteria_shape_instead_of_500ing(app_client):
+    """A nested dict value (e.g. {"keywords": {"a": 1}}) previously reached
+    job_export.py unvalidated and raised an unhandled ValueError there
+    (openpyxl can't write a dict as a cell value) -- a 500. The tightened
+    schema now rejects it at the request boundary as a 422."""
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.post(
+        "/api/jobs/export",
+        json={"job_ids": [job.id], "search_criteria": {"keywords": {"a": 1}}},
+        headers=CSRF_HEADERS,
+    )
+    assert resp.status_code == 422
+
+
 def test_export_rejects_too_many_job_ids(app_client):
     client, user, db_session = app_client
     resp = client.post(
