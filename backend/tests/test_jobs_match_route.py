@@ -1,0 +1,211 @@
+import uuid
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.api.jobs import router as jobs_router
+from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.security import create_access_token
+from app.database import get_db
+from app.models.job import Job
+from app.models.profile import UserProfile
+from app.models.resume import Resume
+from app.models.user import User, UserRole
+
+VALID_ANALYSIS_JSON = """{
+  "required_skills": ["Python"], "preferred_skills": [], "responsibilities": [],
+  "qualifications": ["3+ years experience"], "experience_requirements": [], "education_requirements": [],
+  "technologies": ["Docker"], "certifications": [], "keywords": [], "soft_skills": []
+}"""
+
+EMPTY_PROFILE = {
+    "personal_information": {"name": None, "email": None, "phone": None},
+    "summary": None, "education": [], "experience": [],
+    "skills": {"programming": ["python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+    "certifications": [], "languages": [], "achievements": [],
+}
+
+
+class FakeLLMProvider(LLMProvider):
+    def __init__(self, response: str = VALID_ANALYSIS_JSON):
+        self.response = response
+        self.call_count = 0
+
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+        self.call_count += 1
+        return self.response
+
+
+def _job(**overrides):
+    defaults = dict(
+        source="adzuna", external_id="1", title="Engineer", company="Acme", location="London",
+        description="Build things with Python and Docker.", requirements=[], skills=[],
+        url="https://example.com/1",
+    )
+    defaults.update(overrides)
+    return Job(**defaults)
+
+
+@pytest.fixture()
+def app_client(db_session):
+    fake_llm = FakeLLMProvider()
+    app = FastAPI()
+    app.include_router(jobs_router, prefix="/api/jobs")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_llm_provider] = lambda: fake_llm
+    from app.main import http_exception_handler
+
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    client = TestClient(app)
+    return client, db_session, fake_llm
+
+
+def test_match_404s_for_unknown_job(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="a@example.com", password_hash="x", full_name="A", role=UserRole.USER)
+    db_session.add(user)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{uuid.uuid4()}/match")
+    assert resp.status_code == 404
+
+
+def test_match_404s_when_no_resume(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="b@example.com", password_hash="x", full_name="B", role=UserRole.USER)
+    db_session.add(user)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 404
+    assert "resume" in resp.json()["error"]["message"].lower()
+
+
+def test_match_analyzes_caches_and_backfills_skills_and_requirements(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="c@example.com", password_hash="x", full_name="C", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert "location" in body["categories"]
+    assert "salary" in body["categories"]
+    assert fake_llm.call_count == 1
+
+    db_session.refresh(job)
+    assert job.analysis["required_skills"] == ["Python"]
+    assert job.analyzed_at is not None
+    assert set(job.skills) == {"Python", "Docker"}
+    assert job.requirements == ["3+ years experience"]
+
+
+def test_match_second_request_reuses_cached_analysis(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="d@example.com", password_hash="x", full_name="D", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get(f"/api/jobs/{job.id}/match")
+    assert fake_llm.call_count == 1
+
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 1  # not called again
+
+
+def test_match_returns_502_on_analysis_failure(app_client):
+    client, db_session, fake_llm = app_client
+    fake_llm.response = "not valid json"
+    user = User(id=str(uuid.uuid4()), email="e@example.com", password_hash="x", full_name="E", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 502
+
+    db_session.refresh(job)
+    assert job.analysis is None  # nothing cached on failure
+
+
+def test_match_works_when_user_has_no_profile(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="f@example.com", password_hash="x", full_name="F", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+    assert user.profile is None
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert body["categories"]["location"] == 100
+    assert body["categories"]["salary"] == 100
+
+
+def test_match_uses_stored_profile_preferences(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="g@example.com", password_hash="x", full_name="G", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    profile = UserProfile(user_id=user.id, preferred_cities=["Manchester"])
+    db_session.add(profile)
+    job = _job(location="Manchester City Centre")
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+    assert resp.json()["data"]["categories"]["location"] == 100
+
+
+def test_match_requires_authentication(app_client):
+    client, db_session, fake_llm = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 401

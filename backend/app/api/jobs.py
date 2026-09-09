@@ -2,11 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.core.jd_analysis import JdAnalysisError, analyze_job_description
+from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
 from app.core.job_upsert import upsert_jobs
+from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.rate_limit import limiter
+from app.core.timeutil import utcnow
 from app.database import get_db
 from app.models.job import Job
+from app.models.profile import UserProfile
 from app.models.user import User
 from app.schemas.job import JobSearchParams
 
@@ -82,3 +87,66 @@ async def search_jobs(
         },
         "error": None,
     }
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def _user_profile_dict(profile: UserProfile | None) -> dict:
+    if profile is None:
+        return {
+            "remote_preference": None, "preferred_cities": [], "preferred_countries": [],
+            "salary_min": None, "salary_currency": None,
+        }
+    return {
+        "remote_preference": profile.remote_preference,
+        "preferred_cities": profile.preferred_cities or [],
+        "preferred_countries": profile.preferred_countries or [],
+        "salary_min": profile.salary_min,
+        "salary_currency": profile.salary_currency,
+    }
+
+
+@router.get("/{job_id}/match")
+@limiter.limit("10/minute")
+async def match_job(
+    request: Request,
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    llm: LLMProvider = Depends(get_llm_provider),
+):
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    resume = current_user.resume
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
+
+    if job.analysis is None:
+        try:
+            analysis = await analyze_job_description(llm, job.description)
+        except JdAnalysisError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+        job.analysis = analysis
+        job.analyzed_at = utcnow()
+        job.skills = _dedupe(analysis["required_skills"] + analysis["preferred_skills"] + analysis["technologies"])
+        job.requirements = _dedupe(
+            analysis["qualifications"] + analysis["experience_requirements"] + analysis["education_requirements"]
+        )
+        db.commit()
+        db.refresh(job)
+
+    result = compute_job_match(
+        resume.structured_profile or {}, _user_profile_dict(current_user.profile), job, job.analysis
+    )
+    return {"data": result, "error": None}
