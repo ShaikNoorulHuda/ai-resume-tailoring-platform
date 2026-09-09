@@ -14,6 +14,7 @@ from app.models.profile import UserProfile
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
 from app.models.token import PasswordResetToken, RefreshToken
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 __all__ = [
@@ -25,6 +26,7 @@ __all__ = [
     "RefreshToken",
     "Resume",
     "ResumeVersion",
+    "UsageEvent",
     "User",
     "UserProfile",
     "UserRole",
