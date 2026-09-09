@@ -139,3 +139,4 @@ def test_cell_values_longer_than_xlsx_limit_are_truncated():
     ws = wb["Matched Jobs"]
     row = [c.value for c in ws[2]]
     assert len(row[19]) == 32767
+    assert row[19].endswith(" …[truncated]")

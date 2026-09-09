@@ -10,14 +10,20 @@ from app.models.job import Job
 
 _MAX_COLUMN_WIDTH = 60
 _MAX_CELL_LENGTH = 32767  # XLSX per-cell character limit
+_TRUNCATION_MARKER = " …[truncated]"
 
 
 def _clean_cell_value(value):
     """Strips characters openpyxl rejects (IllegalCharacterError) and truncates
-    to the XLSX per-cell character limit. Non-string values (None, numbers,
-    datetimes) pass through unchanged."""
+    to the XLSX per-cell character limit, appending a visible marker when it
+    does — "Full JD export" is a named deliverable, so silent truncation
+    would be misleading. Non-string values (None, numbers, datetimes) pass
+    through unchanged."""
     if isinstance(value, str):
-        return ILLEGAL_CHARACTERS_RE.sub("", value)[:_MAX_CELL_LENGTH]
+        cleaned = ILLEGAL_CHARACTERS_RE.sub("", value)
+        if len(cleaned) > _MAX_CELL_LENGTH:
+            return cleaned[: _MAX_CELL_LENGTH - len(_TRUNCATION_MARKER)] + _TRUNCATION_MARKER
+        return cleaned
     return value
 
 
