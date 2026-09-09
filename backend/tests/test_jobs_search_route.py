@@ -164,3 +164,54 @@ def test_search_non_duplicate_jobs_each_have_source_count_one(app_client):
     body = resp.json()["data"]
     assert len(body["jobs"]) == 2
     assert all(j["source_count"] == 1 for j in body["jobs"])
+
+
+def test_search_excludes_jobs_hidden_by_the_caller(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search")
+    job_id = resp.json()["data"]["jobs"][0]["id"]
+
+    from app.core.job_state import set_state
+    set_state(db_session, user.id, job_id, "hidden")
+
+    resp2 = client.get("/api/jobs/search")
+    assert resp2.json()["data"]["jobs"] == []
+
+
+def test_search_hidden_job_still_visible_to_another_user(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search")
+    job_id = resp.json()["data"]["jobs"][0]["id"]
+
+    from app.core.job_state import set_state
+    set_state(db_session, user.id, job_id, "hidden")
+
+    other = User(id=str(uuid.uuid4()), email="other@example.com", password_hash="x", full_name="Other", role=UserRole.USER)
+    db_session.add(other)
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(other.id))
+
+    resp2 = client.get("/api/jobs/search")
+    assert len(resp2.json()["data"]["jobs"]) == 1
+
+
+def test_search_result_state_field_reflects_saved(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search")
+    job_id = resp.json()["data"]["jobs"][0]["id"]
+
+    from app.core.job_state import set_state
+    set_state(db_session, user.id, job_id, "saved")
+
+    resp2 = client.get("/api/jobs/search")
+    assert resp2.json()["data"]["jobs"][0]["state"] == "saved"
+
+
+def test_search_result_state_field_is_none_by_default(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search")
+    assert resp.json()["data"]["jobs"][0]["state"] is None

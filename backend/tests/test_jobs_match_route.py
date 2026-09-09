@@ -209,3 +209,35 @@ def test_match_requires_authentication(app_client):
 
     resp = client.get(f"/api/jobs/{job.id}/match")
     assert resp.status_code == 401
+
+
+def test_match_on_duplicates_id_resolves_and_reuses_canonical_analysis(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="h@example.com", password_hash="x", full_name="H", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    canonical = _job(source="adzuna", external_id="1")
+    db_session.add(canonical)
+    db_session.commit()
+    duplicate = _job(source="indeed", external_id="1")
+    duplicate.duplicate_of_job_id = canonical.id
+    db_session.add(duplicate)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{duplicate.id}/match")
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 1
+
+    db_session.refresh(canonical)
+    assert canonical.analysis is not None
+    db_session.refresh(duplicate)
+    assert duplicate.analysis is None  # cached on the canonical, not the duplicate hit directly
+
+    resp2 = client.get(f"/api/jobs/{canonical.id}/match")
+    assert resp2.status_code == 200
+    assert fake_llm.call_count == 1  # reused, not re-analyzed

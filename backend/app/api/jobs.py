@@ -6,6 +6,7 @@ from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.job_dedup import count_sources, resolve_canonical
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
+from app.core.job_state import hidden_job_ids, state_for_jobs
 from app.core.job_upsert import upsert_jobs
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.rate_limit import limiter
@@ -19,7 +20,7 @@ from app.schemas.job import JobSearchParams
 router = APIRouter()
 
 
-def _serialize(job: Job, source_count: int) -> dict:
+def _serialize(job: Job, source_count: int, state: str | None = None) -> dict:
     return {
         "id": job.id,
         "source": job.source,
@@ -41,6 +42,7 @@ def _serialize(job: Job, source_count: int) -> dict:
         "source_count": source_count,
         "first_seen_at": job.first_seen_at.isoformat(),
         "last_seen_at": job.last_seen_at.isoformat(),
+        "state": state,
     }
 
 
@@ -83,22 +85,30 @@ async def search_jobs(
 
     jobs = upsert_jobs(db, result.jobs)
 
+    hidden_ids = hidden_job_ids(db, current_user.id)
+
     # Resolve every result to its canonical job and collapse to unique
     # canonicals, preserving first-appearance order — a page can otherwise
     # show the same canonical job twice if two of its duplicates both
     # appear in one search's raw results. total_results/page stay Adzuna's
     # own corpus-wide numbers, unaffected by this display-level collapse.
+    # Hidden exclusion is scoped to current_user only — another user's
+    # search over the same shared `jobs` table is unaffected.
     canonical_jobs: list[Job] = []
     seen_ids: set[str] = set()
     for job in jobs:
         canonical = resolve_canonical(db, job)
+        if canonical.id in hidden_ids:
+            continue
         if canonical.id not in seen_ids:
             seen_ids.add(canonical.id)
             canonical_jobs.append(canonical)
 
+    states = state_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
+
     return {
         "data": {
-            "jobs": [_serialize(job, count_sources(db, job.id)) for job in canonical_jobs],
+            "jobs": [_serialize(job, count_sources(db, job.id), states.get(job.id)) for job in canonical_jobs],
             "total_results": result.total_results,
             "page": result.page,
         },
@@ -143,6 +153,7 @@ async def match_job(
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    job = resolve_canonical(db, job)
 
     resume = current_user.resume
     if resume is None:
