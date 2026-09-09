@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models.job_description import JobDescription
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 CSRF = {"X-Requested-With": "career-intel-frontend"}
@@ -175,3 +176,40 @@ def test_tailor_returns_502_and_creates_no_version_on_fabrication(app_client):
     resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
     assert resp.status_code == 502
     assert db_session.query(ResumeVersion).count() == 0
+
+
+def test_tailor_records_llm_request_events_for_both_analyze_and_tailor(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=True).all()
+    assert len(events) == 2  # one for the conditional analyze, one for the tailor call
+    assert all(e.provider == "anthropic" for e in events)
+
+
+def test_tailor_records_only_one_llm_request_event_when_analysis_already_cached(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)  # pre-caches jd.analysis, 1 event
+    assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1
+
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 2  # 1 (cached analyze, no LLM call) + 1 (tailor)
+
+    assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 2  # +1 for tailor only
+
+
+def test_tailor_records_a_failed_llm_request_event_on_fabrication_error(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    fake_llm.tailor_response = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 502
+
+    succeeded = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=True).all()
+    failed = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=False).all()
+    assert len(succeeded) == 1  # the conditional analyze succeeded
+    assert len(failed) == 1  # the tailor call fabricated a skill and TailoringError'd

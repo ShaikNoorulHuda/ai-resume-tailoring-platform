@@ -226,17 +226,57 @@ async def tailor_job_description(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
 
     if jd.analysis is None:
+        analyze_start = time.monotonic()
         try:
             jd.analysis = await analyze_job_description(llm, jd.raw_text)
         except JdAnalysisError as exc:
+            try:
+                record_event(
+                    db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                    success=False,
+                    meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": str(exc)[:500]},
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.warning("usage_tracking.record_event failed for a failed JD analysis in tailor", exc_info=True)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                success=True, meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": None},
+            )
+        except Exception:
+            db.rollback()
+            logger.warning("usage_tracking.record_event failed for a successful JD analysis in tailor", exc_info=True)
+
         jd.analyzed_at = utcnow()
         db.commit()
 
+    tailor_start = time.monotonic()
     try:
         tailored_profile = await generate_tailored_profile(llm, resume.structured_profile or {}, jd.analysis)
     except TailoringError as exc:
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                success=False, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": str(exc)[:500]},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.warning("usage_tracking.record_event failed for a failed resume tailoring", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            success=True, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": None},
+        )
+    except Exception:
+        db.rollback()
+        logger.warning("usage_tracking.record_event failed for a successful resume tailoring", exc_info=True)
 
     ats_score = compute_ats_score(tailored_profile)
     match_result = compute_match(tailored_profile, jd.analysis)
