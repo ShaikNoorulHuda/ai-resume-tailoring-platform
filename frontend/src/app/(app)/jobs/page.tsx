@@ -20,7 +20,7 @@ export default async function JobsPage({
       <h1 className="mb-8 text-2xl font-semibold">Find Jobs</h1>
       <JobFilters key={qs} initialFilters={filters} />
       <div className="mt-8">
-        <JobDashboardResults key={qs} initialJobs={jobs} />
+        <JobDashboardResults key={qs} initialJobs={jobs} filters={filters} />
       </div>
     </main>
   );

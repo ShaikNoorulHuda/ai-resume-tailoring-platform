@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 
+import { ExportButton } from "@/components/jobs/ExportButton";
 import { JobCard } from "@/components/jobs/JobCard";
+import type { JobFilterState } from "@/lib/jobFilters";
 import type { JobState, JobSummary } from "@/lib/types";
 
 const REMOTE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -20,7 +22,7 @@ const REMOTE_OPTIONS: Array<{ value: string; label: string }> = [
  * view without a full page reload; the exclusion also happens server-side
  * on the *next* real search).
  */
-export function JobDashboardResults({ initialJobs }: { initialJobs: JobSummary[] }) {
+export function JobDashboardResults({ initialJobs, filters }: { initialJobs: JobSummary[]; filters: JobFilterState }) {
   const [jobs, setJobs] = useState(initialJobs);
   const [remoteFilter, setRemoteFilter] = useState("all");
 
@@ -37,22 +39,25 @@ export function JobDashboardResults({ initialJobs }: { initialJobs: JobSummary[]
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-muted-foreground">Remote:</span>
-        {REMOTE_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => setRemoteFilter(option.value)}
-            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-              remoteFilter === option.value
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border/60 text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {option.label}
-          </button>
-        ))}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground">Remote:</span>
+          {REMOTE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setRemoteFilter(option.value)}
+              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                remoteFilter === option.value
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border/60 text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <ExportButton jobIds={visible.map((job) => job.id)} searchCriteria={filters} />
       </div>
 
       {visible.length === 0 ? (

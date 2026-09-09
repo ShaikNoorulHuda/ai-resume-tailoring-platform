@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ExportButton } from "@/components/jobs/ExportButton";
 import { JobCard } from "@/components/jobs/JobCard";
 import type { JobState, JobSummary } from "@/lib/types";
 
@@ -22,10 +23,15 @@ export function SavedJobsList({ initialJobs }: { initialJobs: JobSummary[] }) {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {jobs.map((job) => (
-        <JobCard key={job.id} job={job} onStateChange={(next) => handleStateChange(job.id, next)} />
-      ))}
+    <div className="flex flex-col gap-4">
+      <div className="flex justify-end">
+        <ExportButton jobIds={jobs.map((job) => job.id)} />
+      </div>
+      <div className="flex flex-col gap-3">
+        {jobs.map((job) => (
+          <JobCard key={job.id} job={job} onStateChange={(next) => handleStateChange(job.id, next)} />
+        ))}
+      </div>
     </div>
   );
 }
