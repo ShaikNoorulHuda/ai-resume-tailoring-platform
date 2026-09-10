@@ -7,6 +7,7 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api import admin, auth, job_descriptions, job_states, jobs, profile, resume, resume_versions
 from app.config import settings
+from app.core.provider_settings import ProviderDisabledError
 from app.core.rate_limit import limiter
 
 app = FastAPI(title="AI Career Intelligence Platform API")
@@ -59,6 +60,15 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         status_code=422,
         content={"data": None, "error": {"message": "Validation failed", "fields": jsonable_encoder(exc.errors())}},
     )
+
+
+@app.exception_handler(ProviderDisabledError)
+async def provider_disabled_handler(request: Request, exc: ProviderDisabledError):
+    # get_job_provider/get_llm_provider raise this from inside a
+    # `Depends(...)` — FastAPI resolves dependencies before a route's own
+    # function body (and its try/except) ever runs, so a route-level catch
+    # can never see it. This handler is the only place it's caught.
+    return JSONResponse(status_code=503, content={"data": None, "error": {"message": str(exc)}})
 
 
 @app.exception_handler(Exception)

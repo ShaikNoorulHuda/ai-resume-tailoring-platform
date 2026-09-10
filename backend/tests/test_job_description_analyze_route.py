@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.job_descriptions import router as jd_router
 from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.provider_settings import ProviderDisabledError
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job_description import JobDescription
@@ -32,7 +33,7 @@ class FakeLLMProvider(LLMProvider):
 
 
 @pytest.fixture()
-def client_and_users(db_session):
+def client_and_users(db_session, monkeypatch):
     user_a = User(id=str(uuid.uuid4()), email="a@example.com", password_hash="x", full_name="A", role=UserRole.USER)
     user_b = User(id=str(uuid.uuid4()), email="b@example.com", password_hash="x", full_name="B", role=UserRole.USER)
     db_session.add_all([user_a, user_b])
@@ -47,10 +48,19 @@ def client_and_users(db_session):
     app = FastAPI()
     app.include_router(jd_router, prefix="/api/job-descriptions")
     app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_llm_provider] = lambda: fake_llm
-    from app.main import http_exception_handler
+    # analyze_job_description_route calls get_llm_provider(db) directly
+    # (not as a route-level Depends()) so it can resolve the LLM lazily --
+    # only when actually analyzing, not on every already-analyzed/non-force
+    # request. app.dependency_overrides only intercepts FastAPI-resolved
+    # Depends() parameters, so monkeypatching the name job_descriptions.py
+    # itself calls is the equivalent for a plain function call.
+    import app.api.job_descriptions as jd_module
+
+    monkeypatch.setattr(jd_module, "get_llm_provider", lambda db: fake_llm)
+    from app.main import http_exception_handler, provider_disabled_handler
 
     app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(ProviderDisabledError, provider_disabled_handler)
     client = TestClient(app)
     return client, user_a, user_b, jd, fake_llm, db_session
 
@@ -78,6 +88,46 @@ def test_analyze_second_call_uses_cache_not_llm(client_and_users):
     resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
     assert resp.status_code == 200
     assert fake_llm.call_count == 1  # not called again
+
+
+def test_analyze_cache_hit_survives_llm_provider_disabled(client_and_users, monkeypatch):
+    """Regression test for the lazy-resolution fix: get_llm_provider is
+    called only when jd.analysis is missing (or force=True), not as an
+    eager route-level Depends() -- a non-force request for an
+    already-analyzed JD must not be blocked just because an admin has
+    since disabled the LLM provider, since this exact request never needs
+    it."""
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert fake_llm.call_count == 1  # cached now
+
+    import app.api.job_descriptions as jd_module
+
+    def _raise_disabled(db):
+        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+
+    monkeypatch.setattr(jd_module, "get_llm_provider", _raise_disabled)
+
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 1  # still not called -- cached path never touches get_llm_provider
+
+
+def test_analyze_503s_when_llm_provider_disabled_and_not_cached(client_and_users, monkeypatch):
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+
+    import app.api.job_descriptions as jd_module
+
+    def _raise_disabled(db):
+        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+
+    monkeypatch.setattr(jd_module, "get_llm_provider", _raise_disabled)
+
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert resp.status_code == 503
+    assert "disabled" in resp.json()["error"]["message"].lower()
 
 
 def test_analyze_with_force_reruns_llm(client_and_users):

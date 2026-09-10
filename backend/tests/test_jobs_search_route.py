@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.jobs import router as jobs_router
 from app.core.job_provider import JobProvider, JobProviderError, get_job_provider
+from app.core.provider_settings import ProviderDisabledError
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
@@ -46,11 +47,29 @@ def app_client(db_session):
     app.include_router(jobs_router, prefix="/api/jobs")
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_job_provider] = lambda: fake_provider
-    from app.main import http_exception_handler
+    from app.main import http_exception_handler, provider_disabled_handler
 
     app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(ProviderDisabledError, provider_disabled_handler)
     client = TestClient(app)
     return client, user, fake_provider, db_session
+
+
+def test_search_503s_when_job_provider_disabled(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    # search_jobs takes `provider` via an eager Depends(get_job_provider) --
+    # overriding it to raise is the same substitution this fixture already
+    # does for the happy path, just returning an exception instead.
+    def _raise_disabled():
+        raise ProviderDisabledError("Job search is currently disabled by an administrator")
+
+    client.app.dependency_overrides[get_job_provider] = _raise_disabled
+
+    resp = client.get("/api/jobs/search", params={"keywords": "data scientist"})
+    assert resp.status_code == 503
+    assert "disabled" in resp.json()["error"]["message"].lower()
 
 
 def test_search_persists_and_returns_jobs(app_client):

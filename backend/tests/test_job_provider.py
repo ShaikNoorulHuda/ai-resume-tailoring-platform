@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from app.core.job_provider import AdzunaProvider, JobProviderError, ProviderDisabledError, get_job_provider
-from app.core.provider_settings import get_or_create
+from app.core.job_provider import AdzunaProvider, JobProviderError, get_job_provider
+from app.core.provider_settings import ProviderDisabledError, get_or_create
 from app.schemas.job import JobSearchParams
 
 ADZUNA_RESPONSE_FULL = {

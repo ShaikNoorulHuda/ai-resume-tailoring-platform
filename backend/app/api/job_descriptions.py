@@ -154,13 +154,18 @@ async def analyze_job_description_route(
     force: bool = False,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    llm: LLMProvider = Depends(get_llm_provider),
 ):
     jd = _get_owned_jd(db, job_description_id, current_user)
 
     if jd.analysis is not None and not force:
         return {"data": jd.analysis, "error": None}
 
+    # Resolved lazily, not as an eager `Depends(get_llm_provider)` -- this
+    # branch is the only path in this route that actually needs the LLM.
+    # An eager Depends() would make get_llm_provider's ProviderDisabledError
+    # block every already-analyzed, non-force request too, even though
+    # those return above without ever calling the LLM.
+    llm: LLMProvider = get_llm_provider(db)
     start = time.monotonic()
     try:
         analysis = await analyze_job_description(llm, jd.raw_text)

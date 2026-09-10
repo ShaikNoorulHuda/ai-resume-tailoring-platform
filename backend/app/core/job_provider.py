@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.provider_settings import get_or_create
+from app.core.provider_settings import require_enabled
 from app.database import get_db
 from app.schemas.job import JobSearchParams, JobSearchResult, NormalizedJob
 
@@ -37,13 +37,6 @@ class JobProviderError(Exception):
     caller — network failure, timeout, non-2xx response, or a response
     that isn't shaped like a job search result. A raw httpx exception
     must never escape this module."""
-
-
-class ProviderDisabledError(JobProviderError):
-    """Raised by get_job_provider (not AdzunaProvider.search) when an
-    admin has disabled the job provider. Subclasses JobProviderError so
-    every existing `except JobProviderError` call site already catches it
-    with zero changes."""
 
 
 class JobProvider(ABC):
@@ -203,16 +196,21 @@ def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     actually calling the provider does.
 
     Checks provider_settings["adzuna"].enabled on every call (cheap PK
-    lookup) and raises ProviderDisabledError when an admin has turned the
+    lookup, via require_enabled — shared with get_llm_provider, see
+    app/core/provider_settings.py) and raises
+    provider_settings.ProviderDisabledError when an admin has turned the
     provider off — the singleton itself is unaffected by that flag, only
-    whether this function hands it out. The get_or_create() self-heal is
-    committed immediately in isolation (same convention as
-    record_event/_upsert_one) since it's the only pending change in this
-    call."""
-    row = get_or_create(db, "adzuna", "job")
-    db.commit()
-    if not row.enabled:
-        raise ProviderDisabledError("Job search is currently disabled by an administrator")
+    whether this function hands it out. ProviderDisabledError is caught by
+    a dedicated @app.exception_handler in main.py, NOT by any route's own
+    try/except — FastAPI resolves `Depends(get_job_provider)` before a
+    route's function body (and its try block) ever runs.
+
+    Adzuna's row.config is never read here: per
+    docs/superpowers/specs/2026-09-10-phase5-provider-config-design.md,
+    job-provider config has no schema (§31 lists only enable/disable/test
+    for job providers) -- `enabled` is the only knob this function checks,
+    deliberately, not an oversight."""
+    require_enabled(db, "adzuna", "job", "Job search is currently disabled by an administrator")
     global _provider
     if _provider is None:
         _provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")

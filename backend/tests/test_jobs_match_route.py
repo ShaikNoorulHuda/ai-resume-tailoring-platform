@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.jobs import router as jobs_router
 from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.provider_settings import ProviderDisabledError
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
@@ -49,15 +50,25 @@ def _job(**overrides):
 
 
 @pytest.fixture()
-def app_client(db_session):
+def app_client(db_session, monkeypatch):
     fake_llm = FakeLLMProvider()
     app = FastAPI()
     app.include_router(jobs_router, prefix="/api/jobs")
     app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_llm_provider] = lambda: fake_llm
-    from app.main import http_exception_handler
+    # match_job calls get_llm_provider(db) directly (not as a route-level
+    # Depends()) so it can resolve the LLM lazily -- only when a job
+    # actually needs analyzing, not on every request for an
+    # already-analyzed job. That means app.dependency_overrides (which
+    # only intercepts FastAPI-resolved Depends() parameters) can't
+    # substitute it here; monkeypatching the name jobs.py itself calls is
+    # the equivalent for a plain function call.
+    import app.api.jobs as jobs_module
+
+    monkeypatch.setattr(jobs_module, "get_llm_provider", lambda db: fake_llm)
+    from app.main import http_exception_handler, provider_disabled_handler
 
     app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(ProviderDisabledError, provider_disabled_handler)
     client = TestClient(app)
     return client, db_session, fake_llm
 
@@ -135,6 +146,66 @@ def test_match_second_request_reuses_cached_analysis(app_client):
     resp = client.get(f"/api/jobs/{job.id}/match")
     assert resp.status_code == 200
     assert fake_llm.call_count == 1  # not called again
+
+
+def test_match_reuses_cached_analysis_even_when_llm_provider_disabled(app_client, monkeypatch):
+    """Regression test for the lazy-resolution fix: get_llm_provider is
+    called only inside the `if job.analysis is None:` branch, not as an
+    eager route-level Depends(), so a request for an already-analyzed job
+    must not be blocked just because an admin has since disabled the LLM
+    provider — this exact request never needs it."""
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="f@example.com", password_hash="x", full_name="F", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get(f"/api/jobs/{job.id}/match")
+    assert fake_llm.call_count == 1  # cached now
+
+    import app.api.jobs as jobs_module
+
+    def _raise_disabled(db):
+        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+
+    monkeypatch.setattr(jobs_module, "get_llm_provider", _raise_disabled)
+
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 200
+    assert fake_llm.call_count == 1  # still not called -- cached path never touches get_llm_provider
+
+
+def test_match_503s_when_llm_provider_disabled_and_analysis_not_cached(app_client, monkeypatch):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="g@example.com", password_hash="x", full_name="G", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    import app.api.jobs as jobs_module
+
+    def _raise_disabled(db):
+        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+
+    monkeypatch.setattr(jobs_module, "get_llm_provider", _raise_disabled)
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+    assert resp.status_code == 503
+    assert "disabled" in resp.json()["error"]["message"].lower()
 
 
 def test_match_returns_502_on_analysis_failure(app_client):

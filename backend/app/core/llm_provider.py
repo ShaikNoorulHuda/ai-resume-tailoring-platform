@@ -6,7 +6,7 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.provider_settings import get_or_create
+from app.core.provider_settings import require_enabled
 from app.database import get_db
 
 
@@ -15,15 +15,6 @@ class LLMProvider(ABC):
     async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
         """Returns the model's text response for a single-turn completion."""
         raise NotImplementedError
-
-
-class ProviderDisabledError(Exception):
-    """Raised by get_llm_provider (not AnthropicProvider.complete) when an
-    admin has disabled the LLM provider. A standalone class, not shared
-    with app.core.job_provider.ProviderDisabledError — LLMProvider and
-    JobProvider are unrelated hierarchies and each module's errors are
-    self-contained, matching the existing JobProviderError/no-equivalent
-    asymmetry already in this repo."""
 
 
 class AnthropicProvider(LLMProvider):
@@ -44,7 +35,12 @@ class AnthropicProvider(LLMProvider):
         self._model = model
         self._temperature = temperature
         self._max_tokens_cap = max_tokens_cap
-        self._retry_count = retry_count
+        # Clamped, not just documented as "expected non-negative" -- a
+        # negative retry_count would make range(self._retry_count + 1)
+        # empty, so complete()'s loop body would never run and the
+        # function would fall through returning None instead of either
+        # completing or raising.
+        self._retry_count = max(0, retry_count)
 
     async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
         effective_max_tokens = (
@@ -59,15 +55,23 @@ class AnthropicProvider(LLMProvider):
         if self._temperature is not None:
             kwargs["temperature"] = self._temperature
 
-        last_exc: Exception | None = None
-        for _ in range(self._retry_count + 1):
+        # Deliberately no backoff and no narrowing to "retryable" exception
+        # types (a bad API key or malformed request gets retried exactly
+        # like a transient 429/network blip) -- per
+        # docs/superpowers/specs/2026-09-10-phase5-provider-config-design.md,
+        # this is a synchronous, user-facing request already inside an
+        # HTTP request/response cycle; a backoff would just make the
+        # caller's request hang longer, and the admin-configured
+        # retry_count is expected to stay small (this repo has no
+        # exception-classification layer for the Anthropic SDK to narrow
+        # against today).
+        for attempt in range(self._retry_count + 1):
             try:
                 response = await self._client.messages.create(**kwargs)
                 return response.content[0].text
-            except Exception as exc:  # noqa: BLE001 -- re-raised verbatim once retries are exhausted
-                last_exc = exc
-        assert last_exc is not None
-        raise last_exc
+            except Exception:  # noqa: BLE001 -- re-raised verbatim once retries are exhausted
+                if attempt == self._retry_count:
+                    raise
 
 
 _provider: LLMProvider | None = None
@@ -79,22 +83,29 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     than constructing a provider directly, so tests can override it with a
     fake, the same way `get_storage`/`get_db` are overridden.
 
-    Checks provider_settings["anthropic"].enabled on every call and raises
-    ProviderDisabledError when an admin has turned the provider off. The
-    singleton is rebuilt whenever the DB config's updated_at is newer than
-    what the cached instance was built from — the one place the
+    Checks provider_settings["anthropic"].enabled on every call (via
+    require_enabled — shared with get_job_provider, see
+    app/core/provider_settings.py) and raises
+    provider_settings.ProviderDisabledError when an admin has turned the
+    provider off. ProviderDisabledError is caught by a dedicated
+    @app.exception_handler in main.py, NOT by any route's own try/except —
+    FastAPI resolves `Depends(get_llm_provider)` before a route's function
+    body (and its try block) ever runs.
+
+    The singleton is rebuilt whenever the DB config's updated_at is newer
+    than what the cached instance was built from — the one place the
     "lazy singleton, built once" pattern has to change, since admin edits
     to model/temperature/max_tokens_cap/retry_count/timeout_seconds must
-    take effect without a process restart. The get_or_create() self-heal
-    is committed immediately in isolation (same convention as
-    record_event/_upsert_one) since it's the only pending change here."""
-    row = get_or_create(db, "anthropic", "llm")
-    db.commit()
-    if not row.enabled:
-        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+    take effect without a process restart. `row.updated_at` is a NOT NULL
+    column, always populated by the get_or_create inside require_enabled,
+    so comparing it directly (without an extra `_provider is None` check)
+    is enough: `_provider`/`_provider_config_updated_at` are always
+    assigned together below, so the first call's `_provider_config_updated_at
+    is None` already can't equal any real `row.updated_at`."""
+    row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
 
     global _provider, _provider_config_updated_at
-    if _provider is None or row.updated_at != _provider_config_updated_at:
+    if row.updated_at != _provider_config_updated_at:
         config = row.config or {}
         _provider = AnthropicProvider(
             api_key=settings.ANTHROPIC_API_KEY or "",

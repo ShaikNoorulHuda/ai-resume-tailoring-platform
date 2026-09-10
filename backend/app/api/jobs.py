@@ -176,7 +176,6 @@ async def match_job(
     job_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    llm: LLMProvider = Depends(get_llm_provider),
 ):
     job = db.get(Job, job_id)
     if job is None:
@@ -188,6 +187,12 @@ async def match_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
 
     if job.analysis is None:
+        # Resolved lazily, not as an eager `Depends(get_llm_provider)` --
+        # this branch is the only path in this route that actually needs
+        # the LLM. An eager Depends() would make get_llm_provider's
+        # ProviderDisabledError block every request for an
+        # already-analyzed job too, even though those never call the LLM.
+        llm: LLMProvider = get_llm_provider(db)
         start = time.monotonic()
         try:
             analysis = await analyze_job_description(llm, job.description)

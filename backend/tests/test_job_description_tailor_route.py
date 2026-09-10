@@ -57,7 +57,7 @@ class FakeLLMProvider(LLMProvider):
 
 
 @pytest.fixture()
-def app_client(db_session, tmp_path):
+def app_client(db_session, tmp_path, monkeypatch):
     user = User(id=str(uuid.uuid4()), email="tailor@example.com", password_hash="x", full_name="Tailor", role=UserRole.USER)
     other = User(id=str(uuid.uuid4()), email="other@example.com", password_hash="x", full_name="Other", role=UserRole.USER)
     db_session.add_all([user, other])
@@ -78,6 +78,15 @@ def app_client(db_session, tmp_path):
     app = FastAPI()
     app.include_router(jd_router, prefix="/api/job-descriptions")
     app.dependency_overrides[get_db] = lambda: db_session
+    # tailor_job_description still takes llm via an eager Depends(), so the
+    # override above covers it -- but these tests also call POST .../analyze
+    # on the same router, and analyze_job_description_route now resolves
+    # the LLM lazily via a direct get_llm_provider(db) call rather than a
+    # route-level Depends(), which dependency_overrides can't intercept.
+    # Patch the name job_descriptions.py itself calls for that endpoint too.
+    import app.api.job_descriptions as jd_module
+
+    monkeypatch.setattr(jd_module, "get_llm_provider", lambda db: fake_llm)
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
     app.dependency_overrides[get_storage] = lambda: storage
     from app.main import http_exception_handler

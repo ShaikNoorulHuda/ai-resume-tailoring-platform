@@ -1,8 +1,8 @@
 import pytest
 
 from app.config import settings
-from app.core.llm_provider import AnthropicProvider, ProviderDisabledError, get_llm_provider
-from app.core.provider_settings import get_or_create
+from app.core.llm_provider import AnthropicProvider, get_llm_provider
+from app.core.provider_settings import ProviderDisabledError, get_or_create
 
 
 @pytest.mark.skipif(not settings.ANTHROPIC_API_KEY, reason="ANTHROPIC_API_KEY not set — skipping live API test")
