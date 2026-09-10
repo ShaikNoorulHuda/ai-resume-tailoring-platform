@@ -11,6 +11,7 @@ from app.models.job import Job
 from app.models.job_description import JobDescription
 from app.models.job_state import JobState
 from app.models.profile import UserProfile
+from app.models.provider_settings import ProviderSettings
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
 from app.models.token import PasswordResetToken, RefreshToken
@@ -23,6 +24,7 @@ __all__ = [
     "JobDescription",
     "JobState",
     "PasswordResetToken",
+    "ProviderSettings",
     "RefreshToken",
     "Resume",
     "ResumeVersion",
