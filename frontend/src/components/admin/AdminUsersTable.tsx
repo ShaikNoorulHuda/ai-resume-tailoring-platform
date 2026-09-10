@@ -1,0 +1,183 @@
+"use client";
+
+import { ShieldCheck } from "lucide-react";
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import type { AdminUserRow } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+function RoleBadge({ role }: { role: string }) {
+  const isAdmin = role === "ADMIN";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
+        isAdmin ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+      )}
+    >
+      {isAdmin && <ShieldCheck className="size-3" />}
+      {role}
+    </span>
+  );
+}
+
+/**
+ * Owns the row-level admin mutations for /admin: role change and
+ * enable/disable both fire immediately (reversible, no confirmation);
+ * delete opens a confirm Dialog first (irreversible). All three call the
+ * PATCH/DELETE proxy at /api/admin/users/[id] and update local state on
+ * success, matching SaveHideButtons' optimistic-with-rollback shape.
+ */
+export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers: AdminUserRow[]; currentUserId: string }) {
+  const [users, setUsers] = useState(initialUsers);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
+
+  async function patchUser(id: string, body: { is_active?: boolean; role?: string }) {
+    setPendingId(id);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return;
+      const { data } = (await res.json()) as { data: AdminUserRow };
+      setUsers((current) => current.map((u) => (u.id === id ? data : u)));
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setPendingId(id);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setUsers((current) => current.filter((u) => u.id !== id));
+      }
+    } finally {
+      setPendingId(null);
+      setDeleteTarget(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="overflow-x-auto rounded-xl border border-border/60 shadow-sm">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/60 text-left">
+            <tr>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Email</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Name</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Role</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Active</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Joined</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Last login</th>
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">
+                  No users match these filters.
+                </td>
+              </tr>
+            ) : (
+              users.map((user, i) => {
+                const isSelf = user.id === currentUserId;
+                const pending = pendingId === user.id;
+                return (
+                  <tr
+                    key={user.id}
+                    className={cn(
+                      "border-t border-border/60 transition-colors hover:bg-accent/60",
+                      i % 2 === 1 && "bg-muted/20"
+                    )}
+                  >
+                    <td className="px-4 py-2.5">{user.email}</td>
+                    <td className="px-4 py-2.5">{user.full_name}</td>
+                    <td className="px-4 py-2.5">
+                      {isSelf ? (
+                        <RoleBadge role={user.role} />
+                      ) : (
+                        <select
+                          value={user.role}
+                          disabled={pending}
+                          onChange={(e) => patchUser(user.id, { role: e.target.value })}
+                          className="rounded-lg border border-input bg-transparent px-2 py-1 text-xs"
+                        >
+                          <option value="USER">USER</option>
+                          <option value="ADMIN">ADMIN</option>
+                        </select>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <Button
+                        variant={user.is_active ? "outline" : "default"}
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => patchUser(user.id, { is_active: !user.is_active })}
+                      >
+                        {user.is_active ? "Disable" : "Enable"}
+                      </Button>
+                    </td>
+                    <td className="px-4 py-2.5 text-muted-foreground">
+                      {new Date(user.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-4 py-2.5 text-muted-foreground">
+                      {user.last_login_at ? new Date(user.last_login_at).toLocaleDateString() : "Never"}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {!isSelf && (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => setDeleteTarget(user)}
+                        >
+                          Delete
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {deleteTarget?.email}?</DialogTitle>
+            <DialogDescription>
+              This permanently deletes the account and all of its data. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={confirmDelete} disabled={pendingId === deleteTarget?.id}>
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

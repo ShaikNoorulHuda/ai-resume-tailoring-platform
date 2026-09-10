@@ -181,3 +181,13 @@ export type JobSearchResponse = {
   total_results: number;
   page: number;
 };
+
+export type AdminUserRow = {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string | null;
+};
