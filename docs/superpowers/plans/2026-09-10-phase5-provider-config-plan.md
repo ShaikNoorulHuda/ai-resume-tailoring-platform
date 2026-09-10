@@ -472,6 +472,23 @@ git commit -m "feat(backend): DB-backed enable/disable + AI settings enforcement
 
 ### Task 3: Wire `ProviderDisabledError` into the routes that call these providers
 
+**SUPERSEDED during execution** — Task 2's review found that `ProviderDisabledError` is
+raised from inside a FastAPI `Depends()` resolution, which runs before a route's function
+body (and its own try/except) ever executes, so no route-level catch here could ever have
+worked as originally planned. Fixed instead, in Task 2's own fix-round commit, with: a single
+shared `ProviderDisabledError` (`app/core/provider_settings.py`) plus one
+`@app.exception_handler(ProviderDisabledError)` in `main.py` that converts it to a clean 503
+regardless of which dependency raised it (no per-route wiring needed), and lazy resolution
+(`get_llm_provider(db)` called directly, not via an eager route-level `Depends()`) in
+`match_job`/`analyze_job_description_route` specifically, so a disabled LLM provider doesn't
+503 a request that never needed it (an already-analyzed job/JD, non-force). See
+`.superpowers/sdd/progress.md`'s Task 2 entry for the full rationale. The section below is
+kept for historical record only — do not execute it.
+
+<details>
+<summary>Original Task 3 text (not executed)</summary>
+
+
 **Files:**
 - Modify: `app/api/jobs.py`
 - Modify: `app/api/job_descriptions.py`
@@ -514,6 +531,8 @@ a clean `detail`).
 git add app/api/jobs.py app/api/job_descriptions.py tests/test_jobs_search_route.py tests/test_job_description_analyze_route.py tests/test_job_description_tailor_route.py
 git commit -m "feat(backend): 503 response when an admin has disabled the job/LLM provider"
 ```
+
+</details>
 
 ---
 
