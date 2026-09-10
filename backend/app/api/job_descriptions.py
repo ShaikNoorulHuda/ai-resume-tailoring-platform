@@ -181,6 +181,7 @@ async def analyze_job_description_route(
             db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
             success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
         )
+        db.commit()
     except Exception:
         db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful JD analysis", exc_info=True)
@@ -228,7 +229,7 @@ async def tailor_job_description(
     if jd.analysis is None:
         analyze_start = time.monotonic()
         try:
-            jd.analysis = await analyze_job_description(llm, jd.raw_text)
+            analysis = await analyze_job_description(llm, jd.raw_text)
         except JdAnalysisError as exc:
             try:
                 record_event(
@@ -247,10 +248,17 @@ async def tailor_job_description(
                 db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
                 success=True, meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": None},
             )
+            db.commit()
         except Exception:
             db.rollback()
             logger.warning("usage_tracking.record_event failed for a successful JD analysis in tailor", exc_info=True)
 
+        # jd.analysis is assigned only here, after the tracking block above —
+        # not immediately on the analyze_job_description() call above — so a
+        # tracking-commit failure's db.rollback() (which discards every
+        # pending change in the session, not just the tracking row) can never
+        # wipe out this analysis result before it's persisted.
+        jd.analysis = analysis
         jd.analyzed_at = utcnow()
         db.commit()
 
@@ -274,6 +282,7 @@ async def tailor_job_description(
             db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
             success=True, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": None},
         )
+        db.commit()
     except Exception:
         db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful resume tailoring", exc_info=True)

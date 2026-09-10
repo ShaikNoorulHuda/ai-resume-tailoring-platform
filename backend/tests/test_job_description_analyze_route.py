@@ -145,3 +145,39 @@ def test_analyze_records_a_failed_llm_request_event_on_malformed_response(client
     events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
     assert len(events) == 1
     assert events[0].success is False
+
+
+def test_analyze_survives_a_tracking_commit_failure(client_and_users, monkeypatch):
+    """Regression test for a bug found in Phase 5 Spec 1's final review: the
+    success-path record_event() call used to defer its flush to jd.analysis's
+    own later db.commit(), so a tracking-only commit failure would have
+    rolled the analysis back too. record_event's success path now commits in
+    its own isolated try/except, so a failure there must not touch
+    jd.analysis at all, and the route must still return 200.
+    """
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+
+    real_commit = db_session.commit
+    commit_call_count = [0]
+
+    def _fail_tracking_commit_only():
+        commit_call_count[0] += 1
+        # Commit #1 is the tracking record_event's own isolated commit
+        # (this test's target); commit #2 is jd.analysis's real commit,
+        # which must still succeed. Verified against
+        # analyze_job_description_route's current call order.
+        if commit_call_count[0] == 1:
+            raise RuntimeError("DB constraint violation during tracking insert")
+        return real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _fail_tracking_commit_only)
+
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+
+    assert resp.status_code == 200
+    assert db_session.query(UsageEvent).count() == 0  # the failed tracking insert recorded nothing
+
+    db_session.refresh(jd)
+    assert jd.analysis["required_skills"] == ["Python"]  # survived the earlier rollback
+    assert jd.analyzed_at is not None

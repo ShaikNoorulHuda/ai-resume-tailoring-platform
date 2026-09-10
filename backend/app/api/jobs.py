@@ -208,6 +208,7 @@ async def match_job(
                 db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
                 success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
             )
+            db.commit()
         except Exception:
             db.rollback()
             logger.warning("usage_tracking.record_event failed for a successful job match analysis", exc_info=True)

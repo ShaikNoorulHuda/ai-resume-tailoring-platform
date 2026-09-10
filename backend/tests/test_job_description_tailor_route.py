@@ -213,3 +213,83 @@ def test_tailor_records_a_failed_llm_request_event_on_fabrication_error(app_clie
     failed = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=False).all()
     assert len(succeeded) == 1  # the conditional analyze succeeded
     assert len(failed) == 1  # the tailor call fabricated a skill and TailoringError'd
+
+
+def test_tailor_conditional_analysis_survives_a_tracking_commit_failure(app_client, monkeypatch):
+    """Regression test for a bug found in Phase 5 Spec 1's final review: the
+    conditional analyze step used to assign jd.analysis directly from
+    analyze_job_description()'s result BEFORE the tracking record_event
+    try/except ran, so a tracking-commit failure's db.rollback() (which
+    discards every pending change in the session, not just the tracking
+    row) would wipe jd.analysis out from under the request. jd.analysis is
+    now assigned only after the tracking block commits, so a tracking
+    failure here must not affect it, and the whole tailor request must
+    still complete successfully.
+    """
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+
+    real_commit = db_session.commit
+    commit_call_count = [0]
+
+    def _fail_first_commit_only():
+        commit_call_count[0] += 1
+        # Commit #1 is the conditional-analyze tracking event's own isolated
+        # commit (this test's target); commits #2+ (jd.analysis, the tailor
+        # tracking event, the new ResumeVersion) must still succeed.
+        if commit_call_count[0] == 1:
+            raise RuntimeError("DB constraint violation during tracking insert")
+        return real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _fail_first_commit_only)
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+
+    assert resp.status_code == 200
+    assert db_session.query(ResumeVersion).count() == 1
+
+    db_session.refresh(jd)
+    assert jd.analysis["required_skills"] == ["Python"]  # survived the earlier rollback
+    assert jd.analyzed_at is not None
+
+    # The failed tracking insert recorded nothing; only the tailor call's own
+    # (unaffected) success event exists.
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert len(events) == 1
+    assert events[0].success is True
+
+
+def test_tailor_final_success_survives_a_tracking_commit_failure(app_client, monkeypatch):
+    """Regression test for the same bug class as above, at the unconditional
+    tailor-call success site: its record_event() now commits in its own
+    isolated try/except instead of deferring to the ResumeVersion's later
+    commit, so a tracking-commit failure there must not prevent the
+    ResumeVersion from being created.
+    """
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)  # pre-cache analysis, 1 event
+
+    real_commit = db_session.commit
+    commit_call_count = [0]
+
+    def _fail_first_commit_only():
+        commit_call_count[0] += 1
+        # With analysis pre-cached, the tailor route skips the conditional
+        # analyze branch entirely — commit #1 in this request is the tailor
+        # call's own tracking event (this test's target); commit #2 is the
+        # new ResumeVersion, which must still succeed.
+        if commit_call_count[0] == 1:
+            raise RuntimeError("DB constraint violation during tracking insert")
+        return real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _fail_first_commit_only)
+
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+
+    assert resp.status_code == 200
+    assert db_session.query(ResumeVersion).count() == 1
+
+    # The pre-cache analyze's event is untouched; the tailor call's own
+    # tracking insert failed and recorded nothing.
+    assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1

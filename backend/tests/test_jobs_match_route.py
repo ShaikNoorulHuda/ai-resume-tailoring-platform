@@ -312,3 +312,50 @@ def test_match_records_a_failed_llm_request_event_on_analysis_error(app_client):
     assert len(events) == 1
     assert events[0].success is False
     assert events[0].meta["error"]
+
+
+def test_match_analysis_survives_a_tracking_commit_failure(app_client, monkeypatch):
+    """Regression test for a bug found in Phase 5 Spec 1's final review: the
+    success-path record_event() call used to defer its flush to job.analysis's
+    own later db.commit(), so a tracking-only commit failure rolled back the
+    freshly computed analysis along with it. record_event's success path now
+    commits in its own isolated try/except (mirroring search_jobs), so a
+    failure there must not touch job.analysis/skills/requirements at all.
+    """
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="usage-d@example.com", password_hash="x", full_name="D", role=UserRole.USER)
+    db_session.add(user)
+    resume = Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=EMPTY_PROFILE, field_provenance=None,
+    )
+    db_session.add(resume)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    real_commit = db_session.commit
+    commit_call_count = [0]
+
+    def _fail_tracking_commit_only():
+        commit_call_count[0] += 1
+        # Commit #1 is the tracking record_event's own isolated commit
+        # (this test's target); commit #2 is job.analysis's real commit,
+        # which must still succeed. Verified against match_job's current
+        # call order in app/api/jobs.py.
+        if commit_call_count[0] == 1:
+            raise RuntimeError("DB constraint violation during tracking insert")
+        return real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _fail_tracking_commit_only)
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{job.id}/match")
+
+    assert resp.status_code == 200
+    assert db_session.query(UsageEvent).count() == 0  # the failed tracking insert recorded nothing
+
+    db_session.refresh(job)
+    assert job.analysis["required_skills"] == ["Python"]  # survived the earlier rollback
+    assert job.analyzed_at is not None
+    assert set(job.skills) == {"Python", "Docker"}
