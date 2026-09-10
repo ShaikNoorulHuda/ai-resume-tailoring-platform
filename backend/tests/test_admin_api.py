@@ -8,7 +8,12 @@ from app.api.admin import router as admin_router
 from app.core.security import create_access_token, hash_password
 from app.database import get_db
 from app.models.audit import AuditLog
-from app.models.token import RefreshToken
+from app.models.job import Job
+from app.models.job_description import JobDescription
+from app.models.job_state import JobState
+from app.models.resume_version import ResumeVersion
+from app.models.token import PasswordResetToken, RefreshToken
+from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
 
 
@@ -212,4 +217,98 @@ def test_patch_allows_demoting_and_disabling_other_admins_when_acting_admin_rema
     assert resp.status_code == 200
 
     resp = client.patch(f"/api/admin/users/{second_admin.id}", json={"is_active": False}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+
+def test_delete_requires_csrf(client_and_users):
+    client, regular, admin, inactive = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{regular.id}")
+    assert resp.status_code == 403
+
+
+def test_delete_removes_user_and_all_dependent_rows(client_and_users, db_session):
+    client, regular, admin, inactive = client_and_users
+
+    job = Job(
+        source="adzuna", external_id="1", title="Engineer", company="Acme", location="London",
+        description="desc", requirements=[], skills=[], url="https://example.com/1",
+    )
+    db_session.add(job)
+    jd = JobDescription(user_id=regular.id, title="JD", source="pasted", raw_text="text")
+    db_session.add(jd)
+    db_session.commit()
+
+    db_session.add(RefreshToken(user_id=regular.id, token_hash="h", expires_at=regular.created_at))
+    db_session.add(PasswordResetToken(user_id=regular.id, token_hash="h2", expires_at=regular.created_at))
+    db_session.add(AuditLog(user_id=regular.id, action="login", target_type="user", target_id=regular.id))
+    db_session.add(UsageEvent(user_id=regular.id, event_type="job_search", success=True))
+    db_session.add(JobState(user_id=regular.id, job_id=job.id, state="saved"))
+    db_session.add(
+        ResumeVersion(
+            user_id=regular.id, job_description_id=jd.id, version_number=1,
+            structured_profile={}, ats_score={}, match_result={}, pdf_storage_path="/tmp/r.pdf",
+        )
+    )
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{regular.id}", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["deleted"] is True
+
+    assert db_session.get(User, regular.id) is None
+    assert db_session.query(RefreshToken).filter_by(user_id=regular.id).count() == 0
+    assert db_session.query(PasswordResetToken).filter_by(user_id=regular.id).count() == 0
+    assert db_session.query(UsageEvent).filter_by(user_id=regular.id).count() == 0
+    assert db_session.query(JobState).filter_by(user_id=regular.id).count() == 0
+    assert db_session.query(ResumeVersion).filter_by(user_id=regular.id).count() == 0
+    # regular's own JobDescription cascades via the existing User.job_descriptions
+    # relationship (cascade="all, delete-orphan"), not via this route's manual
+    # bulk-deletes -- confirms that existing cascade still fires alongside them.
+    assert db_session.get(JobDescription, jd.id) is None
+    # The regular user's own login AuditLog row is gone too, but the new
+    # admin_user_delete row (authored by the acting admin) must survive --
+    # its target_id names the now-deleted user, which is fine since
+    # AuditLog.target_id isn't a foreign key.
+    delete_audit = db_session.query(AuditLog).filter_by(action="admin_user_delete", target_id=regular.id).one()
+    assert delete_audit.user_id == admin.id
+    assert delete_audit.meta == {"email": "user@example.com", "role": "USER"}
+
+
+def test_delete_404s_for_unknown_user(client_and_users):
+    client, regular, admin, inactive = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{uuid.uuid4()}", headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_delete_forbids_self_delete(client_and_users):
+    client, regular, admin, inactive = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{admin.id}", headers=CSRF_HEADERS)
+    assert resp.status_code == 403
+
+
+def test_delete_allows_removing_another_admin_when_acting_admin_remains(client_and_users, db_session):
+    """The last-active-admin 409 guard on DELETE can never actually fire in
+    practice: require_role(ADMIN) guarantees the acting user is themselves
+    active+ADMIN, so deleting a *different* admin always leaves at least
+    the acting admin behind, and deleting *yourself* is already blocked
+    unconditionally by the separate self-delete check above -- there's no
+    remaining path that reaches the guard. It stays in the route as cheap
+    defense-in-depth (see the comment at its call site in delete_user), but
+    the only thing worth asserting here is that it doesn't over-block this
+    ordinary case.
+    """
+    client, regular, admin, inactive = client_and_users
+    second_admin = User(
+        id=str(uuid.uuid4()), email="admin2@example.com", password_hash=hash_password("x"), full_name="Adm2",
+        role=UserRole.ADMIN,
+    )
+    db_session.add(second_admin)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{second_admin.id}", headers=CSRF_HEADERS)
     assert resp.status_code == 200
