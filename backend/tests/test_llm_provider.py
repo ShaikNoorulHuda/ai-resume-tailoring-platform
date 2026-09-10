@@ -1,7 +1,8 @@
 import pytest
 
 from app.config import settings
-from app.core.llm_provider import AnthropicProvider
+from app.core.llm_provider import AnthropicProvider, ProviderDisabledError, get_llm_provider
+from app.core.provider_settings import get_or_create
 
 
 @pytest.mark.skipif(not settings.ANTHROPIC_API_KEY, reason="ANTHROPIC_API_KEY not set — skipping live API test")
@@ -15,3 +16,139 @@ async def test_anthropic_provider_returns_real_completion():
     )
     assert isinstance(result, str)
     assert len(result.strip()) > 0
+
+
+class _FailNTimesClient:
+    """Fake AsyncAnthropic-shaped client -- only implements
+    .messages.create(**kwargs), which is all AnthropicProvider.complete()
+    calls on the real client. Raises RuntimeError the first `fail_count`
+    calls, then returns a minimal real-shaped response."""
+
+    def __init__(self, fail_count: int):
+        self.fail_count = fail_count
+        self.calls = 0
+        self.messages = self
+
+    async def create(self, **kwargs):
+        self.calls += 1
+        if self.calls <= self.fail_count:
+            raise RuntimeError("transient failure")
+        return type("R", (), {"content": [type("C", (), {"text": "ok"})()]})()
+
+
+class _CapturingClient:
+    def __init__(self):
+        self.messages = self
+        self.last_kwargs = None
+
+    async def create(self, **kwargs):
+        self.last_kwargs = kwargs
+        return type("R", (), {"content": [type("C", (), {"text": "ok"})()]})()
+
+
+@pytest.mark.asyncio
+async def test_complete_retries_up_to_retry_count_then_succeeds():
+    fake_client = _FailNTimesClient(fail_count=2)
+    provider = AnthropicProvider(api_key="x", model="m", retry_count=2, client=fake_client)
+    result = await provider.complete(system="s", user="u", max_tokens=10)
+    assert result == "ok"
+    assert fake_client.calls == 3  # 1 initial + 2 retries
+
+
+@pytest.mark.asyncio
+async def test_complete_raises_after_exhausting_retries():
+    fake_client = _FailNTimesClient(fail_count=5)
+    provider = AnthropicProvider(api_key="x", model="m", retry_count=2, client=fake_client)
+    with pytest.raises(RuntimeError):
+        await provider.complete(system="s", user="u", max_tokens=10)
+    assert fake_client.calls == 3  # 1 initial + 2 retries, then gives up
+
+
+@pytest.mark.asyncio
+async def test_complete_does_not_retry_by_default():
+    fake_client = _FailNTimesClient(fail_count=1)
+    provider = AnthropicProvider(api_key="x", model="m", client=fake_client)
+    with pytest.raises(RuntimeError):
+        await provider.complete(system="s", user="u", max_tokens=10)
+    assert fake_client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_complete_clamps_max_tokens_to_cap():
+    fake_client = _CapturingClient()
+    provider = AnthropicProvider(api_key="x", model="m", max_tokens_cap=50, client=fake_client)
+    await provider.complete(system="s", user="u", max_tokens=1000)
+    assert fake_client.last_kwargs["max_tokens"] == 50
+
+
+@pytest.mark.asyncio
+async def test_complete_does_not_raise_requested_max_tokens_above_request():
+    fake_client = _CapturingClient()
+    provider = AnthropicProvider(api_key="x", model="m", max_tokens_cap=5000, client=fake_client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert fake_client.last_kwargs["max_tokens"] == 10
+
+
+@pytest.mark.asyncio
+async def test_complete_passes_temperature_when_set():
+    fake_client = _CapturingClient()
+    provider = AnthropicProvider(api_key="x", model="m", temperature=0.3, client=fake_client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert fake_client.last_kwargs["temperature"] == 0.3
+
+
+@pytest.mark.asyncio
+async def test_complete_omits_temperature_kwarg_when_unset():
+    fake_client = _CapturingClient()
+    provider = AnthropicProvider(api_key="x", model="m", client=fake_client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert "temperature" not in fake_client.last_kwargs
+
+
+def test_get_llm_provider_raises_when_disabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module, "_provider", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = False
+    db_session.commit()
+    with pytest.raises(ProviderDisabledError):
+        get_llm_provider(db=db_session)
+
+
+def test_get_llm_provider_returns_provider_when_enabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module, "_provider", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    get_or_create(db_session, "anthropic", "llm")
+    db_session.commit()
+    provider = get_llm_provider(db=db_session)
+    assert provider is not None
+
+
+def test_get_llm_provider_treats_missing_row_as_enabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module, "_provider", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    provider = get_llm_provider(db=db_session)
+    assert provider is not None
+
+
+def test_get_llm_provider_rebuilds_when_config_changes(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module, "_provider", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    row = get_or_create(db_session, "anthropic", "llm")
+    db_session.commit()
+
+    first = get_llm_provider(db=db_session)
+    row.config = {"temperature": 0.9}
+    db_session.commit()
+    second = get_llm_provider(db=db_session)
+
+    assert first is not second
+    assert second._temperature == 0.9

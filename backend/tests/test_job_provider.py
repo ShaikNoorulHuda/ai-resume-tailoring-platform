@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from app.core.job_provider import AdzunaProvider, JobProviderError, get_job_provider
+from app.core.job_provider import AdzunaProvider, JobProviderError, ProviderDisabledError, get_job_provider
+from app.core.provider_settings import get_or_create
 from app.schemas.job import JobSearchParams
 
 ADZUNA_RESPONSE_FULL = {
@@ -359,11 +360,42 @@ async def test_search_falls_back_to_len_jobs_when_count_is_non_numeric():
     assert len(result.jobs) == 1
 
 
-def test_get_job_provider_returns_singleton_adzuna_provider(monkeypatch):
+def test_get_job_provider_returns_singleton_adzuna_provider(monkeypatch, db_session):
     import app.core.job_provider as job_provider_module
 
     monkeypatch.setattr(job_provider_module, "_provider", None)
-    first = get_job_provider()
-    second = get_job_provider()
+    first = get_job_provider(db=db_session)
+    second = get_job_provider(db=db_session)
     assert first is second
     assert isinstance(first, AdzunaProvider)
+
+
+def test_get_job_provider_raises_when_disabled(monkeypatch, db_session):
+    import app.core.job_provider as job_provider_module
+
+    monkeypatch.setattr(job_provider_module, "_provider", None)
+    row = get_or_create(db_session, "adzuna", "job")
+    row.enabled = False
+    db_session.commit()
+    with pytest.raises(ProviderDisabledError):
+        get_job_provider(db=db_session)
+
+
+def test_get_job_provider_returns_provider_when_enabled(monkeypatch, db_session):
+    import app.core.job_provider as job_provider_module
+
+    monkeypatch.setattr(job_provider_module, "_provider", None)
+    get_or_create(db_session, "adzuna", "job")
+    db_session.commit()
+    provider = get_job_provider(db=db_session)
+    assert provider is not None
+
+
+def test_get_job_provider_treats_missing_row_as_enabled(monkeypatch, db_session):
+    import app.core.job_provider as job_provider_module
+
+    # No provider_settings row at all -- get_or_create inside get_job_provider
+    # creates one with enabled=True as a side effect, so this must not raise.
+    monkeypatch.setattr(job_provider_module, "_provider", None)
+    provider = get_job_provider(db=db_session)
+    assert provider is not None

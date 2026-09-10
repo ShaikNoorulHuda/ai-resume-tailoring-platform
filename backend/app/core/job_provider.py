@@ -2,9 +2,13 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 import re
 
+from fastapi import Depends
 import httpx
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.provider_settings import get_or_create
+from app.database import get_db
 from app.schemas.job import JobSearchParams, JobSearchResult, NormalizedJob
 
 ADZUNA_BASE_URL = "https://api.adzuna.com/v1/api/jobs"
@@ -33,6 +37,13 @@ class JobProviderError(Exception):
     caller — network failure, timeout, non-2xx response, or a response
     that isn't shaped like a job search result. A raw httpx exception
     must never escape this module."""
+
+
+class ProviderDisabledError(JobProviderError):
+    """Raised by get_job_provider (not AdzunaProvider.search) when an
+    admin has disabled the job provider. Subclasses JobProviderError so
+    every existing `except JobProviderError` call site already catches it
+    with zero changes."""
 
 
 class JobProvider(ABC):
@@ -183,13 +194,25 @@ class AdzunaProvider(JobProvider):
 _provider: JobProvider | None = None
 
 
-def get_job_provider() -> JobProvider:
+def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     """FastAPI dependency — routes take `Depends(get_job_provider)` rather
     than constructing a provider directly, same pattern as
     `get_llm_provider`/`get_storage`. Lazily constructs a single
     AdzunaProvider on first use, not at import time, so importing this
     module never requires ADZUNA_APP_ID/ADZUNA_APP_KEY to be set — only
-    actually calling the provider does."""
+    actually calling the provider does.
+
+    Checks provider_settings["adzuna"].enabled on every call (cheap PK
+    lookup) and raises ProviderDisabledError when an admin has turned the
+    provider off — the singleton itself is unaffected by that flag, only
+    whether this function hands it out. The get_or_create() self-heal is
+    committed immediately in isolation (same convention as
+    record_event/_upsert_one) since it's the only pending change in this
+    call."""
+    row = get_or_create(db, "adzuna", "job")
+    db.commit()
+    if not row.enabled:
+        raise ProviderDisabledError("Job search is currently disabled by an administrator")
     global _provider
     if _provider is None:
         _provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")
