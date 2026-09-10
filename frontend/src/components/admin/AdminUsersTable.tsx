@@ -1,6 +1,6 @@
 "use client";
 
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -34,25 +34,37 @@ function RoleBadge({ role }: { role: string }) {
  * Owns the row-level admin mutations for /admin: role change and
  * enable/disable both fire immediately (reversible, no confirmation);
  * delete opens a confirm Dialog first (irreversible). All three call the
- * PATCH/DELETE proxy at /api/admin/users/[id] and update local state on
- * success, matching SaveHideButtons' optimistic-with-rollback shape.
+ * PATCH/DELETE proxy at /api/admin/users/[id]. Unlike SaveHideButtons this
+ * is not optimistic — the row keeps its prior value until the request
+ * resolves — but on failure (a non-2xx response, e.g. the backend's 409
+ * "Cannot remove the last active admin", or a network error) it surfaces
+ * the backend's error message in a dismissible banner above the table
+ * instead of failing silently.
  */
 export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers: AdminUserRow[]; currentUserId: string }) {
   const [users, setUsers] = useState(initialUsers);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function patchUser(id: string, body: { is_active?: boolean; role?: string }) {
     setPendingId(id);
+    setError(null);
     try {
       const res = await fetch(`/api/admin/users/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errorBody = await res.json().catch(() => null);
+        setError(errorBody?.error?.message ?? "Couldn't update user");
+        return;
+      }
       const { data } = (await res.json()) as { data: AdminUserRow };
       setUsers((current) => current.map((u) => (u.id === id ? data : u)));
+    } catch {
+      setError("Couldn't update user — check your connection and try again");
     } finally {
       setPendingId(null);
     }
@@ -62,11 +74,17 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     setPendingId(id);
+    setError(null);
     try {
       const res = await fetch(`/api/admin/users/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setUsers((current) => current.filter((u) => u.id !== id));
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(body?.error?.message ?? "Couldn't delete user");
+        return;
       }
+      setUsers((current) => current.filter((u) => u.id !== id));
+    } catch {
+      setError("Couldn't delete user — check your connection and try again");
     } finally {
       setPendingId(null);
       setDeleteTarget(null);
@@ -75,6 +93,19 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
 
   return (
     <>
+      {error && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="shrink-0 rounded p-0.5 hover:bg-destructive/20"
+            aria-label="Dismiss error"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       <div className="overflow-x-auto rounded-xl border border-border/60 shadow-sm">
         <table className="w-full text-sm">
           <thead className="bg-muted/60 text-left">
