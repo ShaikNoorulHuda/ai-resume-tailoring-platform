@@ -170,7 +170,8 @@ def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Sessio
 
 
 @router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+@limiter.limit("5/minute")
+def reset_password(request: Request, payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     now = utcnow()
     candidates = db.scalars(
         select(PasswordResetToken).where(PasswordResetToken.used_at.is_(None), PasswordResetToken.expires_at > now)
@@ -194,7 +195,9 @@ def me(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/change-password", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("5/minute")
 def change_password(
+    request: Request,
     payload: ChangePasswordRequest,
     response: Response,
     current_user: User = Depends(get_current_user),

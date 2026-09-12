@@ -1,6 +1,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from slowapi.errors import RateLimitExceeded
 
 from app.api.auth import router as auth_router
 from app.database import get_db
@@ -11,6 +12,9 @@ def client(db_session):
     app = FastAPI()
     app.include_router(auth_router, prefix="/api/auth")
     app.dependency_overrides[get_db] = lambda: db_session
+    from app.main import rate_limit_exceeded_handler
+
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
     return TestClient(app)
 
 
@@ -54,3 +58,14 @@ def test_reset_password_token_is_single_use(client):
 
     second = client.post("/api/auth/reset-password", json={"token": token, "new_password": "anotherpass1"})
     assert second.status_code == 400
+
+
+def test_reset_password_rate_limited_after_five_attempts(client):
+    payload = {"token": "not-a-real-token", "new_password": "newpassword1"}
+    for _ in range(5):
+        client.post("/api/auth/reset-password", json=payload)
+    sixth = client.post("/api/auth/reset-password", json=payload)
+    assert sixth.status_code == 429
+    body = sixth.json()
+    assert body["data"] is None
+    assert "message" in body["error"]

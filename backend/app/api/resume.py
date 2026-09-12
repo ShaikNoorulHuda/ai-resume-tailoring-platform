@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.ats_score import compute_ats_score
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.file_validation import validate_upload
+from app.core.rate_limit import limiter
 from app.core.storage import StorageProvider, get_storage
 from app.core.timeutil import utcnow
 from app.database import get_db
@@ -41,7 +42,9 @@ def _serialize(resume: Resume) -> dict:
 
 
 @router.post("/upload", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
 async def upload_resume(
+    request: Request,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

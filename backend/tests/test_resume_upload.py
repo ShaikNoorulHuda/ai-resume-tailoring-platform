@@ -6,6 +6,7 @@ from docx import Document
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fpdf import FPDF
+from slowapi.errors import RateLimitExceeded
 
 from app.api.resume import router as resume_router
 from app.core.security import create_access_token
@@ -48,6 +49,9 @@ def client(db_session, tmp_path):
     app.include_router(resume_router, prefix="/api/resume")
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_storage] = lambda: LocalStorage(str(tmp_path))
+    from app.main import rate_limit_exceeded_handler
+
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     test_client = TestClient(app)
     test_client.cookies.set("access_token", create_access_token(user.id))
@@ -180,3 +184,26 @@ def test_upload_handles_parser_crash_without_500(client, monkeypatch):
 
     assert resp.status_code == 400
     assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_rate_limited_after_ten_attempts(client):
+    # upload_resume is rate-limited at 10/minute (not 5/minute like the auth
+    # routes) — a successful upload doesn't prevent the next call from still
+    # counting toward the limit, so 10 valid uploads followed by an 11th is
+    # the repeatable way to trigger it.
+    test_client, user, tmp_path = client
+    for _ in range(10):
+        test_client.post(
+            "/api/resume/upload",
+            files={"file": ("resume.txt", b"Jane Doe\nSKILLS\nPython", "text/plain")},
+            headers=CSRF,
+        )
+    eleventh = test_client.post(
+        "/api/resume/upload",
+        files={"file": ("resume.txt", b"Jane Doe\nSKILLS\nPython", "text/plain")},
+        headers=CSRF,
+    )
+    assert eleventh.status_code == 429
+    body = eleventh.json()
+    assert body["data"] is None
+    assert "message" in body["error"]
