@@ -191,3 +191,30 @@ export type AdminUserRow = {
   created_at: string;
   last_login_at: string | null;
 };
+
+export type ProviderConfig = {
+  model: string;
+  temperature: number | null;
+  max_tokens_cap: number | null;
+  retry_count: number | null;
+  timeout_seconds: number | null;
+};
+
+export type ProviderRow = {
+  id: string;
+  kind: "job" | "llm";
+  enabled: boolean;
+  connected: boolean;
+  config: ProviderConfig | null;
+  request_count_24h: number;
+  error_count_24h: number;
+  last_success_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+};
+
+export type ProviderTestResult = {
+  success: boolean;
+  latency_ms: number;
+  error: string | null;
+};
