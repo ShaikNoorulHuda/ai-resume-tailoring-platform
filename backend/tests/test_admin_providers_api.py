@@ -1,0 +1,174 @@
+import uuid
+from datetime import timedelta
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.admin_providers import router as admin_providers_router
+from app.core.security import create_access_token, hash_password
+from app.core.timeutil import utcnow
+from app.database import get_db
+from app.models.provider_settings import ProviderSettings
+from app.models.usage_event import UsageEvent
+from app.models.user import User, UserRole
+
+
+@pytest.fixture()
+def client_and_users(db_session):
+    regular = User(
+        id=str(uuid.uuid4()), email="user@example.com", password_hash=hash_password("x"), full_name="U", role=UserRole.USER
+    )
+    admin = User(
+        id=str(uuid.uuid4()), email="admin@example.com", password_hash=hash_password("x"), full_name="Adm", role=UserRole.ADMIN
+    )
+    db_session.add_all([regular, admin])
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(admin_providers_router, prefix="/api/admin/providers")
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+    return client, regular, admin
+
+
+def test_regular_user_forbidden(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(regular.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 403
+
+
+def test_admin_lists_both_providers(client_and_users):
+    """Seeds nothing (relies on get_or_create self-heal), asserts response has
+    exactly {"adzuna", "anthropic"} as ids."""
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    provider_ids = {p["id"] for p in data}
+    assert provider_ids == {"adzuna", "anthropic"}
+
+
+def test_list_reflects_disabled_flag(client_and_users, db_session):
+    """Pre-seed ProviderSettings(id="adzuna", kind="job", enabled=False),
+    asserts that row's "enabled": false in the response."""
+    client, regular, admin = client_and_users
+    db_session.add(ProviderSettings(id="adzuna", kind="job", enabled=False, config=None))
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    adzuna = next((p for p in data if p["id"] == "adzuna"), None)
+    assert adzuna is not None
+    assert adzuna["enabled"] is False
+
+
+def test_list_connected_reflects_env_credentials(client_and_users, monkeypatch):
+    """Monkeypatch settings.ADZUNA_APP_ID to "" / None, asserts "connected": false
+    for adzuna (and true when both env vars set)."""
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    # Import the settings object that the route uses
+    from app import config
+
+    # Test with credentials disabled
+    monkeypatch.setattr(config.settings, "ADZUNA_APP_ID", "")
+    monkeypatch.setattr(config.settings, "ADZUNA_APP_KEY", "")
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    adzuna = next((p for p in data if p["id"] == "adzuna"), None)
+    assert adzuna["connected"] is False
+
+    # Test with credentials enabled
+    monkeypatch.setattr(config.settings, "ADZUNA_APP_ID", "test-app-id")
+    monkeypatch.setattr(config.settings, "ADZUNA_APP_KEY", "test-app-key")
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    adzuna = next((p for p in data if p["id"] == "adzuna"), None)
+    assert adzuna["connected"] is True
+
+
+def test_list_includes_24h_request_and_error_counts(client_and_users, db_session):
+    """Insert UsageEvent rows: 2 provider="adzuna", event_type="job_search",
+    success=True; 1 success=False; and one more with created_at set to 25 hours ago
+    (outside the window). Assert request_count_24h == 3 (the 2 + the 1 failure all
+    count toward *request* count), error_count_24h == 1, and the 25h-old row is
+    excluded from both."""
+    client, regular, admin = client_and_users
+
+    now = utcnow()
+    old_time = now - timedelta(hours=25)
+
+    # 2 successful requests
+    db_session.add(UsageEvent(provider="adzuna", event_type="job_search", success=True, created_at=now))
+    db_session.add(UsageEvent(provider="adzuna", event_type="job_search", success=True, created_at=now))
+    # 1 failed request (still counts toward request_count)
+    db_session.add(UsageEvent(provider="adzuna", event_type="job_search", success=False, created_at=now))
+    # 1 request outside the 24h window (should be excluded)
+    db_session.add(UsageEvent(provider="adzuna", event_type="job_search", success=True, created_at=old_time))
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    adzuna = next((p for p in data if p["id"] == "adzuna"), None)
+    assert adzuna["request_count_24h"] == 3
+    assert adzuna["error_count_24h"] == 1
+
+
+def test_list_last_success_and_last_error_are_unbounded_by_time_window(client_and_users, db_session):
+    """A success row 48h old (outside the 24h window) still populates last_success_at;
+    a failure row's meta.error populates last_error."""
+    client, regular, admin = client_and_users
+
+    now = utcnow()
+    old_success_time = now - timedelta(hours=48)
+    old_error_time = now - timedelta(hours=30)
+
+    # A success 48h ago (outside 24h window but should still show in last_success_at)
+    db_session.add(UsageEvent(provider="adzuna", event_type="job_search", success=True, created_at=old_success_time))
+    # A failure 30h ago with error metadata
+    db_session.add(
+        UsageEvent(
+            provider="adzuna",
+            event_type="job_search",
+            success=False,
+            meta={"error": "API timeout"},
+            created_at=old_error_time,
+        )
+    )
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    adzuna = next((p for p in data if p["id"] == "adzuna"), None)
+    assert adzuna["last_success_at"] is not None
+    assert adzuna["last_error"] == "API timeout"
+    assert adzuna["last_error_at"] is not None
+
+
+def test_list_anthropic_config_shows_effective_model_default(client_and_users):
+    """No config set, asserts config.model == settings.ANTHROPIC_MODEL (the
+    fallback, not null)."""
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/providers")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    anthropic = next((p for p in data if p["id"] == "anthropic"), None)
+    assert anthropic["config"] is not None
+    assert "model" in anthropic["config"]
+
+    from app.config import settings
+
+    assert anthropic["config"]["model"] == settings.ANTHROPIC_MODEL
