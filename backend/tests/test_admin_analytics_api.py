@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from urllib.parse import quote
 
 import pytest
 from fastapi import FastAPI
@@ -9,6 +10,7 @@ from app.api.admin_analytics import router as admin_analytics_router
 from app.core.security import create_access_token, hash_password
 from app.core.timeutil import utcnow
 from app.database import get_db
+from app.models.audit import AuditLog
 from app.models.job import Job
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
@@ -262,3 +264,106 @@ def test_analytics_error_rates_reflects_failure_ratio(client_and_users, db_sessi
     resp = client.get("/api/admin/analytics?window=7")
     points = resp.json()["data"]["error_rates"]
     assert sum(p["value"] for p in points) == 0.5
+
+
+def test_audit_log_lists_rows_newest_first(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="admin_user_update", target_type="user",
+                  target_id=regular.id, meta={"role": {"from": "USER", "to": "ADMIN"}}, created_at=now - timedelta(hours=1)),
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="admin_provider_update", target_type="provider",
+                  target_id="adzuna", meta={"enabled": {"from": True, "to": False}}, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/audit-log")
+    data = resp.json()["data"]
+    assert data["total"] == 2
+    assert data["page"] == 1
+    assert data["page_size"] == 25
+    assert data["rows"][0]["action"] == "admin_provider_update"  # newest first
+    assert data["rows"][0]["email"] == admin.email
+    assert data["rows"][1]["action"] == "admin_user_update"
+
+
+def test_audit_log_filters_by_actor(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None, meta=None, created_at=now),
+        AuditLog(id=str(uuid.uuid4()), user_id=regular.id, action="login", target_type=None, target_id=None, meta=None, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get(f"/api/admin/audit-log?actor={regular.id}")
+    data = resp.json()["data"]
+    assert data["total"] == 1
+    assert data["rows"][0]["user_id"] == regular.id
+
+
+def test_audit_log_filters_by_action(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None, meta=None, created_at=now),
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="admin_user_delete", target_type="user",
+                  target_id=regular.id, meta={}, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/audit-log?action=admin_user_delete")
+    data = resp.json()["data"]
+    assert data["total"] == 1
+    assert data["rows"][0]["action"] == "admin_user_delete"
+
+
+def test_audit_log_filters_by_date_range(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None,
+                  meta=None, created_at=now - timedelta(days=10)),
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None,
+                  meta=None, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    # The raw isoformat() string contains "+00:00" (utcnow() is timezone-aware);
+    # a literal "+" in a query string decodes as a space during parsing, so it
+    # must be percent-encoded here or FastAPI rejects it as an invalid datetime.
+    resp = client.get(f"/api/admin/audit-log?from_={quote((now - timedelta(days=1)).isoformat())}")
+    data = resp.json()["data"]
+    assert data["total"] == 1
+
+
+def test_audit_log_paginates(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    for i in range(30):
+        db_session.add(AuditLog(
+            id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None,
+            meta=None, created_at=now - timedelta(minutes=i),
+        ))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    page1 = client.get("/api/admin/audit-log?page=1").json()["data"]
+    page2 = client.get("/api/admin/audit-log?page=2").json()["data"]
+    assert len(page1["rows"]) == 25
+    assert len(page2["rows"]) == 5
+    assert page1["total"] == 30
+    assert {r["id"] for r in page1["rows"]}.isdisjoint({r["id"] for r in page2["rows"]})
+
+
+def test_audit_log_row_with_no_actor_has_null_email(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    db_session.add(AuditLog(
+        id=str(uuid.uuid4()), user_id=None, action="login", target_type=None, target_id=None,
+        meta=None, created_at=utcnow(),
+    ))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/audit-log")
+    row = resp.json()["data"]["rows"][0]
+    assert row["user_id"] is None
+    assert row["email"] is None

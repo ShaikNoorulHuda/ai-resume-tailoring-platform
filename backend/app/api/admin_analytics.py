@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -8,6 +10,7 @@ from app.core.deps import require_role
 from app.core.provider_settings import get_or_create
 from app.core.timeutil import utcnow
 from app.database import get_db
+from app.models.audit import AuditLog
 from app.models.job import Job
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
@@ -17,6 +20,7 @@ from app.models.user import User, UserRole
 router = APIRouter()
 
 _ALLOWED_WINDOWS = (7, 30, 90)
+_AUDIT_PAGE_SIZE = 25
 
 
 def _validate_window(window: int = Query(default=30)) -> int:
@@ -137,3 +141,40 @@ def get_analytics(window: int = Depends(_validate_window), db: Session = Depends
         "ai_usage": time_series(llm_ts, window, now),
         "error_rates": rate_series(all_event_ts, failed_event_ts, window, now),
     }, "error": None}
+
+
+@router.get("/audit-log", dependencies=[Depends(require_role(UserRole.ADMIN))])
+def get_audit_log(
+    actor: str | None = Query(default=None),
+    action: str | None = Query(default=None),
+    from_: datetime | None = Query(default=None, alias="from_"),
+    to: datetime | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    db: Session = Depends(get_db),
+):
+    stmt = select(AuditLog, User.email).outerjoin(User, AuditLog.user_id == User.id)
+    if actor:
+        stmt = stmt.where(AuditLog.user_id == actor)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
+    if from_ is not None:
+        stmt = stmt.where(AuditLog.created_at >= from_)
+    if to is not None:
+        stmt = stmt.where(AuditLog.created_at <= to)
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    ordered = stmt.order_by(AuditLog.created_at.desc()).offset((page - 1) * _AUDIT_PAGE_SIZE).limit(_AUDIT_PAGE_SIZE)
+    results = db.execute(ordered).all()
+
+    rows = [{
+        "id": log.id,
+        "user_id": log.user_id,
+        "email": email,
+        "action": log.action,
+        "target_type": log.target_type,
+        "target_id": log.target_id,
+        "meta": log.meta,
+        "created_at": log.created_at.isoformat(),
+    } for log, email in results]
+
+    return {"data": {"rows": rows, "total": total, "page": page, "page_size": _AUDIT_PAGE_SIZE}, "error": None}
