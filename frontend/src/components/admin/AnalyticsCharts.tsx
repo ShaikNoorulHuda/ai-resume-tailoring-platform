@@ -26,25 +26,89 @@ const CHART_CRITICAL = "var(--chart-analytics-critical)";
 const GRID_STROKE = "var(--border)";
 const AXIS_FILL = "var(--muted-foreground)";
 
-function ChartCard({ title, children }: { title: string; children: ReactNode }) {
+/** True when a dataset has no points, or every point's value is 0 — the
+ * common "no history yet" case (e.g. right after this branch ships, before
+ * any usage events carry the newly-tracked field). Both TimeSeriesPoint and
+ * BreakdownPoint share a numeric `value` field, so one check covers both
+ * chart kinds. */
+function isEmptyDataset(data: { value: number }[]): boolean {
+  return data.length === 0 || data.every((point) => point.value === 0);
+}
+
+function ChartCard({
+  title,
+  data,
+  children,
+}: {
+  title: string;
+  data: { value: number }[];
+  children: ReactNode;
+}) {
+  const empty = isEmptyDataset(data);
   return (
     <div className="rounded-xl bg-card p-4 ring-1 ring-foreground/10">
       <h3 className="mb-3 text-sm font-medium text-muted-foreground">{title}</h3>
-      <ResponsiveContainer width="100%" height={220}>
-        {children as ReactElement}
-      </ResponsiveContainer>
+      {empty ? (
+        <div className="flex h-[220px] items-center justify-center text-sm text-muted-foreground">
+          No data in this window
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={220}>
+          {children as ReactElement}
+        </ResponsiveContainer>
+      )}
     </div>
   );
 }
 
-function TrendChart({ data, color }: { data: TimeSeriesPoint[]; color: string }) {
+function TrendChart({
+  data,
+  color,
+  percent = false,
+}: {
+  data: TimeSeriesPoint[];
+  color: string;
+  /** The error-rate series is a 0.0-1.0 fraction, not a count — it needs a
+   * percentage axis/tooltip and must NOT force integer-only ticks the way
+   * the count charts do (allowDecimals={false} on a 0-1 series collapses
+   * every realistic rate to a flat line at 0). */
+  percent?: boolean;
+}) {
   return (
     <LineChart data={data}>
       <CartesianGrid stroke={GRID_STROKE} strokeDasharray="3 3" vertical={false} />
       <XAxis dataKey="date" tick={{ fill: AXIS_FILL, fontSize: 11 }} tickLine={false} axisLine={false} />
-      <YAxis tick={{ fill: AXIS_FILL, fontSize: 11 }} tickLine={false} axisLine={false} width={32} allowDecimals={false} />
-      <Tooltip />
-      <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} />
+      {percent ? (
+        <YAxis
+          tick={{ fill: AXIS_FILL, fontSize: 11 }}
+          tickLine={false}
+          axisLine={false}
+          width={40}
+          domain={[0, "auto"]}
+          tickFormatter={(value: number) => `${Math.round(value * 100)}%`}
+        />
+      ) : (
+        <YAxis
+          tick={{ fill: AXIS_FILL, fontSize: 11 }}
+          tickLine={false}
+          axisLine={false}
+          width={32}
+          allowDecimals={false}
+        />
+      )}
+      {percent ? (
+        <Tooltip formatter={(value) => [`${(Number(value) * 100).toFixed(1)}%`, "Error rate"]} />
+      ) : (
+        <Tooltip />
+      )}
+      <Line
+        type="monotone"
+        dataKey="value"
+        stroke={color}
+        strokeWidth={2}
+        dot={false}
+        name={percent ? "Error rate" : undefined}
+      />
     </LineChart>
   );
 }
@@ -71,31 +135,31 @@ function RankingChart({ data }: { data: BreakdownPoint[] }) {
 export function AnalyticsCharts({ data }: { data: AnalyticsData }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <ChartCard title="Users over time">
+      <ChartCard title="Users over time" data={data.users_over_time}>
         <TrendChart data={data.users_over_time} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="Resume generations">
+      <ChartCard title="Resume generations" data={data.resume_generations}>
         <TrendChart data={data.resume_generations} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="Job searches">
+      <ChartCard title="Job searches" data={data.job_searches}>
         <TrendChart data={data.job_searches} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="Jobs discovered">
+      <ChartCard title="Jobs discovered" data={data.jobs_discovered}>
         <TrendChart data={data.jobs_discovered} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="AI usage">
+      <ChartCard title="AI usage" data={data.ai_usage}>
         <TrendChart data={data.ai_usage} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="Error rate">
-        <TrendChart data={data.error_rates} color={CHART_CRITICAL} />
+      <ChartCard title="Error rate" data={data.error_rates}>
+        <TrendChart data={data.error_rates} color={CHART_CRITICAL} percent />
       </ChartCard>
-      <ChartCard title="Most searched roles">
+      <ChartCard title="Most searched roles" data={data.most_searched_roles}>
         <RankingChart data={data.most_searched_roles} />
       </ChartCard>
-      <ChartCard title="Most searched locations">
+      <ChartCard title="Most searched locations" data={data.most_searched_locations}>
         <RankingChart data={data.most_searched_locations} />
       </ChartCard>
-      <ChartCard title="Job sources">
+      <ChartCard title="Job sources" data={data.job_sources}>
         <RankingChart data={data.job_sources} />
       </ChartCard>
     </div>

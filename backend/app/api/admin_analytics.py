@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -160,7 +160,20 @@ def get_audit_log(
     if from_ is not None:
         stmt = stmt.where(AuditLog.created_at >= from_)
     if to is not None:
-        stmt = stmt.where(AuditLog.created_at <= to)
+        # An HTML <input type="date"> submits a bare date (e.g.
+        # "2026-02-01"), which parses here as midnight — comparing with
+        # `<=` would then exclude the entire selected day. Detected as
+        # "a date-only value with no time component" (time() == time.min)
+        # and treated as end-of-day inclusive by shifting to the start of
+        # the next day with `<` instead. A genuine datetime-with-time
+        # value (even one that happens to land exactly on midnight some
+        # other way) is intentionally indistinguishable from this and gets
+        # the same treatment — there is no wire representation that lets
+        # this route tell the two apart.
+        if to.time() == time.min:
+            stmt = stmt.where(AuditLog.created_at < to + timedelta(days=1))
+        else:
+            stmt = stmt.where(AuditLog.created_at <= to)
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     ordered = stmt.order_by(AuditLog.created_at.desc()).offset((page - 1) * _AUDIT_PAGE_SIZE).limit(_AUDIT_PAGE_SIZE)

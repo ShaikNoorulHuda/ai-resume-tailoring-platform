@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { auditLogFiltersToQueryString, type AuditLogFilterState } from "@/lib/auditLogFilters";
+import type { AdminUserRow } from "@/lib/types";
 
 const KNOWN_ACTIONS = [
   "login",
@@ -15,7 +16,13 @@ const KNOWN_ACTIONS = [
   "admin_provider_update",
 ];
 
-export function AdminAuditLogFilters({ initialFilters }: { initialFilters: AuditLogFilterState }) {
+export function AdminAuditLogFilters({
+  initialFilters,
+  actors,
+}: {
+  initialFilters: AuditLogFilterState;
+  actors: AdminUserRow[];
+}) {
   const router = useRouter();
   const [filters, setFilters] = useState(initialFilters);
 
@@ -29,12 +36,19 @@ export function AdminAuditLogFilters({ initialFilters }: { initialFilters: Audit
 
   return (
     <div className="mb-6 flex flex-wrap items-center gap-3">
-      <input
+      <select
         value={filters.actor}
         onChange={(e) => apply({ ...filters, actor: e.target.value })}
-        placeholder="Actor user ID"
+        aria-label="Actor"
         className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
-      />
+      >
+        <option value="">All actors</option>
+        {actors.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.email}
+          </option>
+        ))}
+      </select>
       <select
         value={filters.action}
         onChange={(e) => apply({ ...filters, action: e.target.value })}

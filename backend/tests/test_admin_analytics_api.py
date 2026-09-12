@@ -337,6 +337,25 @@ def test_audit_log_filters_by_date_range(client_and_users, db_session):
     assert data["total"] == 1
 
 
+def test_audit_log_to_date_is_inclusive_of_whole_day(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    same_day = now.date().isoformat()
+    db_session.add_all([
+        # created today — must be included by from=today, to=today
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None,
+                  meta=None, created_at=now),
+        # created yesterday — must be excluded
+        AuditLog(id=str(uuid.uuid4()), user_id=admin.id, action="login", target_type=None, target_id=None,
+                  meta=None, created_at=now - timedelta(days=1)),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get(f"/api/admin/audit-log?from_={same_day}&to={same_day}")
+    data = resp.json()["data"]
+    assert data["total"] == 1
+
+
 def test_audit_log_paginates(client_and_users, db_session):
     client, regular, admin = client_and_users
     now = utcnow()

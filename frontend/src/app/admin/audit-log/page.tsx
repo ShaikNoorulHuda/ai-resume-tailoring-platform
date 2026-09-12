@@ -3,7 +3,7 @@ import { AdminAuditLogFilters } from "@/components/admin/AdminAuditLogFilters";
 import { AdminAuditLogTable } from "@/components/admin/AdminAuditLogTable";
 import { auditLogFiltersToQueryString, parseAuditLogFilters } from "@/lib/auditLogFilters";
 import { serverGet } from "@/lib/api";
-import type { AuditLogResponse } from "@/lib/types";
+import type { AdminUserRow, AuditLogResponse } from "@/lib/types";
 
 export default async function AdminAuditLogPage({
   searchParams,
@@ -14,7 +14,16 @@ export default async function AdminAuditLogPage({
   const filters = parseAuditLogFilters(sp);
   const qs = auditLogFiltersToQueryString(filters);
 
-  const { body } = await serverGet<AuditLogResponse>(`/api/admin/audit-log${qs ? `?${qs}` : ""}`);
+  // Actors for the filter dropdown reuse the existing (unpaginated —
+  // GET /api/admin/users has always returned the full user list, since
+  // AdminUsersTable's admin page does the same) users list, same
+  // serverGet/Promise.all pattern as that page — no new "list admins"
+  // endpoint.
+  const [{ body }, { body: usersBody }] = await Promise.all([
+    serverGet<AuditLogResponse>(`/api/admin/audit-log${qs ? `?${qs}` : ""}`),
+    serverGet<AdminUserRow[]>("/api/admin/users"),
+  ]);
+  const actors = usersBody.data ?? [];
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -23,7 +32,7 @@ export default async function AdminAuditLogPage({
         A record of admin and account actions across the system.
       </p>
       <AdminNav />
-      <AdminAuditLogFilters key={qs} initialFilters={filters} />
+      <AdminAuditLogFilters key={qs} initialFilters={filters} actors={actors} />
       {body.data ? (
         <AdminAuditLogTable key={qs} data={body.data} basePath="/admin/audit-log" qs={qs} />
       ) : (
