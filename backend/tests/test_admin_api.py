@@ -1,12 +1,17 @@
+import threading
 import uuid
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+import app.api.admin as admin_module
 from app.api.admin import router as admin_router
 from app.core.security import create_access_token, hash_password
-from app.database import get_db
+from app.core.storage import StorageProvider, get_storage
+from app.database import Base, get_db
 from app.models.audit import AuditLog
 from app.models.job import Job
 from app.models.job_description import JobDescription
@@ -15,6 +20,24 @@ from app.models.resume_version import ResumeVersion
 from app.models.token import PasswordResetToken, RefreshToken
 from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
+
+
+class FakeStorage(StorageProvider):
+    """In-memory StorageProvider double -- records delete() calls without
+    touching the filesystem, so tests can assert cleanup happened without
+    depending on settings.UPLOAD_DIR."""
+
+    def __init__(self):
+        self.deleted: list[str] = []
+
+    def save(self, content: bytes, extension: str) -> str:
+        raise NotImplementedError
+
+    def read(self, storage_path: str) -> bytes:
+        raise NotImplementedError
+
+    def delete(self, storage_path: str) -> None:
+        self.deleted.append(storage_path)
 
 
 @pytest.fixture()
@@ -290,6 +313,39 @@ def test_delete_forbids_self_delete(client_and_users):
     assert resp.status_code == 403
 
 
+def test_delete_removes_the_users_stored_resume_pdfs(client_and_users, db_session):
+    """delete_user bulk-deletes ResumeVersion rows for the target user, but
+    each row's pdf_storage_path points at a real file under
+    settings.UPLOAD_DIR (written by the same storage.save() call
+    job_descriptions.py's tailor route uses) -- deleting only the DB rows
+    orphans those files forever. This asserts the route calls
+    storage.delete() for each one, the same call DELETE
+    /resume-versions/{id} already makes on the self-service path."""
+    client, regular, admin, inactive = client_and_users
+    fake_storage = FakeStorage()
+    client.app.dependency_overrides[get_storage] = lambda: fake_storage
+
+    jd = JobDescription(user_id=regular.id, title="JD", source="pasted", raw_text="text")
+    db_session.add(jd)
+    db_session.commit()
+    v1 = ResumeVersion(
+        user_id=regular.id, job_description_id=jd.id, version_number=1,
+        structured_profile={}, ats_score={}, match_result={}, pdf_storage_path="a.pdf",
+    )
+    v2 = ResumeVersion(
+        user_id=regular.id, job_description_id=jd.id, version_number=2,
+        structured_profile={}, ats_score={}, match_result={}, pdf_storage_path="b.pdf",
+    )
+    db_session.add_all([v1, v2])
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.delete(f"/api/admin/users/{regular.id}", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    assert sorted(fake_storage.deleted) == ["a.pdf", "b.pdf"]
+
+
 def test_delete_allows_removing_another_admin_when_acting_admin_remains(client_and_users, db_session):
     """The last-active-admin 409 guard on DELETE can never actually fire in
     practice: require_role(ADMIN) guarantees the acting user is themselves
@@ -312,3 +368,186 @@ def test_delete_allows_removing_another_admin_when_acting_admin_remains(client_a
     client.cookies.set("access_token", create_access_token(admin.id))
     resp = client.delete(f"/api/admin/users/{second_admin.id}", headers=CSRF_HEADERS)
     assert resp.status_code == 200
+
+
+def test_concurrent_delete_of_two_different_admins_cannot_zero_out_admins():
+    """Same TOCTOU shape as the PATCH race above, but for DELETE: admin A
+    deletes admin B while admin B simultaneously deletes admin A. Reuses
+    the same _other_active_admins_locked guard delete_user now calls
+    after flushing its own deletes."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = f"{tmpdir}/race_delete.db"
+        engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        SessionFactory = sessionmaker(bind=engine)
+
+        admin_a_id, admin_b_id = str(uuid.uuid4()), str(uuid.uuid4())
+        setup = SessionFactory()
+        setup.add_all(
+            [
+                User(
+                    id=admin_a_id, email="a2@example.com", password_hash=hash_password("x"), full_name="A",
+                    role=UserRole.ADMIN,
+                ),
+                User(
+                    id=admin_b_id, email="b2@example.com", password_hash=hash_password("x"), full_name="B",
+                    role=UserRole.ADMIN,
+                ),
+            ]
+        )
+        setup.commit()
+        setup.close()
+
+        session1, session2 = SessionFactory(), SessionFactory()
+
+        def make_client(session, actor_id):
+            app = FastAPI()
+            app.include_router(admin_router, prefix="/api/admin")
+            app.dependency_overrides[get_db] = lambda: session
+            app.dependency_overrides[get_storage] = lambda: FakeStorage()
+            client = TestClient(app)
+            client.cookies.set("access_token", create_access_token(actor_id))
+            return client
+
+        client1 = make_client(session1, admin_a_id)
+        client2 = make_client(session2, admin_b_id)
+
+        barrier = threading.Barrier(2, timeout=5)
+        real_check = admin_module._is_last_active_admin
+
+        def synced_check(db, user):
+            result = real_check(db, user)
+            barrier.wait()
+            return result
+
+        results: dict[str, object] = {}
+
+        def run(client, target_id, key):
+            try:
+                results[key] = client.delete(f"/api/admin/users/{target_id}", headers=CSRF_HEADERS)
+            except Exception as exc:
+                results[key] = exc
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(admin_module, "_is_last_active_admin", synced_check)
+            t1 = threading.Thread(target=run, args=(client1, admin_b_id, "r1"))
+            t2 = threading.Thread(target=run, args=(client2, admin_a_id, "r2"))
+            t1.start()
+            t2.start()
+            t1.join(timeout=15)
+            t2.join(timeout=15)
+
+        session1.close()
+        session2.close()
+
+        verify = SessionFactory()
+        active_admin_count = verify.query(User).filter_by(role=UserRole.ADMIN, is_active=True).count()
+        verify.close()
+        engine.dispose()
+        assert active_admin_count >= 1, (
+            f"race deleted every admin -- responses were {results!r}"
+        )
+
+
+def test_concurrent_disable_of_two_different_admins_cannot_zero_out_admins():
+    """TOCTOU race: two admins, A and B. Request 1 (acting as A) disables
+    B; request 2 (acting as B) disables A, at the same time. Each
+    request's *target* is a different row, so _is_last_active_admin's
+    plain "count other active admins" read returns a non-zero, "safe to
+    proceed" answer for *both* requests if both reads happen before
+    either write commits -- even though letting both writes through
+    leaves zero active admins.
+
+    Uses two independent Sessions on a shared file-backed SQLite database
+    (not the in-memory StaticPool the rest of this file uses, which pins
+    every request in a test to one shared connection/transaction and
+    can't model two genuinely concurrent, independently-committing
+    transactions) so real SQLite locking is exercised. A threading.Barrier
+    inside a monkeypatched _is_last_active_admin forces both requests to
+    complete their read before either is allowed to proceed to its write,
+    deterministically reproducing the interleaving instead of hoping for
+    it under real thread scheduling.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = f"{tmpdir}/race.db"
+        engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        SessionFactory = sessionmaker(bind=engine)
+
+        # Capture plain string ids before commit/close -- User.id is a
+        # client-side (Python) default, already populated on construction,
+        # but touching the ORM *object's* attributes after its session
+        # closes would hit SQLAlchemy's post-commit expiry and raise
+        # DetachedInstanceError trying to refresh from a closed session.
+        admin_a_id, admin_b_id = str(uuid.uuid4()), str(uuid.uuid4())
+
+        setup = SessionFactory()
+        setup.add_all(
+            [
+                User(
+                    id=admin_a_id, email="a@example.com", password_hash=hash_password("x"), full_name="A",
+                    role=UserRole.ADMIN,
+                ),
+                User(
+                    id=admin_b_id, email="b@example.com", password_hash=hash_password("x"), full_name="B",
+                    role=UserRole.ADMIN,
+                ),
+            ]
+        )
+        setup.commit()
+        setup.close()
+
+        session1, session2 = SessionFactory(), SessionFactory()
+
+        def make_client(session, actor_id):
+            app = FastAPI()
+            app.include_router(admin_router, prefix="/api/admin")
+            app.dependency_overrides[get_db] = lambda: session
+            client = TestClient(app)
+            client.cookies.set("access_token", create_access_token(actor_id))
+            return client
+
+        client1 = make_client(session1, admin_a_id)
+        client2 = make_client(session2, admin_b_id)
+
+        barrier = threading.Barrier(2, timeout=5)
+        real_check = admin_module._is_last_active_admin
+
+        def synced_check(db, user):
+            result = real_check(db, user)
+            barrier.wait()  # force both requests past their read before either writes
+            return result
+
+        results: dict[str, object] = {}
+
+        def run(client, target_id, key):
+            try:
+                results[key] = client.patch(
+                    f"/api/admin/users/{target_id}", json={"is_active": False}, headers=CSRF_HEADERS
+                )
+            except Exception as exc:  # a blocked-then-timed-out sqlite write surfaces here
+                results[key] = exc
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(admin_module, "_is_last_active_admin", synced_check)
+            t1 = threading.Thread(target=run, args=(client1, admin_b_id, "r1"))
+            t2 = threading.Thread(target=run, args=(client2, admin_a_id, "r2"))
+            t1.start()
+            t2.start()
+            t1.join(timeout=15)
+            t2.join(timeout=15)
+
+        session1.close()
+        session2.close()
+
+        verify = SessionFactory()
+        active_admin_count = verify.query(User).filter_by(role=UserRole.ADMIN, is_active=True).count()
+        verify.close()
+        engine.dispose()  # release pooled connections so Windows can delete the temp db file
+        assert active_admin_count >= 1, (
+            f"race left zero active admins -- responses were {results!r}"
+        )
