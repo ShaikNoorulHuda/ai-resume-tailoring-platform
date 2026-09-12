@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class JobSearchParams(BaseModel):
@@ -8,8 +8,8 @@ class JobSearchParams(BaseModel):
     onto whatever its own API expects, ignoring fields it has no
     equivalent for."""
 
-    keywords: str | None = None
-    location: str | None = None
+    keywords: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
     country: str = "gb"
     salary_min: int | None = None
     salary_max: int | None = None

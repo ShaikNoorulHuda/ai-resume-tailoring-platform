@@ -74,11 +74,16 @@ def test_create_requires_csrf(client):
 
 
 def test_create_rejects_oversized_text(client):
+    # 422 (schema-level Field(max_length=50_000) on JobDescriptionCreate.text),
+    # not the route's own MAX_RAW_TEXT_LENGTH 400 -- pydantic now rejects a
+    # too-long `text` before the route body's manual check ever runs. That
+    # manual check still guards the URL-fetch path, where the fetched text
+    # never passes through this field's validation.
     test_client, user = client
     resp = test_client.post(
         "/api/job-descriptions", json={"text": "x" * 50_001}, headers=CSRF
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 422
 
 
 def test_create_rejects_neither_text_nor_url(client):

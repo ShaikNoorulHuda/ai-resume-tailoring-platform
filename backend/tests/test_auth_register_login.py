@@ -49,3 +49,35 @@ def test_login_with_wrong_password_rejected(client):
     client.post("/api/auth/register", json={"email": "login2@example.com", "password": "supersecret123", "full_name": "A"})
     resp = client.post("/api/auth/login", json={"email": "login2@example.com", "password": "wrongpassword"})
     assert resp.status_code == 401
+
+
+def test_register_full_name_too_long_rejected(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "longname@example.com", "password": "supersecret123", "full_name": "A" * 201},
+    )
+    assert resp.status_code == 422
+
+
+def test_register_full_name_at_max_length_accepted(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "maxname@example.com", "password": "supersecret123", "full_name": "A" * 200},
+    )
+    assert resp.status_code == 201
+
+
+def test_register_password_too_long_rejected(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "longpw@example.com", "password": "a" * 129, "full_name": "A"},
+    )
+    assert resp.status_code == 422
+
+
+def test_register_password_at_max_length_accepted(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "maxpw@example.com", "password": "a" * 128, "full_name": "A"},
+    )
+    assert resp.status_code == 201

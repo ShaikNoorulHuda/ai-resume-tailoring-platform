@@ -28,6 +28,26 @@ def test_job_search_params_accepts_overrides():
     assert params.job_type == ["full_time", "contract"]
 
 
+def test_job_search_params_keywords_over_max_length_rejected():
+    with pytest.raises(ValidationError):
+        JobSearchParams(keywords="a" * 201)
+
+
+def test_job_search_params_keywords_at_max_length_accepted():
+    params = JobSearchParams(keywords="a" * 200)
+    assert len(params.keywords) == 200
+
+
+def test_job_search_params_location_over_max_length_rejected():
+    with pytest.raises(ValidationError):
+        JobSearchParams(location="a" * 201)
+
+
+def test_job_search_params_location_at_max_length_accepted():
+    params = JobSearchParams(location="a" * 200)
+    assert len(params.location) == 200
+
+
 def test_normalized_job_requires_core_fields():
     with pytest.raises(ValidationError):
         NormalizedJob()

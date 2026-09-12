@@ -60,6 +60,24 @@ def test_reset_password_token_is_single_use(client):
     assert second.status_code == 400
 
 
+def test_reset_password_too_long_rejected(client):
+    client.post("/api/auth/register", json={"email": "resetlong@example.com", "password": "oldpassword1", "full_name": "A"})
+    forgot_resp = client.post("/api/auth/forgot-password", json={"email": "resetlong@example.com"})
+    token = forgot_resp.json()["data"]["dev_reset_token"]
+
+    resp = client.post("/api/auth/reset-password", json={"token": token, "new_password": "a" * 129})
+    assert resp.status_code == 422
+
+
+def test_reset_password_at_max_length_accepted(client):
+    client.post("/api/auth/register", json={"email": "resetmax@example.com", "password": "oldpassword1", "full_name": "A"})
+    forgot_resp = client.post("/api/auth/forgot-password", json={"email": "resetmax@example.com"})
+    token = forgot_resp.json()["data"]["dev_reset_token"]
+
+    resp = client.post("/api/auth/reset-password", json={"token": token, "new_password": "a" * 128})
+    assert resp.status_code == 200
+
+
 def test_reset_password_rate_limited_after_five_attempts(client):
     payload = {"token": "not-a-real-token", "new_password": "newpassword1"}
     for _ in range(5):

@@ -29,3 +29,23 @@ def test_rejects_both_text_and_url():
 def test_accepts_optional_title():
     payload = JobDescriptionCreate(title="My Dream Job", text="Build things.")
     assert payload.title == "My Dream Job"
+
+
+def test_text_at_max_length_accepted():
+    payload = JobDescriptionCreate(text="x" * 50_000)
+    assert len(payload.text) == 50_000
+
+
+def test_text_over_max_length_rejected():
+    with pytest.raises(ValidationError):
+        JobDescriptionCreate(text="x" * 50_001)
+
+
+def test_url_at_max_length_accepted():
+    payload = JobDescriptionCreate(url="a" * 2048)
+    assert len(payload.url) == 2048
+
+
+def test_url_over_max_length_rejected():
+    with pytest.raises(ValidationError):
+        JobDescriptionCreate(url="a" * 2049)
