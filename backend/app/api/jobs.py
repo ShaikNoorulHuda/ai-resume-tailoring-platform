@@ -59,8 +59,8 @@ def _serialize(job: Job, source_count: int, state: str | None = None) -> dict:
 @limiter.limit("10/minute")
 async def search_jobs(
     request: Request,
-    keywords: str | None = None,
-    location: str | None = None,
+    keywords: str | None = Query(default=None, max_length=200),
+    location: str | None = Query(default=None, max_length=200),
     country: str = "gb",
     salary_min: int | None = None,
     salary_max: int | None = None,

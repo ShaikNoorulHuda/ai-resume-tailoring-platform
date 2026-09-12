@@ -86,6 +86,14 @@ def test_create_rejects_oversized_text(client):
     assert resp.status_code == 422
 
 
+def test_create_rejects_oversized_url(client):
+    test_client, user = client
+    resp = test_client.post(
+        "/api/job-descriptions", json={"url": "https://example.com/" + "x" * 2048}, headers=CSRF
+    )
+    assert resp.status_code == 422
+
+
 def test_create_rejects_neither_text_nor_url(client):
     test_client, user = client
     resp = test_client.post("/api/job-descriptions", json={}, headers=CSRF)

@@ -132,6 +132,20 @@ def test_search_rejects_results_per_page_over_50(app_client):
     assert resp.status_code == 422
 
 
+def test_search_rejects_keywords_over_200_chars(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"keywords": "x" * 201})
+    assert resp.status_code == 422
+
+
+def test_search_rejects_location_over_200_chars(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"location": "x" * 201})
+    assert resp.status_code == 422
+
+
 def test_search_collapses_duplicate_across_sources_to_one_result_with_source_count(app_client):
     client, user, fake_provider, db_session = app_client
     client.cookies.set("access_token", create_access_token(user.id))
