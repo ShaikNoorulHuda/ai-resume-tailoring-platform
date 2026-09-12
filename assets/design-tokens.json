@@ -1,0 +1,49 @@
+{
+  "brand": "AI Career Intelligence Platform",
+  "primitive": {
+    "color": {
+      "primary": {
+        "50": {
+          "$value": "#FFFFFF",
+          "$type": "color"
+        },
+        "100": {
+          "$value": "#FFFFFF",
+          "$type": "color"
+        },
+        "200": {
+          "$value": "#ECF1FF",
+          "$type": "color"
+        },
+        "300": {
+          "$value": "#B9BEFF",
+          "$type": "color"
+        },
+        "400": {
+          "$value": "#868BFF",
+          "$type": "color"
+        },
+        "500": {
+          "$value": "#5358ee",
+          "$type": "color"
+        },
+        "600": {
+          "$value": "#2D32C8",
+          "$type": "color"
+        },
+        "700": {
+          "$value": "#070CA2",
+          "$type": "color"
+        },
+        "800": {
+          "$value": "#00007B",
+          "$type": "color"
+        },
+        "900": {
+          "$value": "#000055",
+          "$type": "color"
+        }
+      }
+    }
+  }
+}
