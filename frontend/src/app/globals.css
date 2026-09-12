@@ -74,6 +74,8 @@
   --chart-3: oklch(0.62 0.15 230);
   --chart-4: oklch(0.68 0.16 320);
   --chart-5: oklch(0.65 0.17 200);
+  --chart-analytics-blue: #2a78d6;
+  --chart-analytics-critical: #d03b3b;
   --radius: 0.75rem;
   --sidebar: oklch(0.98 0.003 255);
   --sidebar-foreground: oklch(0.21 0.02 262);
@@ -109,6 +111,8 @@
   --chart-3: oklch(0.74 0.13 230);
   --chart-4: oklch(0.78 0.14 320);
   --chart-5: oklch(0.76 0.15 200);
+  --chart-analytics-blue: #3987e5;
+  --chart-analytics-critical: #d03b3b;
   --sidebar: oklch(0.17 0.013 262);
   --sidebar-foreground: oklch(0.93 0.005 255);
   --sidebar-primary: oklch(0.68 0.19 275);
