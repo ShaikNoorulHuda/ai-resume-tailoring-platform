@@ -218,3 +218,59 @@ export type ProviderTestResult = {
   latency_ms: number;
   error: string | null;
 };
+
+export type TimeSeriesPoint = { date: string; value: number };
+export type BreakdownPoint = { label: string; value: number };
+
+export type OverviewMetrics = {
+  window_days: number;
+  total_users: number;
+  active_users: number;
+  new_users: number;
+  resume_uploads: number;
+  resumes_generated: number;
+  jobs_searched: number;
+  jobs_returned: number;
+  jobs_exported: number;
+  llm_usage: number;
+  api_usage: number;
+  errors: number;
+  providers: {
+    id: string;
+    enabled: boolean;
+    connected: boolean;
+    request_count_24h: number;
+    error_count_24h: number;
+  }[];
+};
+
+export type AnalyticsData = {
+  window_days: number;
+  users_over_time: TimeSeriesPoint[];
+  resume_generations: TimeSeriesPoint[];
+  job_searches: TimeSeriesPoint[];
+  jobs_discovered: TimeSeriesPoint[];
+  most_searched_roles: BreakdownPoint[];
+  most_searched_locations: BreakdownPoint[];
+  job_sources: BreakdownPoint[];
+  ai_usage: TimeSeriesPoint[];
+  error_rates: TimeSeriesPoint[];
+};
+
+export type AuditLogRow = {
+  id: string;
+  user_id: string | null;
+  email: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  meta: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export type AuditLogResponse = {
+  rows: AuditLogRow[];
+  total: number;
+  page: number;
+  page_size: number;
+};

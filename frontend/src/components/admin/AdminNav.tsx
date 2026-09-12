@@ -8,6 +8,9 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { label: "Users", href: "/admin" },
   { label: "Providers", href: "/admin/providers" },
+  { label: "Overview", href: "/admin/overview" },
+  { label: "Analytics", href: "/admin/analytics" },
+  { label: "Audit Logs", href: "/admin/audit-log" },
 ];
 
 export function AdminNav() {
