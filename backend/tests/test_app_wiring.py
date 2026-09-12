@@ -53,6 +53,8 @@ def test_security_headers_present(real_app_client):
     resp = real_app_client.get("/api/auth/me")
     assert resp.headers.get("x-content-type-options") == "nosniff"
     assert resp.headers.get("x-frame-options") == "DENY"
+    assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert resp.headers.get("permissions-policy") == "geolocation=(), microphone=(), camera=()"
 
 
 def test_unhandled_error_returns_envelope_without_traceback(real_app_client):
