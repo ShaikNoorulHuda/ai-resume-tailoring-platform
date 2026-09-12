@@ -69,7 +69,10 @@ def rate_series(
     """Like time_series, but each point is a failure-rate (0.0-1.0) over
     its bucket's total count, not a raw count. A bucket with zero total
     events reports rate 0.0 (not a divide-by-zero) — an empty bucket has
-    no errors to report."""
+    no errors to report. Callers must ensure failure_timestamps is a subset
+    of total_timestamps (every failure timestamp also appears in totals);
+    the function does not validate or clamp this, so violating it silently
+    produces a rate above 1.0."""
     since, bucket_days, start, end = _bucket_boundaries(window_days, now)
     totals: Counter[date] = Counter()
     failures: Counter[date] = Counter()
