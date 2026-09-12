@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { requiresSelfDisableConfirmation } from "@/lib/adminSelfActions";
 import type { AdminUserRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -40,11 +41,18 @@ function RoleBadge({ role }: { role: string }) {
  * "Cannot remove the last active admin", or a network error) it surfaces
  * the backend's error message in a dismissible banner above the table
  * instead of failing silently.
+ *
+ * One exception to "enable/disable fires immediately": disabling *your
+ * own* row also opens a confirm Dialog first (reusing the same pattern as
+ * delete), because unlike every other enable/disable click this one
+ * revokes the acting admin's own session immediately with no way to
+ * undo it from this screen afterward. See requiresSelfDisableConfirmation.
  */
 export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers: AdminUserRow[]; currentUserId: string }) {
   const [users, setUsers] = useState(initialUsers);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
+  const [selfDisableTarget, setSelfDisableTarget] = useState<AdminUserRow | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function patchUser(id: string, body: { is_active?: boolean; role?: string }) {
@@ -68,6 +76,13 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
     } finally {
       setPendingId(null);
     }
+  }
+
+  async function confirmSelfDisable() {
+    if (!selfDisableTarget) return;
+    const id = selfDisableTarget.id;
+    setSelfDisableTarget(null);
+    await patchUser(id, { is_active: false });
   }
 
   async function confirmDelete() {
@@ -160,7 +175,13 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
                         variant={user.is_active ? "outline" : "default"}
                         size="sm"
                         disabled={pending}
-                        onClick={() => patchUser(user.id, { is_active: !user.is_active })}
+                        onClick={() => {
+                          if (requiresSelfDisableConfirmation(user.id, currentUserId, user.is_active)) {
+                            setSelfDisableTarget(user);
+                            return;
+                          }
+                          patchUser(user.id, { is_active: !user.is_active });
+                        }}
                       >
                         {user.is_active ? "Disable" : "Enable"}
                       </Button>
@@ -190,6 +211,30 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
           </tbody>
         </table>
       </div>
+
+      <Dialog open={selfDisableTarget !== null} onOpenChange={(open) => !open && setSelfDisableTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Disable your own account?</DialogTitle>
+            <DialogDescription>
+              You will be signed out immediately and lose admin access. Another admin can re-enable your
+              account afterward.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSelfDisableTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmSelfDisable}
+              disabled={pendingId === selfDisableTarget?.id}
+            >
+              Disable my account
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent>
