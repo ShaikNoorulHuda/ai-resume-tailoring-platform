@@ -1,4 +1,5 @@
 from datetime import timedelta
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -6,13 +7,17 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.deps import get_current_user, require_csrf_header, require_role
+from app.core.job_provider import AdzunaProvider
+from app.core.llm_provider import AnthropicProvider
 from app.core.provider_settings import get_or_create
 from app.core.timeutil import utcnow
+from app.core.usage_tracking import record_event
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.provider_settings import ProviderSettings
 from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
+from app.schemas.job import JobSearchParams
 from app.schemas.provider import AdminProviderUpdate
 
 router = APIRouter()
@@ -139,3 +144,62 @@ def update_provider(
         )
     db.commit()
     return {"data": _provider_row(db, row), "error": None}
+
+
+@router.post(
+    "/{provider_id}/test",
+    dependencies=[Depends(require_role(UserRole.ADMIN)), Depends(require_csrf_header)],
+)
+async def test_provider(
+    provider_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Fires one real, minimal request at the named provider so an admin
+    can check connectivity/credentials before flipping `enabled` back on.
+    Deliberately does NOT depend on get_job_provider/get_llm_provider —
+    both enforce provider_settings.enabled via require_enabled, which would
+    make it impossible to test the one case an admin most needs to test: a
+    provider they just disabled. Constructs AdzunaProvider/AnthropicProvider
+    directly instead, duplicating the couple of lines those dependency
+    functions use internally (see app/core/job_provider.py,
+    app/core/llm_provider.py) rather than adding an `ignore_enabled` escape
+    hatch to the real dependencies that production request-handling code
+    could accidentally pass too."""
+    match = next((kind for pid, kind in _PROVIDERS if pid == provider_id), None)
+    if match is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown provider")
+    row = get_or_create(db, provider_id, match)
+
+    start = time.monotonic()
+    error: str | None = None
+    try:
+        if provider_id == "adzuna":
+            provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")
+            await provider.search(JobSearchParams(keywords="test", results_per_page=1))
+        else:
+            config = _effective_config(row) or {}
+            provider = AnthropicProvider(
+                api_key=settings.ANTHROPIC_API_KEY or "",
+                model=config.get("model"),
+                temperature=config.get("temperature"),
+                max_tokens_cap=config.get("max_tokens_cap"),
+                retry_count=config.get("retry_count") or 0,
+                timeout_seconds=config.get("timeout_seconds"),
+            )
+            await provider.complete(system="Reply with one word.", user="Say hi.", max_tokens=8)
+    except Exception as exc:  # noqa: BLE001 -- this endpoint's whole purpose
+        # is to report ANY provider-call failure (JobProviderError, or a raw
+        # SDK/network exception surfaced unwrapped by AnthropicProvider.
+        # complete()) in the response body, not let it propagate into a 500.
+        error = str(exc)[:500]
+    latency_ms = int((time.monotonic() - start) * 1000)
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="provider_test", provider=provider_id,
+            success=error is None, meta={"latency_ms": latency_ms, "error": error},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    return {"data": {"success": error is None, "latency_ms": latency_ms, "error": error}, "error": None}

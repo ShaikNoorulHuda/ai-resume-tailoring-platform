@@ -6,6 +6,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.admin_providers import router as admin_providers_router
+from app.core.job_provider import AdzunaProvider, JobProviderError
+from app.core.llm_provider import AnthropicProvider
 from app.core.security import create_access_token, hash_password
 from app.core.timeutil import utcnow
 from app.database import get_db
@@ -274,3 +276,102 @@ def test_patch_sets_updated_by_user_id(client_and_users, db_session):
 
     row = db_session.get(ProviderSettings, "adzuna")
     assert row.updated_by_user_id == admin.id
+
+
+def test_test_endpoint_success_returns_latency(client_and_users, monkeypatch):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    async def fake_search(self, params, **kwargs):
+        return None
+
+    monkeypatch.setattr(AdzunaProvider, "search", fake_search)
+
+    resp = client.post("/api/admin/providers/adzuna/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["success"] is True
+    assert isinstance(data["latency_ms"], int)
+    assert data["latency_ms"] >= 0
+    assert data["error"] is None
+
+
+def test_test_endpoint_failure_returns_error_not_500(client_and_users, monkeypatch):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    async def fake_search(self, params, **kwargs):
+        raise JobProviderError("boom")
+
+    monkeypatch.setattr(AdzunaProvider, "search", fake_search)
+
+    resp = client.post("/api/admin/providers/adzuna/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["success"] is False
+    assert data["error"] == "boom"
+    assert isinstance(data["latency_ms"], int)
+
+
+def test_test_endpoint_works_when_provider_disabled(client_and_users, db_session, monkeypatch):
+    client, regular, admin = client_and_users
+    db_session.add(ProviderSettings(id="anthropic", kind="llm", enabled=False, config=None))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    async def fake_complete(self, *, system, user, max_tokens=1024):
+        return "hi"
+
+    monkeypatch.setattr(AnthropicProvider, "complete", fake_complete)
+
+    resp = client.post("/api/admin/providers/anthropic/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["success"] is True
+    assert data["error"] is None
+
+    # The disabled flag itself must be untouched by testing it.
+    row = db_session.get(ProviderSettings, "anthropic")
+    assert row.enabled is False
+
+
+def test_test_endpoint_records_usage_event(client_and_users, db_session, monkeypatch):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    async def fake_search(self, params, **kwargs):
+        return None
+
+    monkeypatch.setattr(AdzunaProvider, "search", fake_search)
+
+    resp = client.post("/api/admin/providers/adzuna/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    event = (
+        db_session.query(UsageEvent)
+        .filter_by(event_type="provider_test", provider="adzuna")
+        .one()
+    )
+    assert event.success is True
+    assert event.user_id == admin.id
+
+
+def test_test_endpoint_unknown_id_404s(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.post("/api/admin/providers/bogus/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_test_endpoint_requires_csrf_header(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.post("/api/admin/providers/adzuna/test")
+    assert resp.status_code == 403
+
+
+def test_test_endpoint_regular_user_forbidden(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(regular.id))
+    resp = client.post("/api/admin/providers/adzuna/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 403
