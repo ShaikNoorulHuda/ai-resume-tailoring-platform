@@ -16,6 +16,7 @@ from app.models.audit import AuditLog
 from app.models.job import Job
 from app.models.job_description import JobDescription
 from app.models.job_state import JobState
+from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
 from app.models.token import PasswordResetToken, RefreshToken
 from app.models.usage_event import UsageEvent
@@ -320,7 +321,13 @@ def test_delete_removes_the_users_stored_resume_pdfs(client_and_users, db_sessio
     job_descriptions.py's tailor route uses) -- deleting only the DB rows
     orphans those files forever. This asserts the route calls
     storage.delete() for each one, the same call DELETE
-    /resume-versions/{id} already makes on the self-service path."""
+    /resume-versions/{id} already makes on the self-service path.
+
+    Also covers the user's originally-uploaded Resume (a separate model
+    from ResumeVersion, cascade-deleted from the DB via the User.resume
+    ORM relationship) -- that row's storage_path must be cleaned up the
+    same way, mirroring DELETE /resume's self-service equivalent
+    (app/api/resume.py), or its file is orphaned forever too."""
     client, regular, admin, inactive = client_and_users
     fake_storage = FakeStorage()
     client.app.dependency_overrides[get_storage] = lambda: fake_storage
@@ -336,14 +343,18 @@ def test_delete_removes_the_users_stored_resume_pdfs(client_and_users, db_sessio
         user_id=regular.id, job_description_id=jd.id, version_number=2,
         structured_profile={}, ats_score={}, match_result={}, pdf_storage_path="b.pdf",
     )
-    db_session.add_all([v1, v2])
+    resume = Resume(
+        user_id=regular.id, original_filename="cv.pdf", storage_path="uploaded.pdf",
+        file_type="pdf", file_size_bytes=123,
+    )
+    db_session.add_all([v1, v2, resume])
     db_session.commit()
 
     client.cookies.set("access_token", create_access_token(admin.id))
     resp = client.delete(f"/api/admin/users/{regular.id}", headers=CSRF_HEADERS)
     assert resp.status_code == 200
 
-    assert sorted(fake_storage.deleted) == ["a.pdf", "b.pdf"]
+    assert sorted(fake_storage.deleted) == ["a.pdf", "b.pdf", "uploaded.pdf"]
 
 
 def test_delete_allows_removing_another_admin_when_acting_admin_remains(client_and_users, db_session):

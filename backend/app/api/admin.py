@@ -213,6 +213,12 @@ def delete_user(
         v.pdf_storage_path
         for v in db.scalars(select(ResumeVersion).where(ResumeVersion.user_id == user.id)).all()
     ]
+    # Same orphan-file concern applies to the user's own uploaded resume
+    # (a separate model/table from ResumeVersion, cascade-deleted below via
+    # the User.resume ORM relationship) -- capture its storage_path too so
+    # it can be cleaned up in the same post-commit loop, mirroring
+    # DELETE /resume's self-service equivalent (app/api/resume.py).
+    orphaned_resume_path = user.resume.storage_path if user.resume else None
 
     # None of these six tables cascade from User via an ORM relationship
     # (only UserProfile/Resume/JobDescription do), and this repo's SQLite
@@ -248,5 +254,7 @@ def delete_user(
     # already missing.
     for pdf_path in orphaned_pdf_paths:
         storage.delete(pdf_path)
+    if orphaned_resume_path:
+        storage.delete(orphaned_resume_path)
 
     return {"data": {"deleted": True}, "error": None}
