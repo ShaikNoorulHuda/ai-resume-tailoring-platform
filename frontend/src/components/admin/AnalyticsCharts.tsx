@@ -31,20 +31,28 @@ const AXIS_FILL = "var(--muted-foreground)";
  * any usage events carry the newly-tracked field). Both TimeSeriesPoint and
  * BreakdownPoint share a numeric `value` field, so one check covers both
  * chart kinds. */
-function isEmptyDataset(data: { value: number }[]): boolean {
-  return data.length === 0 || data.every((point) => point.value === 0);
+function isEmptyDataset(data: { value: number }[], treatAllZeroAsEmpty: boolean): boolean {
+  return data.length === 0 || (treatAllZeroAsEmpty && data.every((point) => point.value === 0));
 }
 
 function ChartCard({
   title,
   data,
+  treatAllZeroAsEmpty = true,
   children,
 }: {
   title: string;
   data: { value: number }[];
+  /** All-zero means "nothing to show" for the 8 count/breakdown series, but
+   * for the error-rate series all-zero is the single most valuable state
+   * ("everything succeeded") — showing "No data" there would lie about a
+   * healthy window being indistinguishable from an empty/broken one. The
+   * error-rate card passes `false` so it only counts a truly empty series
+   * (no buckets at all) as "no data", not a flat 0% line. */
+  treatAllZeroAsEmpty?: boolean;
   children: ReactNode;
 }) {
-  const empty = isEmptyDataset(data);
+  const empty = isEmptyDataset(data, treatAllZeroAsEmpty);
   return (
     <div className="rounded-xl bg-card p-4 ring-1 ring-foreground/10">
       <h3 className="mb-3 text-sm font-medium text-muted-foreground">{title}</h3>
@@ -85,7 +93,7 @@ function TrendChart({
           axisLine={false}
           width={40}
           domain={[0, "auto"]}
-          tickFormatter={(value: number) => `${Math.round(value * 100)}%`}
+          tickFormatter={(value: number) => `${(value * 100).toFixed(1)}%`}
         />
       ) : (
         <YAxis
@@ -150,7 +158,7 @@ export function AnalyticsCharts({ data }: { data: AnalyticsData }) {
       <ChartCard title="AI usage" data={data.ai_usage}>
         <TrendChart data={data.ai_usage} color={CHART_BLUE} />
       </ChartCard>
-      <ChartCard title="Error rate" data={data.error_rates}>
+      <ChartCard title="Error rate" data={data.error_rates} treatAllZeroAsEmpty={false}>
         <TrendChart data={data.error_rates} color={CHART_CRITICAL} percent />
       </ChartCard>
       <ChartCard title="Most searched roles" data={data.most_searched_roles}>
