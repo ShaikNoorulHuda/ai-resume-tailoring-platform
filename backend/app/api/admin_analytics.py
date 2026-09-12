@@ -1,0 +1,98 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.admin_providers import _PROVIDERS, _provider_row
+from app.core.admin_analytics import since_for_window, sum_meta_field
+from app.core.deps import require_role
+from app.core.provider_settings import get_or_create
+from app.core.timeutil import utcnow
+from app.database import get_db
+from app.models.resume import Resume
+from app.models.resume_version import ResumeVersion
+from app.models.usage_event import UsageEvent
+from app.models.user import User, UserRole
+
+router = APIRouter()
+
+_ALLOWED_WINDOWS = (7, 30, 90)
+
+
+def _validate_window(window: int = Query(default=30)) -> int:
+    """`window` is deliberately validated by hand rather than declared as
+    `Literal[7, 30, 90]` on the path-operation parameter itself: on this
+    repo's pinned fastapi==0.115.0 / pydantic==2.13.4 pairing, a query
+    parameter (always a raw string on the wire) typed as `Literal[int, ...]`
+    is validated in "strict" mode and rejects a well-formed "?window=30" --
+    proven with a minimal repro against this exact environment -- so a
+    plain `int` Query with an explicit allowlist check is used instead."""
+    if window not in _ALLOWED_WINDOWS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"window must be one of {_ALLOWED_WINDOWS}",
+        )
+    return window
+
+
+def _count(db: Session, model, *where) -> int:
+    """Small shared helper — every count in this route follows the same
+    `select(func.count()).select_from(model).where(...)` shape (matching
+    `admin.py`'s `_is_last_active_admin` and `admin_providers.py`'s count
+    queries; this codebase never uses the legacy `Session.query()` API),
+    so it's factored out once rather than repeated 5 times."""
+    stmt = select(func.count()).select_from(model)
+    if where:
+        stmt = stmt.where(*where)
+    return db.scalar(stmt)
+
+
+@router.get("/overview", dependencies=[Depends(require_role(UserRole.ADMIN))])
+def get_overview(window: int = Depends(_validate_window), db: Session = Depends(get_db)):
+    now = utcnow()
+    since = since_for_window(window, now)
+
+    total_users = _count(db, User)
+    active_users = _count(db, User, User.last_login_at >= since)
+    new_users = _count(db, User, User.created_at >= since)
+    resume_uploads = _count(db, Resume, Resume.uploaded_at >= since)
+    resumes_generated = _count(db, ResumeVersion, ResumeVersion.created_at >= since)
+
+    window_events = db.scalars(select(UsageEvent).where(UsageEvent.created_at >= since)).all()
+    job_search_events = [e for e in window_events if e.event_type == "job_search"]
+    successful_job_search_metas = [e.meta for e in job_search_events if e.success]
+
+    jobs_searched = len(job_search_events)
+    jobs_returned = sum_meta_field(successful_job_search_metas, "result_count")
+    jobs_exported = sum(1 for e in window_events if e.event_type == "job_export" and e.success)
+    llm_usage = sum(1 for e in window_events if e.event_type == "llm_request")
+    api_usage = len(window_events)
+    errors = sum(1 for e in window_events if not e.success)
+
+    providers = []
+    for provider_id, kind in _PROVIDERS:
+        row = get_or_create(db, provider_id, kind)
+        full_row = _provider_row(db, row)
+        providers.append({
+            "id": full_row["id"],
+            "enabled": full_row["enabled"],
+            "connected": full_row["connected"],
+            "request_count_24h": full_row["request_count_24h"],
+            "error_count_24h": full_row["error_count_24h"],
+        })
+    db.commit()  # get_or_create's rare self-heal-on-first-use path may have added a row
+
+    return {"data": {
+        "window_days": window,
+        "total_users": total_users,
+        "active_users": active_users,
+        "new_users": new_users,
+        "resume_uploads": resume_uploads,
+        "resumes_generated": resumes_generated,
+        "jobs_searched": jobs_searched,
+        "jobs_returned": jobs_returned,
+        "jobs_exported": jobs_exported,
+        "llm_usage": llm_usage,
+        "api_usage": api_usage,
+        "errors": errors,
+        "providers": providers,
+    }, "error": None}
