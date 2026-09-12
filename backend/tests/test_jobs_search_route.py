@@ -324,3 +324,22 @@ def test_search_calls_rollback_when_commit_fails_during_tracking(app_client, mon
 
     assert resp.status_code == 200
     assert len(rollback_calls) == 1  # the except block actually called db.rollback()
+
+
+def test_successful_search_records_location_in_meta(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search?keywords=engineer&location=london")
+    assert resp.status_code == 200
+    event = db_session.query(UsageEvent).filter_by(event_type="job_search", success=True).one()
+    assert event.meta["location"] == "london"
+
+
+def test_failed_search_records_location_in_meta(app_client):
+    client, user, fake_provider, db_session = app_client
+    fake_provider.error = JobProviderError("Adzuna returned status 401")
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search?keywords=engineer&location=berlin")
+    assert resp.status_code == 502
+    event = db_session.query(UsageEvent).filter_by(event_type="job_search", success=False).one()
+    assert event.meta["location"] == "berlin"

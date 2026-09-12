@@ -93,7 +93,7 @@ async def search_jobs(
         try:
             record_event(
                 db, user_id=current_user.id, event_type="job_search", provider="adzuna",
-                success=False, meta={"result_count": 0, "query": keywords, "error": str(exc)[:500]},
+                success=False, meta={"result_count": 0, "query": keywords, "location": location, "error": str(exc)[:500]},
             )
             db.commit()
         except Exception:
@@ -106,7 +106,7 @@ async def search_jobs(
     try:
         record_event(
             db, user_id=current_user.id, event_type="job_search", provider="adzuna",
-            success=True, meta={"result_count": len(result.jobs), "query": keywords},
+            success=True, meta={"result_count": len(result.jobs), "query": keywords, "location": location},
         )
         db.commit()
     except Exception:
