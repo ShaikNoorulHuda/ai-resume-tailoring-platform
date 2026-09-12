@@ -460,6 +460,16 @@ def test_concurrent_delete_of_two_different_admins_cannot_zero_out_admins():
         assert active_admin_count >= 1, (
             f"race deleted every admin -- responses were {results!r}"
         )
+        # active_admin_count alone can't distinguish the fix working from
+        # both requests never reaching the guarded code at all (e.g. both
+        # 403'ing before the barrier) -- assert the actual outcome: one
+        # request's delete succeeded and the other was correctly rejected
+        # as the last-admin race guard firing.
+        status_codes = sorted(r.status_code for r in results.values())
+        assert status_codes == [200, 409], (
+            f"expected one delete to succeed (200) and the other to be "
+            f"rejected by the race guard (409) -- got {status_codes}, responses were {results!r}"
+        )
 
 
 def test_concurrent_disable_of_two_different_admins_cannot_zero_out_admins():
@@ -561,4 +571,14 @@ def test_concurrent_disable_of_two_different_admins_cannot_zero_out_admins():
         engine.dispose()  # release pooled connections so Windows can delete the temp db file
         assert active_admin_count >= 1, (
             f"race left zero active admins -- responses were {results!r}"
+        )
+        # active_admin_count alone can't distinguish the fix working from
+        # both requests never reaching the guarded code at all (e.g. both
+        # 403'ing before the barrier) -- assert the actual outcome: one
+        # request's disable succeeded and the other was correctly rejected
+        # as the last-admin race guard firing.
+        status_codes = sorted(r.status_code for r in results.values())
+        assert status_codes == [200, 409], (
+            f"expected one disable to succeed (200) and the other to be "
+            f"rejected by the race guard (409) -- got {status_codes}, responses were {results!r}"
         )
