@@ -1,3 +1,4 @@
+import { AdminNav } from "@/components/admin/AdminNav";
 import { AdminUserFilters } from "@/components/admin/AdminUserFilters";
 import { AdminUsersTable } from "@/components/admin/AdminUsersTable";
 import { adminUserFiltersToQueryString, parseAdminUserFilters } from "@/lib/adminUserFilters";
@@ -26,6 +27,7 @@ export default async function AdminUsersPage({
       <p className="mb-8 text-sm text-muted-foreground">
         Enable, disable, change roles, or delete accounts. Usage analytics ship in a later phase.
       </p>
+      <AdminNav />
       <AdminUserFilters key={qs} initialFilters={filters} />
       <AdminUsersTable key={qs} initialUsers={users} currentUserId={currentUserId} />
     </main>
