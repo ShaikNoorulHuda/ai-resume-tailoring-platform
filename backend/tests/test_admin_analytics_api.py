@@ -9,6 +9,7 @@ from app.api.admin_analytics import router as admin_analytics_router
 from app.core.security import create_access_token, hash_password
 from app.core.timeutil import utcnow
 from app.database import get_db
+from app.models.job import Job
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
 from app.models.usage_event import UsageEvent
@@ -163,3 +164,101 @@ def test_overview_includes_provider_health(client_and_users):
     assert provider_ids == {"adzuna", "anthropic"}
     for p in providers:
         assert set(p.keys()) == {"id", "enabled", "connected", "request_count_24h", "error_count_24h"}
+
+
+def test_analytics_rejects_invalid_window(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=15")
+    assert resp.status_code == 422
+
+
+def test_analytics_returns_all_nine_datasets(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics")
+    data = resp.json()["data"]
+    expected_keys = {
+        "window_days", "users_over_time", "resume_generations", "job_searches", "jobs_discovered",
+        "most_searched_roles", "most_searched_locations", "job_sources", "ai_usage", "error_rates",
+    }
+    assert set(data.keys()) == expected_keys
+
+
+def test_analytics_users_over_time_counts_new_users_per_bucket(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add(User(
+        id=str(uuid.uuid4()), email="fresh@example.com", password_hash=hash_password("x"), full_name="F",
+        role=UserRole.USER, created_at=now,
+    ))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=7")
+    points = resp.json()["data"]["users_over_time"]
+    # regular/admin are pinned to created_at=long_ago by the client_and_users
+    # fixture (3650 days ago, well outside any 7/30/90-day window) precisely
+    # so they don't count as "new" here — only "fresh" falls inside the window.
+    assert sum(p["value"] for p in points) == 1
+
+
+def test_analytics_jobs_discovered_uses_job_first_seen_at(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add(Job(
+        id=str(uuid.uuid4()), source="adzuna", external_id="ext-1", title="Engineer", company="Acme",
+        location="London", description="d", requirements=[], skills=[], url="http://x", first_seen_at=now, last_seen_at=now,
+    ))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=7")
+    points = resp.json()["data"]["jobs_discovered"]
+    assert sum(p["value"] for p in points) == 1
+
+
+def test_analytics_most_searched_roles_from_query_meta(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        UsageEvent(id=str(uuid.uuid4()), user_id=regular.id, event_type="job_search", provider="adzuna",
+                   success=True, meta={"result_count": 1, "query": "Data Scientist", "location": "London"}, created_at=now),
+        UsageEvent(id=str(uuid.uuid4()), user_id=regular.id, event_type="job_search", provider="adzuna",
+                   success=True, meta={"result_count": 1, "query": "data scientist", "location": "london"}, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=7")
+    roles = resp.json()["data"]["most_searched_roles"]
+    locations = resp.json()["data"]["most_searched_locations"]
+    assert roles[0] == {"label": "data scientist", "value": 2}
+    assert locations[0] == {"label": "london", "value": 2}
+
+
+def test_analytics_job_sources_grouped_by_provider(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add(UsageEvent(
+        id=str(uuid.uuid4()), user_id=regular.id, event_type="job_search", provider="adzuna",
+        success=True, meta={"result_count": 1, "query": "x"}, created_at=now,
+    ))
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=7")
+    sources = resp.json()["data"]["job_sources"]
+    assert sources == [{"label": "adzuna", "value": 1}]
+
+
+def test_analytics_error_rates_reflects_failure_ratio(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    now = utcnow()
+    db_session.add_all([
+        UsageEvent(id=str(uuid.uuid4()), user_id=regular.id, event_type="job_search", provider="adzuna",
+                   success=True, meta=None, created_at=now),
+        UsageEvent(id=str(uuid.uuid4()), user_id=regular.id, event_type="job_search", provider="adzuna",
+                   success=False, meta=None, created_at=now),
+    ])
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.get("/api/admin/analytics?window=7")
+    points = resp.json()["data"]["error_rates"]
+    assert sum(p["value"] for p in points) == 0.5

@@ -3,11 +3,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.admin_providers import _PROVIDERS, _provider_row
-from app.core.admin_analytics import since_for_window, sum_meta_field
+from app.core.admin_analytics import rate_series, since_for_window, sum_meta_field, time_series, top_n_by_meta_field
 from app.core.deps import require_role
 from app.core.provider_settings import get_or_create
 from app.core.timeutil import utcnow
 from app.database import get_db
+from app.models.job import Job
 from app.models.resume import Resume
 from app.models.resume_version import ResumeVersion
 from app.models.usage_event import UsageEvent
@@ -95,4 +96,44 @@ def get_overview(window: int = Depends(_validate_window), db: Session = Depends(
         "api_usage": api_usage,
         "errors": errors,
         "providers": providers,
+    }, "error": None}
+
+
+@router.get("/analytics", dependencies=[Depends(require_role(UserRole.ADMIN))])
+def get_analytics(window: int = Depends(_validate_window), db: Session = Depends(get_db)):
+    now = utcnow()
+    since = since_for_window(window, now)
+
+    new_user_ts = db.scalars(select(User.created_at).where(User.created_at >= since)).all()
+    resume_version_ts = db.scalars(select(ResumeVersion.created_at).where(ResumeVersion.created_at >= since)).all()
+    job_first_seen_ts = db.scalars(select(Job.first_seen_at).where(Job.first_seen_at >= since)).all()
+
+    window_events = db.scalars(select(UsageEvent).where(UsageEvent.created_at >= since)).all()
+    job_search_events = [e for e in window_events if e.event_type == "job_search"]
+    llm_events = [e for e in window_events if e.event_type == "llm_request"]
+
+    job_search_ts = [e.created_at for e in job_search_events]
+    llm_ts = [e.created_at for e in llm_events]
+    all_event_ts = [e.created_at for e in window_events]
+    failed_event_ts = [e.created_at for e in window_events if not e.success]
+
+    successful_search_metas = [e.meta for e in job_search_events if e.success]
+
+    source_counts: dict[str, int] = {}
+    for e in job_search_events:
+        if e.provider:
+            source_counts[e.provider] = source_counts.get(e.provider, 0) + 1
+    job_sources = [{"label": label, "value": value} for label, value in sorted(source_counts.items(), key=lambda kv: -kv[1])]
+
+    return {"data": {
+        "window_days": window,
+        "users_over_time": time_series(new_user_ts, window, now),
+        "resume_generations": time_series(resume_version_ts, window, now),
+        "job_searches": time_series(job_search_ts, window, now),
+        "jobs_discovered": time_series(job_first_seen_ts, window, now),
+        "most_searched_roles": top_n_by_meta_field(successful_search_metas, "query"),
+        "most_searched_locations": top_n_by_meta_field(successful_search_metas, "location"),
+        "job_sources": job_sources,
+        "ai_usage": time_series(llm_ts, window, now),
+        "error_rates": rate_series(all_event_ts, failed_event_ts, window, now),
     }, "error": None}
