@@ -9,9 +9,12 @@ from app.api.admin_providers import router as admin_providers_router
 from app.core.security import create_access_token, hash_password
 from app.core.timeutil import utcnow
 from app.database import get_db
+from app.models.audit import AuditLog
 from app.models.provider_settings import ProviderSettings
 from app.models.usage_event import UsageEvent
 from app.models.user import User, UserRole
+
+CSRF_HEADERS = {"X-Requested-With": "career-intel-frontend"}
 
 
 @pytest.fixture()
@@ -172,3 +175,102 @@ def test_list_anthropic_config_shows_effective_model_default(client_and_users):
     from app.config import settings
 
     assert anthropic["config"]["model"] == settings.ANTHROPIC_MODEL
+
+
+def test_patch_enables_and_disables(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    resp = client.patch("/api/admin/providers/adzuna", json={"enabled": False}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["enabled"] is False
+
+    resp = client.get("/api/admin/providers")
+    adzuna = next(p for p in resp.json()["data"] if p["id"] == "adzuna")
+    assert adzuna["enabled"] is False
+
+    resp = client.patch("/api/admin/providers/adzuna", json={"enabled": True}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["enabled"] is True
+
+    resp = client.get("/api/admin/providers")
+    adzuna = next(p for p in resp.json()["data"] if p["id"] == "adzuna")
+    assert adzuna["enabled"] is True
+
+
+def test_patch_unknown_id_404s(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.patch("/api/admin/providers/bogus", json={"enabled": False}, headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_patch_requires_csrf_header(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.patch("/api/admin/providers/adzuna", json={"enabled": False})
+    assert resp.status_code == 403
+
+
+def test_patch_requires_at_least_one_field(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    resp = client.patch("/api/admin/providers/adzuna", json={}, headers=CSRF_HEADERS)
+    assert resp.status_code == 422
+
+
+def test_patch_anthropic_config_fields(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    payload = {
+        "model": "claude-x",
+        "temperature": 0.5,
+        "max_tokens_cap": 100,
+        "retry_count": 2,
+        "timeout_seconds": 5.0,
+    }
+    resp = client.patch("/api/admin/providers/anthropic", json=payload, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    resp = client.get("/api/admin/providers")
+    anthropic = next(p for p in resp.json()["data"] if p["id"] == "anthropic")
+    for key, value in payload.items():
+        assert anthropic["config"][key] == value
+
+
+def test_patch_adzuna_ignores_config_fields(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    resp = client.patch(
+        "/api/admin/providers/adzuna", json={"enabled": False, "model": "ignored"}, headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"]["config"] is None
+
+
+def test_patch_writes_audit_log(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    resp = client.patch(
+        "/api/admin/providers/anthropic", json={"model": "claude-x", "temperature": 0.5}, headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 200
+
+    audit = db_session.query(AuditLog).filter_by(
+        action="admin_provider_update", target_type="provider", target_id="anthropic"
+    ).one()
+    assert set(audit.meta.keys()) == {"model", "temperature"}
+
+
+def test_patch_sets_updated_by_user_id(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    resp = client.patch("/api/admin/providers/adzuna", json={"enabled": False}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    row = db_session.get(ProviderSettings, "adzuna")
+    assert row.updated_by_user_id == admin.id

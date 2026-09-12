@@ -1,4 +1,29 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
+
+
+class AdminProviderUpdate(BaseModel):
+    enabled: bool | None = None
+    model: str | None = None
+    temperature: float | None = None
+    max_tokens_cap: int | None = None
+    retry_count: int | None = None
+    timeout_seconds: float | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self):
+        if all(
+            v is None
+            for v in (
+                self.enabled,
+                self.model,
+                self.temperature,
+                self.max_tokens_cap,
+                self.retry_count,
+                self.timeout_seconds,
+            )
+        ):
+            raise ValueError("At least one field must be provided")
+        return self
 
 
 class ProviderStats(BaseModel):
