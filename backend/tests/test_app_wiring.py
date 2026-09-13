@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -55,6 +57,45 @@ def test_security_headers_present(real_app_client):
     assert resp.headers.get("x-frame-options") == "DENY"
     assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
     assert resp.headers.get("permissions-policy") == "geolocation=(), microphone=(), camera=()"
+
+
+def test_every_response_carries_an_x_request_id_header(real_app_client):
+    resp = real_app_client.get("/api/auth/me")
+    assert resp.headers.get("x-request-id")
+
+
+def test_x_request_id_is_echoed_back_when_caller_supplies_one(real_app_client):
+    resp = real_app_client.get("/api/auth/me", headers={"X-Request-ID": "caller-supplied-id"})
+    assert resp.headers.get("x-request-id") == "caller-supplied-id"
+
+
+def test_unhandled_exception_is_logged_with_traceback(real_app_client, caplog):
+    # get_current_user's first Depends() param is Depends(get_db) -- FastAPI
+    # resolves all of a dependency's own Depends() params before that
+    # dependency's body ever runs, so a get_db override that raises crashes
+    # during dependency resolution on ANY authenticated route, before
+    # get_current_user's own "not authenticated" check ever executes. This
+    # reliably reaches app.main's catch-all Exception handler, which
+    # nothing else in this file actually exercises.
+    # A plain (non-generator) override, deliberately NOT shaped like get_db's
+    # own `yield`-based one -- FastAPI's dependency-cleanup machinery for
+    # yield-dependencies doesn't route an exception raised before the first
+    # yield through the app's registered exception handlers the same way a
+    # plain dependency's exception does, so a yield-shaped raiser here
+    # wouldn't actually reach unhandled_exception_handler.
+    def _raising_get_db():
+        raise RuntimeError("boom - simulated unhandled failure")
+
+    real_app_client.app.dependency_overrides[get_db] = _raising_get_db
+    with caplog.at_level(logging.ERROR):
+        resp = real_app_client.get("/api/auth/me")
+
+    assert resp.status_code == 500
+    assert resp.json() == {"data": None, "error": {"message": "Internal server error"}}
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(error_records) == 1
+    assert error_records[0].exc_info is not None
+    assert "boom - simulated unhandled failure" in str(error_records[0].exc_info[1])
 
 
 def test_unhandled_error_returns_envelope_without_traceback(real_app_client):

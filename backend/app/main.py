@@ -1,3 +1,7 @@
+import logging
+import time
+import uuid
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -7,8 +11,12 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_states, jobs, profile, resume, resume_versions
 from app.config import settings
+from app.core.logging_config import configure_logging, request_id_var
 from app.core.provider_settings import ProviderDisabledError
 from app.core.rate_limit import limiter
+
+configure_logging()
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="AI Career Intelligence Platform API")
 app.state.limiter = limiter
@@ -20,6 +28,54 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    # Registered before security_headers below, which Starlette's
+    # middleware stack makes the OUTER layer (last-registered wraps
+    # innermost, so the first-registered middleware is the first to run on
+    # the way in and the last to touch the response on the way out) --
+    # request_id_var must be set before anything downstream (routes,
+    # security_headers, every logger.*() call at any depth) can see it.
+    incoming_id = request.headers.get("X-Request-ID")
+    request_id = incoming_id or str(uuid.uuid4())
+    token = request_id_var.set(request_id)
+    start = time.monotonic()
+    try:
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # Starlette's @app.middleware("http") (BaseHTTPMiddleware) runs
+            # call_next() in a way that re-raises an exception here even
+            # after app.exception_handler(Exception) already built and sent
+            # a response for it deeper in the stack (a known BaseHTTPMiddleware
+            # limitation -- confirmed empirically: every exception type WITH
+            # its own registered handler that gets raised from inside a
+            # route body already passes through call_next() cleanly; only a
+            # truly unanticipated exception raised during dependency
+            # resolution hits this). Building the same response directly
+            # here, rather than letting it escape uncaught, is what actually
+            # makes unhandled_exception_handler's response (and its log
+            # line) reach the client instead of crashing the ASGI call.
+            response = await unhandled_exception_handler(request, exc)
+        duration_ms = int((time.monotonic() - start) * 1000)
+        # Logged while request_id_var is still set (reset happens in
+        # `finally` below) so this line itself carries the request id, not
+        # just the ones logged from inside the route handler.
+        logger.info(
+            "request",
+            extra={
+                "http_method": request.method,
+                "http_path": request.url.path,
+                "http_status": response.status_code,
+                "duration_ms": duration_ms,
+            },
+        )
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        request_id_var.reset(token)
 
 
 @app.middleware("http")
@@ -75,6 +131,7 @@ async def provider_disabled_handler(request: Request, exc: ProviderDisabledError
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.error("Unhandled exception", exc_info=exc)
     return JSONResponse(status_code=500, content={"data": None, "error": {"message": "Internal server error"}})
 
 

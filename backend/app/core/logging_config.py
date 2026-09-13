@@ -21,10 +21,20 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+_STANDARD_RECORD_ATTRS = frozenset(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {
+    "message", "asctime", "request_id",
+}
+
+
 class JsonFormatter(logging.Formatter):
     """One JSON object per line. `exception` is present only when the
     record actually carries exc_info -- most log lines have none, and an
-    always-present `"exception": null` would be noise."""
+    always-present `"exception": null` would be noise. Any `extra={...}`
+    fields a caller passed to logger.info/.warning/etc (e.g. the access-log
+    middleware's http_method/http_path/http_status/duration_ms) are merged
+    in directly, not nested under a sub-key -- they land on the LogRecord
+    as plain attributes indistinguishable from stdlib ones except by name,
+    so _STANDARD_RECORD_ATTRS is the exclusion list that separates them."""
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {
@@ -34,6 +44,9 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
             "request_id": getattr(record, "request_id", None),
         }
+        for key, value in record.__dict__.items():
+            if key not in _STANDARD_RECORD_ATTRS:
+                payload[key] = value
         if record.exc_info:
             exc_type, exc_value, _ = record.exc_info
             payload["exception"] = {
