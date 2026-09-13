@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
-from app.core.job_dedup import count_sources, resolve_canonical
+from app.core.job_dedup import count_sources_batch, resolve_canonical, resolve_canonical_batch
 from app.core.job_export import build_export_workbook
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
@@ -103,6 +103,42 @@ async def search_jobs(
 
     jobs = upsert_jobs(db, result.jobs)
 
+    hidden_ids = hidden_job_ids(db, current_user.id)
+
+    # Resolve every result to its canonical job and collapse to unique
+    # canonicals, preserving first-appearance order — a page can otherwise
+    # show the same canonical job twice if two of its duplicates both
+    # appear in one search's raw results. total_results/page stay Adzuna's
+    # own corpus-wide numbers, unaffected by this display-level collapse.
+    # Hidden exclusion is scoped to current_user only — another user's
+    # search over the same shared `jobs` table is unaffected.
+    #
+    # Done before record_event's own commit below (not after, as this used
+    # to be ordered): upsert_jobs already commits `jobs` itself, so nothing
+    # here needs record_event's commit to have run first, and an intervening
+    # commit would expire every `jobs` entry -- silently turning this
+    # batch's single IN-clause query back into one implicit per-job refresh
+    # SELECT the moment resolve_canonical_batch touches job.duplicate_of_job_id.
+    resolved_by_job_id = resolve_canonical_batch(db, jobs)
+    canonical_jobs: list[Job] = []
+    seen_ids: set[str] = set()
+    for job in jobs:
+        canonical = resolved_by_job_id[job.id]
+        if canonical.id in hidden_ids:
+            continue
+        if canonical.id not in seen_ids:
+            seen_ids.add(canonical.id)
+            canonical_jobs.append(canonical)
+
+    states = state_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
+    source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
+    # Serialized (plain dict, not ORM-attribute-backed) before record_event's
+    # commit below for the same reason resolve_canonical_batch is called
+    # above it -- a commit expires every job instance, and _serialize reads
+    # several attributes per job, so building this list after the commit
+    # would reintroduce one implicit refresh SELECT per job on top of it.
+    serialized_jobs = [_serialize(job, source_counts[job.id], states.get(job.id)) for job in canonical_jobs]
+
     try:
         record_event(
             db, user_id=current_user.id, event_type="job_search", provider="adzuna",
@@ -113,30 +149,9 @@ async def search_jobs(
         db.rollback()
         logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
 
-    hidden_ids = hidden_job_ids(db, current_user.id)
-
-    # Resolve every result to its canonical job and collapse to unique
-    # canonicals, preserving first-appearance order — a page can otherwise
-    # show the same canonical job twice if two of its duplicates both
-    # appear in one search's raw results. total_results/page stay Adzuna's
-    # own corpus-wide numbers, unaffected by this display-level collapse.
-    # Hidden exclusion is scoped to current_user only — another user's
-    # search over the same shared `jobs` table is unaffected.
-    canonical_jobs: list[Job] = []
-    seen_ids: set[str] = set()
-    for job in jobs:
-        canonical = resolve_canonical(db, job)
-        if canonical.id in hidden_ids:
-            continue
-        if canonical.id not in seen_ids:
-            seen_ids.add(canonical.id)
-            canonical_jobs.append(canonical)
-
-    states = state_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
-
     return {
         "data": {
-            "jobs": [_serialize(job, count_sources(db, job.id), states.get(job.id)) for job in canonical_jobs],
+            "jobs": serialized_jobs,
             "total_results": result.total_results,
             "page": result.page,
         },

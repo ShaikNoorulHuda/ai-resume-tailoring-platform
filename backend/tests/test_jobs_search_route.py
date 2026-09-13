@@ -3,6 +3,7 @@ import uuid
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from app.api.jobs import router as jobs_router
 from app.core.job_provider import JobProvider, JobProviderError, get_job_provider
@@ -357,3 +358,77 @@ def test_failed_search_records_location_in_meta(app_client):
     assert resp.status_code == 502
     event = db_session.query(UsageEvent).filter_by(event_type="job_search", success=False).one()
     assert event.meta["location"] == "berlin"
+
+
+def _seed_canonical_plus_duplicates(db_session, run_id, n_duplicates):
+    """A canonical job plus n_duplicates rows pointing at it, all
+    pre-existing with (source, external_id) matching what fake_provider
+    will "return" -- upsert_jobs's _find_existing path updates these
+    rows in place rather than inserting new ones, preserving
+    duplicate_of_job_id, so the search response collapses all of them to
+    the one canonical job. `run_id` keeps external_ids unique across
+    repeated calls sharing one db_session (the unique (source,
+    external_id) constraint would otherwise collide)."""
+    canonical = Job(
+        source="adzuna", external_id=f"canon-{run_id}", title="Engineer", company="Acme", location="London",
+        description="Build things.", requirements=[], skills=[], url=f"https://example.com/canon-{run_id}",
+    )
+    db_session.add(canonical)
+    db_session.commit()
+
+    duplicates = [
+        Job(
+            source="adzuna", external_id=f"dup-{run_id}-{i}", title="Engineer", company="Acme", location="London",
+            description="Build things.", requirements=[], skills=[], url=f"https://example.com/dup-{run_id}-{i}",
+            duplicate_of_job_id=canonical.id,
+        )
+        for i in range(n_duplicates)
+    ]
+    db_session.add_all(duplicates)
+    db_session.commit()
+    return canonical
+
+
+def _search_query_count(app_client, run_id, n_duplicates):
+    client, user, fake_provider, db_session = app_client
+    canonical = _seed_canonical_plus_duplicates(db_session, run_id, n_duplicates)
+    fake_provider.result = JobSearchResult(
+        jobs=[_normalized(external_id=f"canon-{run_id}", title="Engineer")]
+        + [_normalized(external_id=f"dup-{run_id}-{i}", title="Engineer") for i in range(n_duplicates)],
+        total_results=1 + n_duplicates,
+        page=1,
+    )
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    queries = []
+
+    def _before_cursor_execute(*args, **kwargs):
+        queries.append(1)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        resp = client.get("/api/jobs/search", params={"keywords": "engineer"})
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert len(body["jobs"]) == 1  # all duplicates collapsed to the one canonical
+    assert body["jobs"][0]["id"] == canonical.id
+    return len(queries)
+
+
+def test_search_query_count_does_not_scale_with_duplicate_count(app_client):
+    # Both runs collapse to exactly 1 canonical job in the response, so
+    # resolve_canonical_batch/count_sources_batch's cost is identical
+    # either way; the only thing that legitimately still scales with raw
+    # result count is upsert_jobs's own per-raw-job cost (SELECT
+    # find_existing + UPDATE last_seen_at + refresh -- 3 queries/job, out
+    # of this task's scope, unchanged) -- so going from 2 to 8 duplicates
+    # (6 extra raw jobs) must add exactly 18 queries. Before batching,
+    # resolve_canonical also ran once per raw job, so the same jump would
+    # have added 24 (18 upsert + 6 resolve_canonical), not 18.
+    small = _search_query_count(app_client, "small", n_duplicates=2)
+    large = _search_query_count(app_client, "large", n_duplicates=8)
+    assert large - small == 18

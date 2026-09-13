@@ -46,6 +46,46 @@ def resolve_canonical(db: Session, job: Job) -> Job:
     return canonical if canonical is not None else job
 
 
+def resolve_canonical_batch(db: Session, jobs: list[Job]) -> dict[str, Job]:
+    """Batched resolve_canonical: one query fetches every job pointed to by
+    any of `jobs`' duplicate_of_job_id, instead of one db.get per job.
+    Keyed by the ORIGINAL job's id (not the resolved canonical's), so a
+    caller looks up each input job's resolved canonical directly. Same
+    fallback semantics as resolve_canonical: a job whose duplicate_of_job_id
+    points at a since-deleted row resolves to itself."""
+    dup_ids = {job.duplicate_of_job_id for job in jobs if job.duplicate_of_job_id is not None}
+    canonicals_by_id: dict[str, Job] = {}
+    if dup_ids:
+        rows = db.execute(select(Job).where(Job.id.in_(dup_ids))).scalars().all()
+        canonicals_by_id = {row.id: row for row in rows}
+
+    resolved: dict[str, Job] = {}
+    for job in jobs:
+        if job.duplicate_of_job_id is None:
+            resolved[job.id] = job
+        else:
+            resolved[job.id] = canonicals_by_id.get(job.duplicate_of_job_id, job)
+    return resolved
+
+
+def count_sources_batch(db: Session, canonical_job_ids: list[str]) -> dict[str, int]:
+    """Batched count_sources: one GROUP BY query for every id in
+    `canonical_job_ids`, instead of one aggregate query per id. Same
+    OR-based semantics as count_sources (the canonical row itself, plus
+    every row whose duplicate_of_job_id points at it) via
+    COALESCE(duplicate_of_job_id, id) as the grouping key."""
+    if not canonical_job_ids:
+        return {}
+    canon_key = func.coalesce(Job.duplicate_of_job_id, Job.id)
+    rows = db.execute(
+        select(canon_key.label("canon_id"), func.count())
+        .where(canon_key.in_(canonical_job_ids))
+        .group_by(canon_key)
+    ).all()
+    counts = {canon_id: count for canon_id, count in rows}
+    return {canonical_job_id: counts.get(canonical_job_id, 0) for canonical_job_id in canonical_job_ids}
+
+
 def count_sources(db: Session, canonical_job_id: str) -> int:
     """How many Job rows (the canonical row itself, plus every row whose
     duplicate_of_job_id points at it) share this canonical id."""
