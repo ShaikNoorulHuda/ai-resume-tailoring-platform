@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
-from app.config import settings
+import app.config
 
 
 @contextlib.contextmanager
@@ -22,12 +22,26 @@ def _scratch_sqlite_url(monkeypatch):
     migrations/env.py reads) for the duration of the block. Windows keeps a
     file lock on a still-open sqlite connection, so the file is removed
     best-effort on cleanup rather than asserted to succeed -- that's a
-    temp-file-harness detail, not part of what this test verifies."""
+    temp-file-harness detail, not part of what this test verifies.
+
+    Patches the `settings` attribute on the `app.config` module object
+    (fetched fresh here, not imported once at module-collection time) --
+    test_config.py's test_jwt_secret_too_short_raises does
+    `importlib.reload(app.config)`, which replaces `app.config.settings`
+    with a brand-new Settings instance. A `from app.config import
+    settings` at this file's top would bind the pre-reload object, while
+    migrations/env.py's own `from app.config import settings` (executed
+    fresh on every alembic command, since alembic loads env.py via
+    importlib each time) picks up whichever object is current at that
+    moment -- silently patching a since-replaced object and leaving
+    env.py to read the real, unpatched DATABASE_URL. Only reproduces when
+    test_config.py has already run first (full-suite order), not in
+    isolation."""
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     os.remove(path)  # alembic/sqlite creates it fresh
     url = f"sqlite:///{path}"
-    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    monkeypatch.setattr(app.config.settings, "DATABASE_URL", url)
     try:
         yield url
     finally:
