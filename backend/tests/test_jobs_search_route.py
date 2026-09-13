@@ -84,6 +84,11 @@ def test_search_persists_and_returns_jobs(app_client):
     assert len(body["jobs"]) == 1
     assert body["jobs"][0]["title"] == "Engineer"
     assert body["jobs"][0]["id"]
+    # Phase 6 Spec 3: the actual frontend-visible symptom (a JS Date parser
+    # reading a no-offset timestamp as local time) closed at the route
+    # response level, not just the model layer test_models.py covers.
+    assert body["jobs"][0]["first_seen_at"].endswith("+00:00")
+    assert body["jobs"][0]["last_seen_at"].endswith("+00:00")
     assert db_session.query(Job).count() == 1
     assert fake_provider.received_params.keywords == "data scientist"
 
