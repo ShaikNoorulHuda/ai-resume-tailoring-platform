@@ -3,6 +3,7 @@ import uuid
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from app.api.job_states import router as job_states_router
 from app.core.job_state import get_state, set_state
@@ -128,6 +129,40 @@ def test_get_saved_returns_the_callers_saved_jobs(app_client):
     assert len(body) == 1
     assert body[0]["id"] == job.id
     assert body[0]["state"] == "saved"
+
+
+def test_get_saved_query_count_does_not_scale_with_saved_job_count(app_client):
+    # Before batching, get_saved_jobs called count_sources once per saved
+    # job -- one extra aggregate query per job on top of list_saved's own
+    # single query. Batched, the count-sources cost is one fixed query
+    # regardless of how many are saved.
+    client, user, db_session = app_client
+
+    def _save_n_jobs_and_count_queries(n):
+        jobs = [_job(source="adzuna", external_id=f"s{n}-{i}") for i in range(n)]
+        db_session.add_all(jobs)
+        db_session.commit()
+        for job in jobs:
+            set_state(db_session, user.id, job.id, "saved")
+
+        queries = []
+
+        def _before_cursor_execute(*args, **kwargs):
+            queries.append(1)
+
+        engine = db_session.get_bind()
+        event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+        try:
+            resp = client.get("/api/jobs/saved")
+        finally:
+            event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+        assert resp.status_code == 200
+        return len(queries)
+
+    small = _save_n_jobs_and_count_queries(2)
+    large = _save_n_jobs_and_count_queries(8)
+    assert small == large
 
 
 def test_get_job_detail_404s_for_unknown_job(app_client):

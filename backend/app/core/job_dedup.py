@@ -1,4 +1,4 @@
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.job import Job
@@ -39,11 +39,13 @@ def find_canonical_match(db: Session, source: str, title: str, company: str, loc
 def resolve_canonical(db: Session, job: Job) -> Job:
     """Returns `job` itself if it's already canonical, else the Job its
     duplicate_of_job_id points to. Falls back to `job` itself if the
-    pointed-to row is somehow gone, rather than raising."""
-    if job.duplicate_of_job_id is None:
-        return job
-    canonical = db.get(Job, job.duplicate_of_job_id)
-    return canonical if canonical is not None else job
+    pointed-to row is somehow gone, rather than raising. Delegates to
+    resolve_canonical_batch (a single-job batch) rather than duplicating
+    its fetch-and-fallback logic -- one query either way, and the two
+    single-job routes that call this (job_states.py's get_job_detail/
+    put_job_state/delete_job_state) can't drift from the batched routes'
+    behavior."""
+    return resolve_canonical_batch(db, [job])[job.id]
 
 
 def resolve_canonical_batch(db: Session, jobs: list[Job]) -> dict[str, Job]:
@@ -69,31 +71,38 @@ def resolve_canonical_batch(db: Session, jobs: list[Job]) -> dict[str, Job]:
 
 
 def count_sources_batch(db: Session, canonical_job_ids: list[str]) -> dict[str, int]:
-    """Batched count_sources: one GROUP BY query for every id in
-    `canonical_job_ids`, instead of one aggregate query per id. Same
-    OR-based semantics as count_sources (the canonical row itself, plus
-    every row whose duplicate_of_job_id points at it) via
-    COALESCE(duplicate_of_job_id, id) as the grouping key."""
+    """Batched count_sources: one query fetching every row matching ANY of
+    `canonical_job_ids` by id or by duplicate_of_job_id, then counted in
+    Python per requested id -- exactly count_sources's own OR-based
+    semantics (`Job.id == X OR Job.duplicate_of_job_id == X`), applied
+    independently per id, not a COALESCE(duplicate_of_job_id, id) GROUP BY.
+    The two are NOT equivalent for a non-root input id (one whose own
+    duplicate_of_job_id is itself set): COALESCE-grouping would file that
+    row under the row it points to, not under itself, undercounting it by
+    1 versus count_sources(db, that_id). Every real caller today only ever
+    passes root/canonical ids (duplicate_of_job_id IS NULL --
+    find_canonical_match never points at a non-root row), but this doesn't
+    rely on that: it's correct for arbitrary input, same as count_sources."""
     if not canonical_job_ids:
         return {}
-    canon_key = func.coalesce(Job.duplicate_of_job_id, Job.id)
+    ids = list(canonical_job_ids)
     rows = db.execute(
-        select(canon_key.label("canon_id"), func.count())
-        .where(canon_key.in_(canonical_job_ids))
-        .group_by(canon_key)
+        select(Job.id, Job.duplicate_of_job_id).where(or_(Job.id.in_(ids), Job.duplicate_of_job_id.in_(ids)))
     ).all()
-    counts = {canon_id: count for canon_id, count in rows}
-    return {canonical_job_id: counts.get(canonical_job_id, 0) for canonical_job_id in canonical_job_ids}
+    id_set = set(ids)
+    counts = {canonical_job_id: 0 for canonical_job_id in ids}
+    for job_id, duplicate_of_job_id in rows:
+        if job_id in id_set:
+            counts[job_id] += 1
+        if duplicate_of_job_id in id_set:
+            counts[duplicate_of_job_id] += 1
+    return counts
 
 
 def count_sources(db: Session, canonical_job_id: str) -> int:
     """How many Job rows (the canonical row itself, plus every row whose
-    duplicate_of_job_id points at it) share this canonical id."""
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(Job)
-            .where(or_(Job.id == canonical_job_id, Job.duplicate_of_job_id == canonical_job_id))
-        )
-        or 0
-    )
+    duplicate_of_job_id points at it) share this canonical id. Delegates
+    to count_sources_batch (a single-id batch) rather than duplicating its
+    query -- one query either way, and job_states.py's single-job routes
+    can't drift from the batched routes' counting logic."""
+    return count_sources_batch(db, [canonical_job_id])[canonical_job_id]

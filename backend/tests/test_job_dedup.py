@@ -172,6 +172,18 @@ def test_count_sources_batch_matches_single_job_semantics(db_session):
     assert counts[canonical_with_dupes.id] == 3
 
 
+def test_count_sources_batch_matches_single_job_semantics_for_a_non_root_id(db_session):
+    """count_sources_batch must match count_sources(db, X) for ANY X, not
+    just true canonical/root ids -- a COALESCE(duplicate_of_job_id, id)
+    GROUP BY (an earlier, wrong implementation) would file dup1 under
+    canonical_with_dupes.id instead of dup1.id itself, undercounting
+    dup1's own count_sources by 1 (it should still count itself)."""
+    _plain, canonical_with_dupes, dup1, _dup2, _orphan = _setup_mixed_batch(db_session)
+
+    assert count_sources(db_session, dup1.id) == 1  # matches count_sources's own OR semantics
+    assert count_sources_batch(db_session, [dup1.id])[dup1.id] == 1
+
+
 def test_count_sources_batch_issues_one_query_regardless_of_job_count(db_session):
     plain, canonical_with_dupes, _dup1, _dup2, _orphan = _setup_mixed_batch(db_session)
     ids = [plain.id, canonical_with_dupes.id]

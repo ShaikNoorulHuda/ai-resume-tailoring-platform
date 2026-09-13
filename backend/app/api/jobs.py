@@ -103,6 +103,29 @@ async def search_jobs(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
     jobs = upsert_jobs(db, result.jobs)
+    job_ids_in_order = [job.id for job in jobs]  # captured while jobs is still fresh, before the commit below
+
+    # record_event stays right after upsert_jobs (not after the dedup work
+    # below) so a search is still counted even if something downstream
+    # raises -- matching this route's original telemetry-first ordering.
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="job_search", provider="adzuna",
+            success=True, meta={"result_count": len(result.jobs), "query": keywords, "location": location},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
+
+    # record_event's commit just expired every entry in `jobs` -- one
+    # IN-clause re-fetch (still O(1), not O(N)) reloads them fresh so the
+    # dedup work below doesn't pay one implicit per-instance refresh
+    # SELECT per job the moment it touches an expired attribute. Reordered
+    # into `job_ids_in_order` since a plain IN-clause fetch doesn't
+    # preserve input order and first-appearance dedup below depends on it.
+    jobs_by_id = {job.id: job for job in db.scalars(select(Job).where(Job.id.in_(job_ids_in_order))).all()}
+    jobs = [jobs_by_id[job_id] for job_id in job_ids_in_order if job_id in jobs_by_id]
 
     hidden_ids = hidden_job_ids(db, current_user.id)
 
@@ -113,13 +136,6 @@ async def search_jobs(
     # own corpus-wide numbers, unaffected by this display-level collapse.
     # Hidden exclusion is scoped to current_user only — another user's
     # search over the same shared `jobs` table is unaffected.
-    #
-    # Done before record_event's own commit below (not after, as this used
-    # to be ordered): upsert_jobs already commits `jobs` itself, so nothing
-    # here needs record_event's commit to have run first, and an intervening
-    # commit would expire every `jobs` entry -- silently turning this
-    # batch's single IN-clause query back into one implicit per-job refresh
-    # SELECT the moment resolve_canonical_batch touches job.duplicate_of_job_id.
     resolved_by_job_id = resolve_canonical_batch(db, jobs)
     canonical_jobs: list[Job] = []
     seen_ids: set[str] = set()
@@ -133,26 +149,10 @@ async def search_jobs(
 
     states = state_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
     source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
-    # Serialized (plain dict, not ORM-attribute-backed) before record_event's
-    # commit below for the same reason resolve_canonical_batch is called
-    # above it -- a commit expires every job instance, and _serialize reads
-    # several attributes per job, so building this list after the commit
-    # would reintroduce one implicit refresh SELECT per job on top of it.
-    serialized_jobs = [_serialize(job, source_counts[job.id], states.get(job.id)) for job in canonical_jobs]
-
-    try:
-        record_event(
-            db, user_id=current_user.id, event_type="job_search", provider="adzuna",
-            success=True, meta={"result_count": len(result.jobs), "query": keywords, "location": location},
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        logger.warning("usage_tracking.record_event failed for a successful job search", exc_info=True)
 
     return {
         "data": {
-            "jobs": serialized_jobs,
+            "jobs": [_serialize(job, source_counts[job.id], states.get(job.id)) for job in canonical_jobs],
             "total_results": result.total_results,
             "page": result.page,
         },

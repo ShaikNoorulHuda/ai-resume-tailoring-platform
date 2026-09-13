@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.jobs import _serialize
 from app.core.deps import get_current_user, require_csrf_header
-from app.core.job_dedup import count_sources, resolve_canonical
+from app.core.job_dedup import count_sources, count_sources_batch, resolve_canonical
 from app.core.job_state import clear_state, get_state, list_saved, set_state
 from app.database import get_db
 from app.models.job import Job
@@ -20,7 +20,11 @@ router = APIRouter()
 @router.get("/saved")
 def get_saved_jobs(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     jobs = list_saved(db, current_user.id)
-    return {"data": [_serialize(job, count_sources(db, job.id), "saved") for job in jobs], "error": None}
+    # Batched (one query for the whole list, not one count_sources call per
+    # saved job) -- same fix as jobs.py's search_jobs/export_jobs for the
+    # identical per-job aggregate-query pattern.
+    source_counts = count_sources_batch(db, [job.id for job in jobs])
+    return {"data": [_serialize(job, source_counts[job.id], "saved") for job in jobs], "error": None}
 
 
 @router.get("/{job_id}")
