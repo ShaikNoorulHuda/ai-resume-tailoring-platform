@@ -101,7 +101,15 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     so comparing it directly (without an extra `_provider is None` check)
     is enough: `_provider`/`_provider_config_updated_at` are always
     assigned together below, so the first call's `_provider_config_updated_at
-    is None` already can't equal any real `row.updated_at`."""
+    is None` already can't equal any real `row.updated_at`.
+
+    E2E_FAKE_PROVIDERS (off by default, see app/config.py) short-circuits
+    to app/core/fake_providers.FakeLLMProvider before any of the above --
+    same reasoning as get_job_provider's identical check."""
+    if settings.E2E_FAKE_PROVIDERS:
+        from app.core.fake_providers import FakeLLMProvider
+
+        return FakeLLMProvider()
     row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
 
     global _provider, _provider_config_updated_at

@@ -209,7 +209,16 @@ def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     docs/superpowers/specs/2026-09-10-phase5-provider-config-design.md,
     job-provider config has no schema (§31 lists only enable/disable/test
     for job providers) -- `enabled` is the only knob this function checks,
-    deliberately, not an oversight."""
+    deliberately, not an oversight.
+
+    E2E_FAKE_PROVIDERS (off by default, see app/config.py) short-circuits
+    to app/core/fake_providers.FakeJobProvider before any of the above --
+    real E2E (Playwright, a separate uvicorn process) can't use FastAPI's
+    dependency_overrides the way the pytest suite's own fakes do."""
+    if settings.E2E_FAKE_PROVIDERS:
+        from app.core.fake_providers import FakeJobProvider
+
+        return FakeJobProvider()
     require_enabled(db, "adzuna", "job", "Job search is currently disabled by an administrator")
     global _provider
     if _provider is None:

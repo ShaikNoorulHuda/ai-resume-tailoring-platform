@@ -391,6 +391,21 @@ def test_get_job_provider_returns_provider_when_enabled(monkeypatch, db_session)
     assert provider is not None
 
 
+def test_get_job_provider_returns_fake_when_e2e_fake_providers_enabled(monkeypatch, db_session):
+    import app.core.job_provider as job_provider_module
+    from app.core.fake_providers import FakeJobProvider
+
+    # Patches the `settings` object THIS module actually reads (its own
+    # `from app.config import settings` binding), not app.config.settings
+    # freshly re-imported -- test_config.py's test_jwt_secret_too_short_raises
+    # does importlib.reload(app.config), which replaces app.config.settings
+    # with a new instance that every already-imported module's own binding
+    # (captured at collection time, before any test runs) doesn't follow.
+    monkeypatch.setattr(job_provider_module.settings, "E2E_FAKE_PROVIDERS", True)
+    provider = get_job_provider(db=db_session)
+    assert isinstance(provider, FakeJobProvider)
+
+
 def test_get_job_provider_treats_missing_row_as_enabled(monkeypatch, db_session):
     import app.core.job_provider as job_provider_module
 

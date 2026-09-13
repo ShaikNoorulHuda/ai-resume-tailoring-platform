@@ -128,6 +128,18 @@ def test_get_llm_provider_returns_provider_when_enabled(monkeypatch, db_session)
     assert provider is not None
 
 
+def test_get_llm_provider_returns_fake_when_e2e_fake_providers_enabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+    from app.core.fake_providers import FakeLLMProvider
+
+    # See test_job_provider.py's identical test for why this patches
+    # llm_provider_module.settings rather than a freshly re-imported
+    # app.config.settings.
+    monkeypatch.setattr(llm_provider_module.settings, "E2E_FAKE_PROVIDERS", True)
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, FakeLLMProvider)
+
+
 def test_get_llm_provider_treats_missing_row_as_enabled(monkeypatch, db_session):
     import app.core.llm_provider as llm_provider_module
 

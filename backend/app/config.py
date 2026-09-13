@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL: str = "claude-haiku-4-5-20251001"
     ADZUNA_APP_ID: str | None = None
     ADZUNA_APP_KEY: str | None = None
+    # Off by default, never set outside an explicit E2E run (Playwright's
+    # webServer config sets it only for the backend process it starts) --
+    # swaps get_job_provider/get_llm_provider to app/core/fake_providers.py
+    # so E2E doesn't hit real Adzuna/Anthropic APIs.
+    E2E_FAKE_PROVIDERS: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
