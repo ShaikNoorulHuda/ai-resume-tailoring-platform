@@ -31,13 +31,31 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = "default-src 'none'"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    return response
+
+
+@app.middleware("http")
 async def request_context(request: Request, call_next):
-    # Registered before security_headers below, which Starlette's
-    # middleware stack makes the OUTER layer (last-registered wraps
-    # innermost, so the first-registered middleware is the first to run on
-    # the way in and the last to touch the response on the way out) --
-    # request_id_var must be set before anything downstream (routes,
-    # security_headers, every logger.*() call at any depth) can see it.
+    # Registered AFTER security_headers above -- Starlette's
+    # add_middleware() inserts each new middleware at index 0, so the
+    # LAST-registered middleware ends up OUTERMOST (first to run on the
+    # way in, last to touch the response on the way out), not the first-
+    # registered one. Registering this one last, deliberately, is what
+    # makes request_id_var set (and reset, in `finally` below) around
+    # security_headers too, not just around routing -- so request_id_var
+    # is visible to literally everything downstream, including a future
+    # logger.*() call added inside security_headers itself, not only
+    # route handlers (which a request_context registered *first* would
+    # still correctly wrap either way, since it wraps routing regardless
+    # of where security_headers sits relative to it).
     incoming_id = request.headers.get("X-Request-ID")
     request_id = incoming_id or str(uuid.uuid4())
     token = request_id_var.set(request_id)
@@ -76,18 +94,6 @@ async def request_context(request: Request, call_next):
         return response
     finally:
         request_id_var.reset(token)
-
-
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
-    response.headers["Content-Security-Policy"] = "default-src 'none'"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-    return response
 
 
 @app.exception_handler(HTTPException)

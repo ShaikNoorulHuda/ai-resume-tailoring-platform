@@ -127,6 +127,23 @@ def test_job_descriptions_router_is_mounted(real_app_client):
     assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated
 
 
+def test_request_context_middleware_is_outermost():
+    # Starlette's add_middleware() inserts each new middleware at index 0,
+    # so app.user_middleware[0] is the LAST-registered one -- which is the
+    # OUTERMOST layer (first to run on the way in, last on the way out).
+    # request_context must be outermost so request_id_var is set around
+    # security_headers too, not just around routing -- confirmed via a
+    # real reproduction (a minimal 2-middleware Starlette app) during the
+    # code review that caught this: registering request_context BEFORE
+    # security_headers (the bug this test guards against) makes it the
+    # INNER one instead, the opposite of the comment's claimed invariant.
+    from app.main import app
+
+    dispatch_names = [m.kwargs["dispatch"].__name__ for m in app.user_middleware if "dispatch" in m.kwargs]
+    assert dispatch_names[0] == "request_context"
+    assert "security_headers" in dispatch_names[1:]
+
+
 def test_jobs_search_route_is_registered_before_job_states_catchall():
     from app.main import app
 

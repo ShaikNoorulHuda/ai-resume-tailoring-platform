@@ -59,3 +59,33 @@ def test_request_id_filter_stamps_none_when_unset():
     record = _make_record()
     RequestIdFilter().filter(record)
     assert record.request_id is None
+
+
+def test_non_serializable_extra_field_degrades_instead_of_dropping_the_line():
+    # Before the default=str fix, this raised TypeError out of format()
+    # itself -- StreamHandler.emit() would catch it and print an internal
+    # Python traceback to stderr instead of a JSON line, silently losing
+    # the log line from the structured stream with no trace of it there.
+    class Unserializable:
+        def __str__(self):
+            return "unserializable-repr"
+
+    formatter = JsonFormatter()
+    record = _make_record("failed with weird payload")
+    record.weird = Unserializable()
+    RequestIdFilter().filter(record)
+
+    payload = json.loads(formatter.format(record))  # must not raise
+    assert payload["weird"] == "unserializable-repr"
+
+
+def test_extra_field_cannot_overwrite_a_reserved_payload_key():
+    formatter = JsonFormatter()
+    record = _make_record("spoofed?")
+    record.level = "DEBUG-SPOOFED"
+    record.logger = "spoofed-logger"
+    RequestIdFilter().filter(record)
+
+    payload = json.loads(formatter.format(record))
+    assert payload["level"] == "INFO"  # the record's real level, not the spoofed extra
+    assert payload["logger"] == "app.test"  # the record's real logger name
