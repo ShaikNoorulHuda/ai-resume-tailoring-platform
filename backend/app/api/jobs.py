@@ -3,6 +3,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_csrf_header
@@ -263,13 +264,19 @@ async def export_jobs(
     # put_job_state/delete_job_state), so exporting a duplicate's id
     # exports the canonical (fully-populated) row instead of the
     # duplicate stub, and a repeated id in the request produces one row.
+    found_by_id: dict[str, Job] = {}
+    if payload.job_ids:
+        rows = db.execute(select(Job).where(Job.id.in_(set(payload.job_ids)))).scalars().all()
+        found_by_id = {row.id: row for row in rows}
+    resolved_by_job_id = resolve_canonical_batch(db, list(found_by_id.values()))
+
     jobs: list[Job] = []
     seen_ids: set[str] = set()
     for job_id in payload.job_ids:
-        job = db.get(Job, job_id)
+        job = found_by_id.get(job_id)
         if job is None:
             continue
-        canonical = resolve_canonical(db, job)
+        canonical = resolved_by_job_id[job.id]
         if canonical.id not in seen_ids:
             seen_ids.add(canonical.id)
             jobs.append(canonical)

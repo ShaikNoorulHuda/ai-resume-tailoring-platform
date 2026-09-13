@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from sqlalchemy import event
 
 from app.api.jobs import router as jobs_router
 from app.core.security import create_access_token
@@ -233,6 +234,47 @@ def test_export_rejects_too_many_job_ids(app_client):
         "/api/jobs/export", json={"job_ids": [str(uuid.uuid4()) for _ in range(201)]}, headers=CSRF_HEADERS
     )
     assert resp.status_code == 422
+
+
+def _export_query_count(app_client, run_id, n_ids, include_missing_id=False):
+    client, user, db_session = app_client
+    jobs = [_job(source="adzuna", external_id=f"{run_id}-{i}") for i in range(n_ids)]
+    db_session.add_all(jobs)
+    db_session.commit()
+    job_ids = [j.id for j in jobs]
+    if include_missing_id:
+        job_ids.append(str(uuid.uuid4()))
+
+    queries = []
+
+    def _before_cursor_execute(*args, **kwargs):
+        queries.append(1)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        resp = client.post("/api/jobs/export", json={"job_ids": job_ids}, headers=CSRF_HEADERS)
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+    assert resp.status_code == 200
+    wb = load_workbook(BytesIO(resp.content))
+    assert wb["Matched Jobs"].max_row == 1 + n_ids  # header + one row per real job, missing id skipped
+    return len(queries)
+
+
+def test_export_query_count_does_not_scale_with_job_id_count(app_client):
+    # Before batching this was one db.get + one resolve_canonical (up to
+    # one more db.get) per requested id -- up to 2 extra queries per id.
+    # Batched, the id-resolution cost is two fixed queries (one IN-clause
+    # fetch, one IN-clause resolve) regardless of how many ids are
+    # requested, so going from 2 to 10 ids (8 extra, one of which is a
+    # nonexistent id skipped either way) must add 0 queries to that part
+    # -- the only per-id cost left is build_export_workbook writing one
+    # extra spreadsheet row, which isn't a DB query.
+    small = _export_query_count(app_client, "small", n_ids=2, include_missing_id=True)
+    large = _export_query_count(app_client, "large", n_ids=10, include_missing_id=True)
+    assert small == large
 
 
 def test_export_records_a_job_export_event(app_client):
