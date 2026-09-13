@@ -11,8 +11,10 @@ function formatSalary(job: JobSummary): string | null {
   const currency = job.currency ?? "";
   const min = job.salary_min != null ? Math.round(job.salary_min).toLocaleString() : null;
   const max = job.salary_max != null ? Math.round(job.salary_max).toLocaleString() : null;
-  if (min && max) return `${currency}${min} – ${currency}${max}`;
-  return `${currency}${min ?? max}`;
+  // currency is a 3-letter ISO code (GBP/USD/EUR/...), not a symbol --
+  // needs a space to read as "GBP 60,000" rather than "GBP60,000".
+  if (min && max) return `${currency} ${min} – ${currency} ${max}`;
+  return `${currency} ${min ?? max}`;
 }
 
 export function JobCard({ job, onStateChange }: { job: JobSummary; onStateChange?: (state: JobState) => void }) {

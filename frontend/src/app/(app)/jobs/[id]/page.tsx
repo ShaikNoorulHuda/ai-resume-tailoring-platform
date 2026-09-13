@@ -20,7 +20,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
   const job = body.data;
   const salary =
     job.salary_min != null || job.salary_max != null
-      ? `${job.currency ?? ""}${job.salary_min?.toLocaleString() ?? "?"} – ${job.currency ?? ""}${job.salary_max?.toLocaleString() ?? "?"}`
+      ? `${job.currency ?? ""} ${job.salary_min?.toLocaleString() ?? "?"} – ${job.currency ?? ""} ${job.salary_max?.toLocaleString() ?? "?"}`
       : null;
 
   return (
