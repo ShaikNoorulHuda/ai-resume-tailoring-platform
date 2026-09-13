@@ -2,9 +2,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 import uuid
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String
+from sqlalchemy import ForeignKey, Integer, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.db_types import UTCDateTime
 from app.core.timeutil import utcnow
 from app.database import Base
 
@@ -38,6 +39,6 @@ class UserProfile(Base):
     salary_currency: Mapped[str | None] = mapped_column(String(10), nullable=True)
     job_types: Mapped[list | None] = mapped_column(JSON, nullable=True)
     work_authorization: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="profile")

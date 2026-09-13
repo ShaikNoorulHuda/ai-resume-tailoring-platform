@@ -1,9 +1,10 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, JSON, String
+from sqlalchemy import Boolean, ForeignKey, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.db_types import UTCDateTime
 from app.core.timeutil import utcnow
 from app.database import Base
 
@@ -25,4 +26,4 @@ class UsageEvent(Base):
     provider: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "anthropic" | "adzuna"
     success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

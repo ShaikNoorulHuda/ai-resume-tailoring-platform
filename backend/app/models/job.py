@@ -1,9 +1,10 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.db_types import UTCDateTime
 from app.core.timeutil import utcnow
 from app.database import Base
 
@@ -31,12 +32,12 @@ class Job(Base):
     requirements: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     skills: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     url: Mapped[str] = mapped_column(String(2000), nullable=False)
-    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     remote_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     experience_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
     duplicate_of_job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=True, index=True)
     analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -2,9 +2,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 import uuid
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.db_types import UTCDateTime
 from app.core.timeutil import utcnow
 from app.database import Base
 
@@ -26,6 +27,6 @@ class ResumeVersion(Base):
     ats_score: Mapped[dict] = mapped_column(JSON, nullable=False)
     match_result: Mapped[dict] = mapped_column(JSON, nullable=False)
     pdf_storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
     job_description: Mapped["JobDescription"] = relationship(back_populates="resume_versions")

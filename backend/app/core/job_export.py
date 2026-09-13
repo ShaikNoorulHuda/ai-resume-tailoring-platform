@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime
 from io import BytesIO
 from statistics import mean, median
 
@@ -16,6 +17,17 @@ _TOP_COMPANIES_COUNT = 5
 _MAX_COLUMN_WIDTH = 60
 _MAX_CELL_LENGTH = 32767  # XLSX per-cell character limit
 _TRUNCATION_MARKER = " …[truncated]"
+
+
+def _excel_naive(value):
+    """openpyxl rejects a tz-aware datetime cell ("Excel does not support
+    timezones in datetimes") -- every datetime this app produces is UTC
+    (app/core/db_types.UTCDateTime, app/core/timeutil.utcnow), so stripping
+    tzinfo here doesn't change the represented instant, only drops the
+    offset Excel has nowhere to store anyway."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.replace(tzinfo=None)
+    return value
 
 
 def _clean_cell_value(value):
@@ -88,7 +100,7 @@ def _job_row(job: Job, match_result: dict | None) -> list:
         _clean_cell_value(v)
         for v in [
             job.title, job.company, job.location, job.salary_min, job.salary_max, job.currency,
-            job.employment_type, job.remote_type, job.experience_level, job.posted_at, job.source,
+            job.employment_type, job.remote_type, job.experience_level, _excel_naive(job.posted_at), job.source,
             job.url,
             match_result["overall_score"] if match_result else None,
             categories.get("skills"), categories.get("experience"), categories.get("education"),
@@ -97,7 +109,7 @@ def _job_row(job: Job, match_result: dict | None) -> list:
             _requirement_texts(match_result, ("missing",)),
             job.description,
             "; ".join(job.requirements),
-            job.last_seen_at,
+            _excel_naive(job.last_seen_at),
         ]
     ]
 
@@ -188,10 +200,7 @@ def _write_summary_sheet(ws: Worksheet, jobs: list[Job], match_results: dict[str
         ),
         ("Salary Min", min(salary_mins) if salary_mins else "N/A"),
         ("Salary Max", max(salary_maxs) if salary_maxs else "N/A"),
-        # openpyxl can't write a tz-aware datetime cell ("Excel does not
-        # support timezones in datetimes") -- utcnow() returns one, so
-        # strip tzinfo the same way a naive UTC timestamp would read.
-        ("Export Generated At", utcnow().replace(tzinfo=None)),
+        ("Export Generated At", _excel_naive(utcnow())),
     ]
     for metric, value in rows:
         ws.append([metric, _clean_cell_value(value)])

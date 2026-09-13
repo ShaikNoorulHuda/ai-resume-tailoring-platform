@@ -26,6 +26,24 @@ def test_create_user_and_profile(db_session):
     assert fetched.profile.skills == {"programming": ["Python"]}
 
 
+def test_created_at_is_timezone_aware_and_isoformat_has_utc_offset(db_session):
+    """Phase 6 Spec 3's actual end-to-end fix, not just UTCDateTime's own
+    round-trip contract (test_db_types.py) -- this is the real
+    frontend-visible symptom: every model's .isoformat() previously
+    produced a string with no +00:00/Z suffix, which JS Date parsers read
+    as local time. Any one model exercises the same UTCDateTime type."""
+    user = User(
+        id=str(uuid.uuid4()), email="tz@example.com", password_hash="hashed",
+        full_name="TZ Test", role=UserRole.USER,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    assert user.created_at.tzinfo is not None
+    assert user.created_at.isoformat().endswith("+00:00")
+
+
 def test_usage_event_model_round_trips(db_session):
     from app.models.usage_event import UsageEvent
 

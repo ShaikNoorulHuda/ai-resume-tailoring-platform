@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 
 from openpyxl import load_workbook
@@ -100,6 +100,29 @@ def test_date_columns_are_real_dates_not_strings():
     last_seen_cell = ws.cell(row=2, column=22)
     assert isinstance(posted_cell.value, datetime)
     assert isinstance(last_seen_cell.value, datetime)
+
+
+def test_tz_aware_dates_do_not_crash_openpyxl():
+    # Phase 6 Spec 3 made every model datetime tz-aware on read (see
+    # app/core/db_types.UTCDateTime); openpyxl hard-rejects a tz-aware
+    # datetime cell ("Excel does not support timezones in datetimes"), so
+    # a job read from the DB (posted_at/last_seen_at now tz-aware) would
+    # crash this export without _excel_naive stripping tzinfo first.
+    content = build_export_workbook(
+        [_job(
+            posted_at=datetime(2026, 9, 1, tzinfo=timezone.utc),
+            last_seen_at=datetime(2026, 9, 5, tzinfo=timezone.utc),
+        )],
+        {"job-1": None}, None,
+    )
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    posted_cell = ws.cell(row=2, column=10)
+    last_seen_cell = ws.cell(row=2, column=22)
+    assert isinstance(posted_cell.value, datetime)
+    assert posted_cell.value.tzinfo is None
+    assert isinstance(last_seen_cell.value, datetime)
+    assert last_seen_cell.value.tzinfo is None
 
 
 def test_search_criteria_sheet_omits_empty_fields_and_labels_correctly():

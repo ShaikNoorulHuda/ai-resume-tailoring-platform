@@ -3,9 +3,10 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Enum, String
+from sqlalchemy import Boolean, Enum, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.db_types import UTCDateTime
 from app.core.timeutil import utcnow
 from app.database import Base
 
@@ -31,9 +32,9 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.USER, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped["datetime"] = mapped_column(DateTime, default=utcnow, index=True)
-    updated_at: Mapped["datetime"] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-    last_login_at: Mapped["datetime | None"] = mapped_column(DateTime, nullable=True, index=True)
+    created_at: Mapped["datetime"] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    updated_at: Mapped["datetime"] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    last_login_at: Mapped["datetime | None"] = mapped_column(UTCDateTime, nullable=True, index=True)
 
     profile: Mapped["UserProfile"] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
