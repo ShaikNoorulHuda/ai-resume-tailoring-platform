@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# playwright e2e (backend/e2e.db is covered by the root .gitignore's *.db)
+/playwright-report/
+/test-results/
+/e2e/.auth/
+/blob-report/

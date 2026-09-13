@@ -1,0 +1,17 @@
+Jane Doe
+jane.doe@example.com | +44 7700 900000 | London, UK
+
+SUMMARY
+Backend engineer with experience building Python web services.
+
+EXPERIENCE
+Backend Engineer, Acme Corp
+2022 - Present
+Built and maintained REST APIs using Python and FastAPI. Worked with SQL databases and wrote automated tests.
+
+EDUCATION
+BSc Computer Science, University of Example
+2018 - 2022
+
+SKILLS
+Python, FastAPI, SQL, Git, Docker
