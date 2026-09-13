@@ -25,7 +25,7 @@ class Resume(Base):
     raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     structured_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     field_provenance: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="resume")

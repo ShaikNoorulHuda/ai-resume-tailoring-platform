@@ -38,5 +38,5 @@ class Job(Base):
     analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

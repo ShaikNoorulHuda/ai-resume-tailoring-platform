@@ -31,9 +31,9 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.USER, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped["datetime"] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped["datetime"] = mapped_column(DateTime, default=utcnow, index=True)
     updated_at: Mapped["datetime"] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-    last_login_at: Mapped["datetime | None"] = mapped_column(DateTime, nullable=True)
+    last_login_at: Mapped["datetime | None"] = mapped_column(DateTime, nullable=True, index=True)
 
     profile: Mapped["UserProfile"] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"

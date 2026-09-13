@@ -26,6 +26,6 @@ class ResumeVersion(Base):
     ats_score: Mapped[dict] = mapped_column(JSON, nullable=False)
     match_result: Mapped[dict] = mapped_column(JSON, nullable=False)
     pdf_storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
     job_description: Mapped["JobDescription"] = relationship(back_populates="resume_versions")
