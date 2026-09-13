@@ -78,6 +78,18 @@ def test_reset_password_at_max_length_accepted(client):
     assert resp.status_code == 200
 
 
+def test_reset_password_token_too_long_rejected(client):
+    resp = client.post("/api/auth/reset-password", json={"token": "a" * 257, "new_password": "newpassword1"})
+    assert resp.status_code == 422
+
+
+def test_reset_password_token_at_max_length_rejected_not_found(client):
+    # 256 chars passes the schema bound; no matching token exists, so this
+    # exercises the existing invalid-token path (400), not the new 422 bound.
+    resp = client.post("/api/auth/reset-password", json={"token": "a" * 256, "new_password": "newpassword1"})
+    assert resp.status_code == 400
+
+
 def test_reset_password_rate_limited_after_five_attempts(client):
     payload = {"token": "not-a-real-token", "new_password": "newpassword1"}
     for _ in range(5):

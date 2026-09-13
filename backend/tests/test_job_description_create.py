@@ -94,6 +94,23 @@ def test_create_rejects_oversized_url(client):
     assert resp.status_code == 422
 
 
+def test_create_rejects_oversized_title(client):
+    test_client, user = client
+    resp = test_client.post(
+        "/api/job-descriptions", json={"title": "x" * 256, "text": "Build things."}, headers=CSRF
+    )
+    assert resp.status_code == 422
+
+
+def test_create_accepts_title_at_max_length(client):
+    test_client, user = client
+    resp = test_client.post(
+        "/api/job-descriptions", json={"title": "x" * 255, "text": "Build things."}, headers=CSRF
+    )
+    assert resp.status_code == 201
+    assert resp.json()["data"]["title"] == "x" * 255
+
+
 def test_create_rejects_neither_text_nor_url(client):
     test_client, user = client
     resp = test_client.post("/api/job-descriptions", json={}, headers=CSRF)

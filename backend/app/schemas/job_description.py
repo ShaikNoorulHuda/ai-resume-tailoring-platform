@@ -2,7 +2,10 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class JobDescriptionCreate(BaseModel):
-    title: str | None = None
+    # max_length matches app/api/job_descriptions.py's title.strip()[:255]
+    # truncation point -- rejects oversized input instead of silently
+    # truncating, consistent with text/url below.
+    title: str | None = Field(default=None, max_length=255)
     # max_length mirrors app/api/job_descriptions.py's MAX_RAW_TEXT_LENGTH
     # (50_000) -- kept as a literal, not an import, to avoid the schema
     # module depending on the API module; the route's own check still

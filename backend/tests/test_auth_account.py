@@ -79,6 +79,26 @@ def test_change_password_at_max_length_accepted(client):
     assert resp.status_code == 200
 
 
+def test_change_password_current_password_too_long_rejected(client):
+    _register(client, email="changecurrentlong@example.com")
+    resp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "a" * 129, "new_password": "newpassword1"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+
+
+def test_change_password_current_password_at_max_length_accepted(client):
+    _register(client, email="changecurrentmax@example.com", password="a" * 128)
+    resp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "a" * 128, "new_password": "newpassword1"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200
+
+
 def test_change_password_revokes_refresh_token_and_clears_cookies(client):
     _register(client, email="revoke-on-change@example.com")
     resp = client.post(
