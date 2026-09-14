@@ -24,14 +24,14 @@ class FakeJobProvider(JobProvider):
                 employment_type="full_time_permanent",
                 description="Build and maintain backend services in Python and FastAPI.",
                 requirements=["3+ years Python"], skills=["Python", "FastAPI", "SQL"],
-                url="https://example.com/e2e-job-1",
+                url="https://example.com/e2e-job-1", remote_type="on_site",
             ),
             NormalizedJob(
                 external_id="e2e-2", source="adzuna", title="Data Scientist", company="Globex", location="Remote",
                 salary_min=55000, salary_max=75000, currency="GBP", employment_type="full_time_permanent",
                 description="Analyze data and build ML models.",
                 requirements=["Python", "pandas"], skills=["Python", "Machine Learning"],
-                url="https://example.com/e2e-job-2",
+                url="https://example.com/e2e-job-2", remote_type="remote",
             ),
         ]
         return JobSearchResult(jobs=jobs, total_results=len(jobs), page=params.page)

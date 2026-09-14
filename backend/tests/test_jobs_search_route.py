@@ -346,6 +346,71 @@ def test_search_calls_rollback_when_commit_fails_during_tracking(app_client, mon
     assert len(rollback_calls) == 1  # the except block actually called db.rollback()
 
 
+def test_search_rejects_unsupported_remote_type(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"remote_types": "from_the_moon"})
+    assert resp.status_code == 400
+    assert fake_provider.received_params is None
+
+
+def test_search_rejects_unsupported_experience_level(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"experience_levels": "wizard"})
+    assert resp.status_code == 400
+    assert fake_provider.received_params is None
+
+
+def test_search_accepts_valid_remote_type_and_experience_level(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    fake_provider.result = JobSearchResult(
+        jobs=[_normalized(external_id="1", title="Senior Engineer")], total_results=1, page=1
+    )
+    resp = client.get(
+        "/api/jobs/search", params={"remote_types": "remote", "experience_levels": "senior"}
+    )
+    assert resp.status_code == 200
+    assert fake_provider.received_params.remote_types == ["remote"]
+    assert fake_provider.received_params.experience_levels == ["senior"]
+
+
+def test_search_passes_companies_skills_industries_through(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(
+        "/api/jobs/search",
+        params=[
+            ("location", "London"),
+            ("companies", "Acme"),
+            ("skills", "Python"),
+            ("industries", "Fintech"),
+        ],
+    )
+    assert resp.status_code == 200
+    # A locally-filtered search fans out through app/core/job_search.py --
+    # received_params is the (location, page, results_per_page)-adjusted
+    # copy that module actually called the provider with, not the route's
+    # original params object; every other field passes through untouched.
+    params = fake_provider.received_params
+    assert params.location == "London"
+    assert params.companies == ["Acme"]
+    assert params.skills == ["Python"]
+    assert params.industries == ["Fintech"]
+
+
+def test_search_accepts_an_additional_location_via_locations_param(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"locations": "Manchester"})
+    assert resp.status_code == 200
+    # No `location` and no provider-blind filter set -- exactly one
+    # effective location, so this takes job_search.py's fast path straight
+    # through to the provider with `locations` carried on the params object.
+    assert fake_provider.received_params.locations == ["Manchester"]
+
+
 def test_successful_search_records_location_in_meta(app_client):
     client, user, fake_provider, db_session = app_client
     client.cookies.set("access_token", create_access_token(user.id))

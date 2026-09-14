@@ -74,16 +74,17 @@ _DATE_COLUMNS = {"Posted Date", "Last Seen Date"}
 _SEARCH_CRITERIA_LABELS = {
     "keywords": "Keywords",
     "location": "Location",
+    "locations": "Additional Locations",
     "country": "Country",
     "salary_min": "Min Salary",
     "salary_max": "Max Salary",
     "job_type": "Job Type",
     "posted_within_days": "Posted Within (days)",
-    # Client-side-only filter (JobDashboardResults' remote-type toggle) --
-    # not part of JobFilterState, but threaded into search_criteria by the
-    # frontend at export time so the sheet reflects the filter actually
-    # applied to the exported rows.
-    "remote_type": "Remote Type",
+    "remote_types": "Remote Type",
+    "experience_levels": "Experience Level",
+    "companies": "Company",
+    "skills": "Skills",
+    "industries": "Industry",
 }
 
 

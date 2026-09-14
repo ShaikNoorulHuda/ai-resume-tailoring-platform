@@ -12,6 +12,8 @@ from app.core.job_dedup import count_sources_batch, resolve_canonical, resolve_c
 from app.core.job_export import build_export_workbook
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
+from app.core import job_search
+from app.core.job_search import VALID_EXPERIENCE_LEVELS, VALID_REMOTE_TYPES
 from app.core.job_state import hidden_job_ids, state_for_jobs
 from app.core.job_upsert import upsert_jobs
 from app.core.llm_provider import LLMProvider, get_llm_provider
@@ -62,11 +64,17 @@ async def search_jobs(
     request: Request,
     keywords: str | None = Query(default=None, max_length=200),
     location: str | None = Query(default=None, max_length=200),
+    locations: list[str] | None = Query(None),
     country: str = "gb",
     salary_min: int | None = None,
     salary_max: int | None = None,
     job_type: list[str] | None = Query(None),
     posted_within_days: int | None = None,
+    remote_types: list[str] | None = Query(None),
+    experience_levels: list[str] | None = Query(None),
+    companies: list[str] | None = Query(None),
+    skills: list[str] | None = Query(None),
+    industries: list[str] | None = Query(None),
     page: int = 1,
     results_per_page: int = Query(20, ge=1, le=50),
     current_user: User = Depends(get_current_user),
@@ -75,21 +83,33 @@ async def search_jobs(
 ):
     if country not in SUPPORTED_COUNTRIES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported country: {country}")
+    if remote_types and not set(remote_types) <= VALID_REMOTE_TYPES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported remote_types: {remote_types}")
+    if experience_levels and not set(experience_levels) <= VALID_EXPERIENCE_LEVELS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported experience_levels: {experience_levels}"
+        )
 
     params = JobSearchParams(
         keywords=keywords,
         location=location,
+        locations=locations,
         country=country,
         salary_min=salary_min,
         salary_max=salary_max,
         job_type=job_type,
         posted_within_days=posted_within_days,
+        remote_types=remote_types,
+        experience_levels=experience_levels,
+        companies=companies,
+        skills=skills,
+        industries=industries,
         page=page,
         results_per_page=results_per_page,
     )
 
     try:
-        result = await provider.search(params)
+        result = await job_search.search(provider, params)
     except JobProviderError as exc:
         try:
             record_event(

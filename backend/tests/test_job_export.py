@@ -159,11 +159,11 @@ def test_search_criteria_sheet_stringifies_list_of_dicts_instead_of_crashing():
 
 
 def test_search_criteria_sheet_includes_remote_type_label():
-    """remote_type is client-side-only state (JobDashboardResults' toggle),
-    not part of JobFilterState, but the frontend threads it into
-    search_criteria at export time so the applied filter is visible."""
+    """remote_types is now a real backend-search filter (JobFilterState /
+    JobSearchParams), not client-side-only state -- the frontend passes it
+    straight through into search_criteria at export time."""
     content = build_export_workbook(
-        [_job()], {"job-1": None}, {"keywords": "Data Scientist", "remote_type": "remote"},
+        [_job()], {"job-1": None}, {"keywords": "Data Scientist", "remote_types": ["remote"]},
     )
     wb = load_workbook(BytesIO(content))
     ws = wb["Search Criteria"]

@@ -16,19 +16,21 @@ const TABS = [
 export function AdminNav() {
   const pathname = usePathname();
   return (
-    <nav className="mb-8 flex gap-1 border-b border-border/60">
-      {TABS.map((tab) => (
-        <Link
-          key={tab.href}
-          href={tab.href}
-          className={cn(
-            "border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground",
-            pathname === tab.href && "border-primary font-medium text-foreground"
-          )}
-        >
-          {tab.label}
-        </Link>
-      ))}
+    <nav className="mb-8 overflow-x-auto border-b border-border/60">
+      <div className="flex w-max gap-1">
+        {TABS.map((tab) => (
+          <Link
+            key={tab.href}
+            href={tab.href}
+            className={cn(
+              "shrink-0 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
+              pathname === tab.href && "border-primary font-medium text-foreground"
+            )}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </div>
     </nav>
   );
 }

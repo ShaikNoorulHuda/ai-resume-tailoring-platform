@@ -9,18 +9,14 @@ import type { JobFilterState } from "@/lib/jobFilters";
  * Shared export trigger for both /jobs and /jobs/saved. `searchCriteria`
  * is omitted (not sent as null) when the caller has no active search —
  * the /jobs/saved page never passes it, so the backend never adds a
- * Search Criteria sheet for that export. `remote_type` is an optional
- * extra field on top of `JobFilterState` — it's client-side-only state
- * (JobDashboardResults' remote-type toggle isn't part of JobFilterState),
- * threaded in by the caller so the exported sheet reflects the filter
- * that actually produced the visible rows.
+ * Search Criteria sheet for that export.
  */
 export function ExportButton({
   jobIds,
   searchCriteria,
 }: {
   jobIds: string[];
-  searchCriteria?: JobFilterState & { remote_type?: string };
+  searchCriteria?: JobFilterState;
 }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
