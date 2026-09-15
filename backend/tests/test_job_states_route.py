@@ -218,6 +218,35 @@ def test_job_detail_route_requires_authentication(app_client):
     assert resp.status_code == 401
 
 
+def test_get_job_detail_404s_on_another_users_private_imported_job(app_client):
+    client, user, db_session = app_client
+    other_job = _job(
+        source="external:someone-else", external_id="x2", title="Secret Role",
+        imported_by_user_id=str(uuid.uuid4()),
+    )
+    db_session.add(other_job)
+    db_session.commit()
+
+    assert client.get(f"/api/jobs/{other_job.id}").status_code == 404
+    assert (
+        client.put(f"/api/jobs/{other_job.id}/state", json={"state": "saved"}, headers=CSRF_HEADERS).status_code
+        == 404
+    )
+    assert client.delete(f"/api/jobs/{other_job.id}/state", headers=CSRF_HEADERS).status_code == 404
+
+
+def test_get_job_detail_succeeds_on_own_imported_job(app_client):
+    client, user, db_session = app_client
+    own_job = _job(
+        source=f"external:{user.id}", external_id="x3", title="My Role", imported_by_user_id=user.id,
+    )
+    db_session.add(own_job)
+    db_session.commit()
+
+    resp = client.get(f"/api/jobs/{own_job.id}")
+    assert resp.status_code == 200
+
+
 def test_put_state_on_duplicates_id_resolves_to_canonical(app_client):
     client, user, db_session = app_client
     canonical = _job(source="adzuna", external_id="1")

@@ -273,6 +273,22 @@ def test_match_uses_stored_profile_preferences(app_client):
     assert resp.json()["data"]["categories"]["location"] == 100
 
 
+def test_match_404s_on_another_users_private_imported_job(app_client):
+    client, db_session, fake_llm = app_client
+    user = User(id=str(uuid.uuid4()), email="i@example.com", password_hash="x", full_name="I", role=UserRole.USER)
+    db_session.add(user)
+    other_job = _job(
+        source="external:someone-else", external_id="x1", title="Secret Role",
+        imported_by_user_id=str(uuid.uuid4()),
+    )
+    db_session.add(other_job)
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get(f"/api/jobs/{other_job.id}/match")
+    assert resp.status_code == 404
+
+
 def test_match_requires_authentication(app_client):
     client, db_session, fake_llm = app_client
     job = _job()

@@ -5,6 +5,7 @@ from app.api.jobs import _serialize
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.job_dedup import count_sources, count_sources_batch, resolve_canonical
 from app.core.job_state import clear_state, get_state, list_saved, set_state
+from app.core.job_visibility import is_visible_to
 from app.database import get_db
 from app.models.job import Job
 from app.models.user import User
@@ -32,6 +33,8 @@ def get_job_detail(job_id: str, current_user: User = Depends(get_current_user), 
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if not is_visible_to(job, current_user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     canonical = resolve_canonical(db, job)
     state = get_state(db, current_user.id, canonical.id)
     return {"data": _serialize(canonical, count_sources(db, canonical.id), state), "error": None}
@@ -47,6 +50,8 @@ def put_job_state(
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if not is_visible_to(job, current_user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     canonical = resolve_canonical(db, job)
     set_state(db, current_user.id, canonical.id, payload.state)
     return {"data": {"state": payload.state}, "error": None}
@@ -56,6 +61,8 @@ def put_job_state(
 def delete_job_state(job_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     job = db.get(Job, job_id)
     if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if not is_visible_to(job, current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     canonical = resolve_canonical(db, job)
     clear_state(db, current_user.id, canonical.id)

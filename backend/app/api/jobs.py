@@ -12,6 +12,7 @@ from app.core.job_dedup import count_sources_batch, resolve_canonical, resolve_c
 from app.core.job_export import build_export_workbook
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
+from app.core.job_visibility import is_visible_to
 from app.core import job_search
 from app.core.job_search import VALID_EXPERIENCE_LEVELS, VALID_REMOTE_TYPES
 from app.core.job_state import hidden_job_ids, state_for_jobs
@@ -215,6 +216,8 @@ async def match_job(
 ):
     job = db.get(Job, job_id)
     if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if not is_visible_to(job, current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     job = resolve_canonical(db, job)
 
