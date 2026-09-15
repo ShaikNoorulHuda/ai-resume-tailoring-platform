@@ -174,12 +174,51 @@ export type JobSummary = {
   first_seen_at: string;
   last_seen_at: string;
   state: JobState;
+  source_type: "native_provider" | "external_excel" | "external_csv" | "manual";
+  original_source_label: string | null;
+  import_batch_id: string | null;
+  application_status: "applied" | "interviewing" | "rejected" | "offer" | null;
+  applied_at: string | null;
+  priority: "Apply First" | "Strong Match" | "Consider" | "Stretch" | "Low Match";
 };
 
 export type JobSearchResponse = {
   jobs: JobSummary[];
   total_results: number;
   page: number;
+};
+
+export type ImportBatch = {
+  id: string;
+  original_filename: string;
+  uploaded_at: string;
+  total_rows: number;
+  valid_rows: number;
+  duplicate_rows: number;
+  missing_description_rows: number;
+  invalid_rows: number;
+  status: "pending" | "analyzing" | "done";
+};
+
+export type ImportPreviewRow = { title: string; company: string; location: string; flag: string | null };
+
+export type ImportPreview = {
+  mapping: Record<string, string | null>;
+  total_rows: number;
+  valid_rows: number;
+  missing_description_rows: number;
+  invalid_rows: number;
+  preview_rows: ImportPreviewRow[];
+};
+
+export type BulkOperation = {
+  id: string;
+  op_type: "analyze" | "tailor";
+  status: "running" | "done";
+  total: number;
+  processed_count: number;
+  failed_count: number;
+  failed_job_ids: string[];
 };
 
 export type AdminUserRow = {
