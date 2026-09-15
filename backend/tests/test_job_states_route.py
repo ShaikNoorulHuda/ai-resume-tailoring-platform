@@ -10,6 +10,7 @@ from app.core.job_state import get_state, set_state
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
+from app.models.job_state import JobState
 from app.models.user import User, UserRole
 
 CSRF_HEADERS = {"X-Requested-With": "career-intel-frontend"}
@@ -278,3 +279,159 @@ def test_delete_state_on_duplicates_id_resolves_to_canonical(app_client):
     assert resp.status_code == 200
 
     assert get_state(db_session, user.id, canonical.id) is None
+
+
+def test_put_application_sets_status_and_stamps_applied_at(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["application_status"] == "applied"
+    assert resp.json()["data"]["applied_at"] is not None
+
+
+def test_put_application_transition_keeps_original_applied_at(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    first = client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    applied_at = first.json()["data"]["applied_at"]
+
+    second = client.put(f"/api/jobs/{job.id}/application", json={"status": "interviewing"}, headers=CSRF_HEADERS)
+    assert second.json()["data"]["application_status"] == "interviewing"
+    assert second.json()["data"]["applied_at"] == applied_at
+
+
+def test_put_application_rejects_unknown_status(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": "ghosted"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 422
+
+
+def test_put_application_null_clears_status(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": None}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["application_status"] is None
+    # applied_at is only ever set going forward, on a fresh transition into
+    # "applied" -- clearing status back to null does not erase the record
+    # of when the user originally applied.
+    assert resp.json()["data"]["applied_at"] is not None
+
+
+def test_put_application_404s_for_unknown_job(app_client):
+    client, user, db_session = app_client
+    resp = client.put(f"/api/jobs/{uuid.uuid4()}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_put_application_without_csrf_header_is_rejected(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"})
+    assert resp.status_code == 403
+
+
+def test_put_application_requires_authentication(app_client):
+    client, user, db_session = app_client
+    client.cookies.clear()
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 401
+
+
+def test_put_application_404s_on_another_users_private_imported_job(app_client):
+    client, user, db_session = app_client
+    other_job = _job(
+        source="external:someone-else", external_id="x4", title="Secret Role",
+        imported_by_user_id=str(uuid.uuid4()),
+    )
+    db_session.add(other_job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{other_job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_put_application_on_duplicates_id_resolves_to_canonical(app_client):
+    client, user, db_session = app_client
+    canonical = _job(source="adzuna", external_id="1")
+    db_session.add(canonical)
+    db_session.commit()
+    duplicate = _job(source="indeed", external_id="1", duplicate_of_job_id=canonical.id)
+    db_session.add(duplicate)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{duplicate.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    assert get_state(db_session, user.id, canonical.id) is None  # save/hide state untouched
+    row = db_session.query(JobState).filter_by(user_id=user.id, job_id=canonical.id).one()
+    assert row.application_status == "applied"
+
+
+def test_put_application_without_prior_save_or_hide_does_not_require_a_state(app_client):
+    """A JobState row can now exist purely for application tracking -- the
+    user never saved or hid this job."""
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    resp = client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    row = db_session.query(JobState).filter_by(user_id=user.id, job_id=job.id).one()
+    assert row.state is None
+    assert row.application_status == "applied"
+
+
+def test_get_job_detail_includes_application_status_after_put_application(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.put(f"/api/jobs/{job.id}/application", json={"status": "interviewing"}, headers=CSRF_HEADERS)
+
+    resp = client.get(f"/api/jobs/{job.id}")
+    body = resp.json()["data"]
+    assert body["application_status"] == "interviewing"
+    assert body["applied_at"] is None  # never transitioned through "applied"
+
+
+def test_get_saved_jobs_includes_application_status(app_client):
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.put(f"/api/jobs/{job.id}/state", json={"state": "saved"}, headers=CSRF_HEADERS)
+    client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+
+    resp = client.get("/api/jobs/saved")
+    body = resp.json()["data"]
+    assert len(body) == 1
+    assert body[0]["state"] == "saved"
+    assert body[0]["application_status"] == "applied"
+    assert body[0]["applied_at"] is not None

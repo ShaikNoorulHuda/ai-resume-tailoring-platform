@@ -1,6 +1,15 @@
 import uuid
 
-from app.core.job_state import clear_state, get_state, hidden_job_ids, list_saved, set_state, state_for_jobs
+from app.core.job_state import (
+    clear_state,
+    get_or_create_state,
+    get_state,
+    get_state_row,
+    hidden_job_ids,
+    list_saved,
+    set_state,
+    state_for_jobs,
+)
 from app.models.job import Job
 from app.models.job_state import JobState
 from app.models.user import User, UserRole
@@ -138,3 +147,81 @@ def test_state_for_jobs_empty_list_returns_empty_dict_without_querying(db_sessio
     db_session.commit()
 
     assert state_for_jobs(db_session, user.id, []) == {}
+
+
+def test_get_state_row_returns_none_when_no_row(db_session):
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+
+    assert get_state_row(db_session, user.id, job.id) is None
+
+
+def test_get_state_row_returns_the_full_row(db_session):
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+    set_state(db_session, user.id, job.id, "saved")
+
+    row = get_state_row(db_session, user.id, job.id)
+    assert row is not None
+    assert row.state == "saved"
+
+
+def test_get_or_create_state_creates_a_neutral_row_when_absent(db_session):
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+
+    row = get_or_create_state(db_session, user.id, job.id)
+    db_session.commit()  # get_or_create_state leaves committing to the caller
+    assert row.state is None
+    assert row.application_status is None
+    assert db_session.query(JobState).count() == 1
+
+
+def test_get_or_create_state_returns_the_existing_row_unchanged(db_session):
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+    set_state(db_session, user.id, job.id, "saved")
+
+    row = get_or_create_state(db_session, user.id, job.id)
+    assert row.state == "saved"
+    assert db_session.query(JobState).count() == 1  # not a second row
+
+
+def test_clear_state_deletes_the_row_when_no_application_status(db_session):
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+
+    set_state(db_session, user.id, job.id, "saved")
+    clear_state(db_session, user.id, job.id)
+    assert db_session.query(JobState).count() == 0
+
+
+def test_clear_state_keeps_the_row_when_application_status_is_set(db_session):
+    """Clearing save/hide must not silently wipe application tracking on
+    the same row -- the row is kept with state=None instead of deleted."""
+    user = _user()
+    job = _job()
+    db_session.add_all([user, job])
+    db_session.commit()
+
+    row = get_or_create_state(db_session, user.id, job.id)
+    row.state = "saved"
+    row.application_status = "applied"
+    db_session.commit()
+
+    clear_state(db_session, user.id, job.id)
+
+    assert get_state(db_session, user.id, job.id) is None
+    row = db_session.query(JobState).filter_by(user_id=user.id, job_id=job.id).one()
+    assert row.state is None
+    assert row.application_status == "applied"

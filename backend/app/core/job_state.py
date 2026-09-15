@@ -9,26 +9,60 @@ def get_state(db: Session, user_id: str, job_id: str) -> str | None:
     return db.scalar(select(JobState.state).where(JobState.user_id == user_id, JobState.job_id == job_id))
 
 
+def get_state_row(db: Session, user_id: str, job_id: str) -> JobState | None:
+    """Same lookup as `get_state`, but returns the full row so a caller can
+    also read `application_status`/`applied_at` -- `get_state` stays
+    string-only for its existing callers/tests."""
+    return db.scalar(select(JobState).where(JobState.user_id == user_id, JobState.job_id == job_id))
+
+
+def _get_or_create_row(db: Session, user_id: str, job_id: str) -> JobState:
+    """Shared upsert-lookup for the unique (user_id, job_id) pair -- both
+    `set_state` and `get_or_create_state` call this instead of duplicating
+    the query. A freshly created row starts with `state=None` (neutral --
+    neither saved nor hidden) since it may exist purely to carry
+    `application_status` for a job the caller never saved/hid."""
+    row = get_state_row(db, user_id, job_id)
+    if row is None:
+        row = JobState(user_id=user_id, job_id=job_id, state=None)
+        db.add(row)
+    return row
+
+
 def set_state(db: Session, user_id: str, job_id: str, state: str) -> JobState:
     """Upserts on the unique (user_id, job_id) pair — save and hide are
     mutually exclusive, so setting one while the other is stored overwrites
     the existing row's `state` rather than adding a second row."""
-    existing = db.scalar(select(JobState).where(JobState.user_id == user_id, JobState.job_id == job_id))
-    if existing is not None:
-        existing.state = state
-    else:
-        existing = JobState(user_id=user_id, job_id=job_id, state=state)
-        db.add(existing)
+    row = _get_or_create_row(db, user_id, job_id)
+    row.state = state
     db.commit()
-    db.refresh(existing)
-    return existing
+    db.refresh(row)
+    return row
+
+
+def get_or_create_state(db: Session, user_id: str, job_id: str) -> JobState:
+    """Returns the (user_id, job_id) JobState row, creating a neutral one
+    (`state=None`) if none exists yet. Used by the application-tracking
+    route so applying to a job that was never saved/hidden still has a row
+    to store `application_status`/`applied_at` on -- caller is responsible
+    for committing after making further changes to the returned row."""
+    return _get_or_create_row(db, user_id, job_id)
 
 
 def clear_state(db: Session, user_id: str, job_id: str) -> None:
-    existing = db.scalar(select(JobState).where(JobState.user_id == user_id, JobState.job_id == job_id))
-    if existing is not None:
+    """Clears the save/hide decision. If the row also carries an
+    application_status (the job was applied to, independently of being
+    saved/hidden), the row is kept with `state` nulled out rather than
+    deleted outright -- otherwise clearing "saved" would silently wipe the
+    user's application tracking for that job too."""
+    existing = get_state_row(db, user_id, job_id)
+    if existing is None:
+        return
+    if existing.application_status is not None:
+        existing.state = None
+    else:
         db.delete(existing)
-        db.commit()
+    db.commit()
 
 
 def list_saved(db: Session, user_id: str) -> list[Job]:
@@ -57,3 +91,13 @@ def state_for_jobs(db: Session, user_id: str, job_ids: list[str]) -> dict[str, s
         select(JobState.job_id, JobState.state).where(JobState.user_id == user_id, JobState.job_id.in_(job_ids))
     ).all()
     return {job_id: state for job_id, state in rows}
+
+
+def state_rows_for_jobs(db: Session, user_id: str, job_ids: list[str]) -> dict[str, JobState]:
+    """Same batching rationale as `state_for_jobs`, but returns the full
+    rows so a caller (`_serialize`) can also read
+    `application_status`/`applied_at`, not just `state`."""
+    if not job_ids:
+        return {}
+    rows = db.scalars(select(JobState).where(JobState.user_id == user_id, JobState.job_id.in_(job_ids))).all()
+    return {row.job_id: row for row in rows}

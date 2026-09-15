@@ -6,6 +6,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.application_priority import priority_for_score
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.job_dedup import count_sources_batch, resolve_canonical, resolve_canonical_batch
@@ -15,7 +16,7 @@ from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNT
 from app.core.job_visibility import is_visible_to, visible_to_user_clause
 from app.core import job_search
 from app.core.job_search import VALID_EXPERIENCE_LEVELS, VALID_REMOTE_TYPES
-from app.core.job_state import hidden_job_ids, state_for_jobs
+from app.core.job_state import hidden_job_ids, state_rows_for_jobs
 from app.core.job_upsert import upsert_jobs
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.rate_limit import limiter
@@ -23,6 +24,7 @@ from app.core.timeutil import utcnow
 from app.core.usage_tracking import record_event
 from app.database import get_db
 from app.models.job import Job
+from app.models.job_state import JobState
 from app.models.profile import UserProfile
 from app.models.user import User
 from app.schemas.job import JobSearchParams
@@ -33,7 +35,16 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _serialize(job: Job, source_count: int, state: str | None = None) -> dict:
+def _serialize(
+    job: Job, source_count: int, job_state: JobState | None = None, overall_score: int | None = None
+) -> dict:
+    """`job_state` is the caller's full JobState row (or None if it never
+    decided/applied) -- not just the bare `state` string -- so this can also
+    surface application tracking. `overall_score` is an optional, already-
+    computed compute_job_match score (0-100); when a caller has one on hand,
+    passing it derives `priority` via the same deterministic bands used by
+    application_priority.priority_for_score. No score is ever computed here
+    -- callers with nothing to pass simply get `priority: None`."""
     return {
         "id": job.id,
         "source": job.source,
@@ -55,7 +66,13 @@ def _serialize(job: Job, source_count: int, state: str | None = None) -> dict:
         "source_count": source_count,
         "first_seen_at": job.first_seen_at.isoformat(),
         "last_seen_at": job.last_seen_at.isoformat(),
-        "state": state,
+        "state": job_state.state if job_state else None,
+        "application_status": job_state.application_status if job_state else None,
+        "applied_at": job_state.applied_at.isoformat() if job_state and job_state.applied_at else None,
+        "priority": priority_for_score(overall_score) if overall_score is not None else None,
+        "source_type": job.source_type,
+        "original_source_label": job.original_source_label,
+        "import_batch_id": job.import_batch_id,
     }
 
 
@@ -168,12 +185,12 @@ async def search_jobs(
             seen_ids.add(canonical.id)
             canonical_jobs.append(canonical)
 
-    states = state_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
+    state_rows = state_rows_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
     source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
 
     return {
         "data": {
-            "jobs": [_serialize(job, source_counts[job.id], states.get(job.id)) for job in canonical_jobs],
+            "jobs": [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in canonical_jobs],
             "total_results": result.total_results,
             "page": result.page,
         },
