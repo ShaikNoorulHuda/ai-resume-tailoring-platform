@@ -78,6 +78,21 @@ _provider: LLMProvider | None = None
 _provider_config_updated_at: datetime | None = None
 
 
+def _build_anthropic_provider(config: dict) -> AnthropicProvider:
+    """The actual AnthropicProvider(...) construction, factored out of
+    get_llm_provider so get_llm_provider_for_background can build the same
+    provider without a request-scoped `db`/provider_settings row -- both
+    call this rather than duplicating the constructor call."""
+    return AnthropicProvider(
+        api_key=settings.ANTHROPIC_API_KEY or "",
+        model=config.get("model") or settings.ANTHROPIC_MODEL,
+        temperature=config.get("temperature"),
+        max_tokens_cap=config.get("max_tokens_cap"),
+        retry_count=config.get("retry_count") or 0,
+        timeout_seconds=config.get("timeout_seconds"),
+    )
+
+
 def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     """FastAPI dependency — routes take `Depends(get_llm_provider)` rather
     than constructing a provider directly, so tests can override it with a
@@ -114,14 +129,21 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
 
     global _provider, _provider_config_updated_at
     if row.updated_at != _provider_config_updated_at:
-        config = row.config or {}
-        _provider = AnthropicProvider(
-            api_key=settings.ANTHROPIC_API_KEY or "",
-            model=config.get("model") or settings.ANTHROPIC_MODEL,
-            temperature=config.get("temperature"),
-            max_tokens_cap=config.get("max_tokens_cap"),
-            retry_count=config.get("retry_count") or 0,
-            timeout_seconds=config.get("timeout_seconds"),
-        )
+        _provider = _build_anthropic_provider(row.config or {})
         _provider_config_updated_at = row.updated_at
     return _provider
+
+
+def get_llm_provider_for_background() -> LLMProvider:
+    """Same provider construction as get_llm_provider, for callers with no
+    FastAPI request to depend on (app/core/bulk_ops.py's BackgroundTasks
+    entry point). Deliberately skips require_enabled's admin-toggle check
+    and the singleton-caching-by-updated_at dance -- both depend on a `db`
+    session scoped to a request that no longer exists by the time a
+    background task runs. Still honors E2E_FAKE_PROVIDERS so E2E runs never
+    hit the real Anthropic API from a background task either."""
+    if settings.E2E_FAKE_PROVIDERS:
+        from app.core.fake_providers import FakeLLMProvider
+
+        return FakeLLMProvider()
+    return _build_anthropic_provider({})

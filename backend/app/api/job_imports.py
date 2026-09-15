@@ -1,16 +1,22 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.bulk_ops import run_analyze_batch
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.import_parser import ImportParseError
+from app.core.job_dedup import count_sources_batch
 from app.core.job_import_service import confirm_import, preview_import
+from app.core.job_state import state_rows_for_jobs
+from app.core.job_visibility import visible_to_user_clause
 from app.core.rate_limit import limiter
 from app.database import get_db
+from app.models.bulk_operation import BulkOperation
 from app.models.import_batch import ImportBatch
+from app.models.job import Job
 from app.models.user import User
 
 router = APIRouter()
@@ -28,6 +34,18 @@ def _summarize_batch(batch: ImportBatch) -> dict:
         "missing_description_rows": batch.missing_description_rows,
         "invalid_rows": batch.invalid_rows,
         "status": batch.status,
+    }
+
+
+def _summarize_bulk_operation(op: BulkOperation) -> dict:
+    return {
+        "id": op.id,
+        "op_type": op.op_type,
+        "status": op.status,
+        "total": len(op.job_ids),
+        "processed_count": op.processed_count,
+        "failed_count": op.failed_count,
+        "failed_job_ids": op.failed_job_ids,
     }
 
 
@@ -80,4 +98,97 @@ def get_import(batch_id: str, current_user: User = Depends(get_current_user), db
     batch = db.scalar(select(ImportBatch).where(ImportBatch.id == batch_id, ImportBatch.user_id == current_user.id))
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found")
-    return {"data": _summarize_batch(batch), "error": None}
+
+    # visible_to_user_clause is redundant in practice here (every Job in
+    # this batch already has imported_by_user_id == batch.user_id ==
+    # current_user.id, enforced at import time -- see job_import_service.py),
+    # but every Job read scoped to a user goes through it regardless, per
+    # the import-privacy design in app/core/job_visibility.py.
+    jobs = list(
+        db.scalars(
+            select(Job).where(Job.import_batch_id == batch.id, visible_to_user_clause(current_user.id))
+        ).all()
+    )
+    job_ids = [job.id for job in jobs]
+    source_counts = count_sources_batch(db, job_ids)
+    state_rows = state_rows_for_jobs(db, current_user.id, job_ids)
+
+    from app.api.jobs import _serialize  # local import: avoids a module-load-time cycle with app.api.jobs
+
+    data = _summarize_batch(batch)
+    data["jobs"] = [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in jobs]
+    return {"data": data, "error": None}
+
+
+@router.post("/imports/{batch_id}/analyze", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
+async def analyze_import_batch(
+    request: Request,
+    batch_id: str,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    batch = db.scalar(select(ImportBatch).where(ImportBatch.id == batch_id, ImportBatch.user_id == current_user.id))
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found")
+
+    job_ids = [
+        job.id
+        for job in db.scalars(
+            select(Job).where(
+                Job.import_batch_id == batch.id,
+                Job.description != "",
+                visible_to_user_clause(current_user.id),
+            )
+        ).all()
+    ]
+    op = BulkOperation(user_id=current_user.id, op_type="analyze", job_ids=job_ids, status="running")
+    db.add(op)
+    batch.status = "analyzing"
+    db.commit()
+    db.refresh(op)
+
+    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, job_ids)
+    return {"data": _summarize_bulk_operation(op), "error": None}
+
+
+@router.get("/bulk-operations/{op_id}")
+def get_bulk_operation(op_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    op = db.scalar(select(BulkOperation).where(BulkOperation.id == op_id, BulkOperation.user_id == current_user.id))
+    if op is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bulk operation not found")
+    return {"data": _summarize_bulk_operation(op), "error": None}
+
+
+@router.post("/imports/{batch_id}/retry-failed", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
+async def retry_failed_analysis(
+    request: Request,
+    batch_id: str,
+    op_id: str,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    batch = db.scalar(select(ImportBatch).where(ImportBatch.id == batch_id, ImportBatch.user_id == current_user.id))
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found")
+
+    prior = db.scalar(select(BulkOperation).where(BulkOperation.id == op_id, BulkOperation.user_id == current_user.id))
+    if prior is None or not prior.failed_job_ids:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No failed jobs to retry")
+
+    # Only the jobs that FAILED on the prior run are retried -- a job that
+    # already succeeded (has `analysis` set) is never re-queued here, and
+    # _analyze_one's own already-analyzed skip is a second, independent
+    # guard against re-billing the LLM for it even if it somehow ended up
+    # in this list.
+    op = BulkOperation(user_id=current_user.id, op_type="analyze", job_ids=prior.failed_job_ids, status="running")
+    db.add(op)
+    batch.status = "analyzing"
+    db.commit()
+    db.refresh(op)
+
+    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, prior.failed_job_ids)
+    return {"data": _summarize_bulk_operation(op), "error": None}

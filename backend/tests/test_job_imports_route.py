@@ -149,3 +149,193 @@ def test_confirm_requires_authentication():
     client = TestClient(app)
     resp = client.post("/api/jobs/import", files={"file": ("jobs.xlsx", SAMPLE, "application/octet-stream")})
     assert resp.status_code == 401
+
+
+class _FakeBulkLLM:
+    """Deterministic, network-free stand-in for get_llm_provider_for_background
+    -- these route tests run run_analyze_batch inline (TestClient executes
+    BackgroundTasks before returning the response), so a real AnthropicProvider
+    would otherwise attempt a genuine network call with no API key."""
+
+    async def complete(self, *, system, user, max_tokens=1024):
+        return json.dumps({
+            "required_skills": ["Python"], "preferred_skills": [], "responsibilities": [],
+            "qualifications": [], "experience_requirements": [], "education_requirements": [],
+            "technologies": ["Python"], "certifications": [], "keywords": [], "soft_skills": [],
+        })
+
+
+def _patch_bulk_ops(monkeypatch, db_session, llm=None):
+    """run_analyze_batch opens its OWN session via SessionLocal, which by
+    default is bound to app.database's real engine -- a different
+    in-memory SQLite database than this test's db_session fixture (and one
+    that never had Base.metadata.create_all run against it). Point it at
+    the fixture's session/engine instead, same technique test_bulk_ops.py
+    uses."""
+    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: llm or _FakeBulkLLM())
+
+
+def _confirm_sample(client):
+    preview = client.post(
+        "/api/jobs/import",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()["data"]
+    return client.post(
+        "/api/jobs/import/confirm",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"mapping": json.dumps(preview["mapping"])},
+        headers=CSRF_HEADERS,
+    ).json()["data"]
+
+
+def test_analyze_route_starts_a_bulk_operation_and_analyzes_the_job(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+
+    resp = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["status"] in ("running", "done")
+    assert data["total"] == 1
+
+    job = db_session.query(Job).filter(Job.import_batch_id == batch["id"]).one()
+    assert job.analysis is not None
+
+
+def test_analyze_route_404s_on_another_users_batch(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    resp = client.post("/api/jobs/imports/nonexistent-id/analyze", headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_analyze_route_requires_csrf_header(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+    resp = client.post(f"/api/jobs/imports/{batch['id']}/analyze")
+    assert resp.status_code == 403
+
+
+def test_analyze_route_only_sees_own_jobs_not_another_users_import(app_client, monkeypatch):
+    """A batch id that belongs to another user must 404 -- this route must
+    never let one user kick off analysis over another user's private
+    import."""
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    other = User(id=str(uuid.uuid4()), email="other@example.com", password_hash="x", full_name="O", role=UserRole.USER)
+    db_session.add(other)
+    db_session.commit()
+
+    from app.core.job_import_service import confirm_import
+    other_batch = confirm_import(db_session, other.id, "jobs.xlsx", SAMPLE, {
+        "company": "Company", "title": "Job Role", "description": "Full Job Description",
+    })
+
+    resp = client.post(f"/api/jobs/imports/{other_batch.id}/analyze", headers=CSRF_HEADERS)
+    assert resp.status_code == 404
+
+
+def test_get_bulk_operation_route_returns_progress(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+    op_id = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS).json()["data"]["id"]
+
+    resp = client.get(f"/api/jobs/bulk-operations/{op_id}")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["id"] == op_id
+    assert data["status"] == "done"
+    assert data["processed_count"] == 1
+    assert data["failed_count"] == 0
+
+
+def test_get_bulk_operation_404s_for_another_users_operation(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+    op_id = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS).json()["data"]["id"]
+
+    other = User(id=str(uuid.uuid4()), email="peek@example.com", password_hash="x", full_name="P", role=UserRole.USER)
+    db_session.add(other)
+    db_session.commit()
+    client.cookies.set("access_token", create_access_token(other.id))
+
+    resp = client.get(f"/api/jobs/bulk-operations/{op_id}")
+    assert resp.status_code == 404
+
+
+def test_retry_failed_route_requeues_only_failed_jobs(app_client, monkeypatch):
+    client, user, db_session = app_client
+
+    class _AlwaysFailLLM:
+        async def complete(self, **kwargs):
+            raise RuntimeError("LLM down")
+
+    _patch_bulk_ops(monkeypatch, db_session, llm=_AlwaysFailLLM())
+    batch = _confirm_sample(client)
+    first_id = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS).json()["data"]["id"]
+    # The initial POST's own response body is serialized before
+    # BackgroundTasks run (see the module docstring note on TestClient
+    # timing), so it always reads processed_count=0/failed_count=0 -- a
+    # follow-up GET, issued only after that POST call has fully returned
+    # (meaning the background task has already completed), is what reads
+    # the real post-analysis counts.
+    first = client.get(f"/api/jobs/bulk-operations/{first_id}").json()["data"]
+    assert first["failed_count"] == 1
+    assert len(first["failed_job_ids"]) == 1
+
+    # Now let retry succeed, and confirm only the previously-failed job is retried.
+    _patch_bulk_ops(monkeypatch, db_session)
+    resp = client.post(
+        f"/api/jobs/imports/{batch['id']}/retry-failed?op_id={first['id']}", headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 200
+    retry_id = resp.json()["data"]["id"]
+    retry_data = client.get(f"/api/jobs/bulk-operations/{retry_id}").json()["data"]
+    assert retry_data["total"] == 1
+    assert retry_data["processed_count"] == 1
+    assert retry_data["failed_count"] == 0
+
+    job = db_session.query(Job).filter(Job.import_batch_id == batch["id"]).one()
+    assert job.analysis is not None
+
+
+def test_retry_failed_route_404s_when_no_failed_jobs(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+    first_id = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS).json()["data"]["id"]
+    first = client.get(f"/api/jobs/bulk-operations/{first_id}").json()["data"]
+    assert first["failed_count"] == 0
+
+    resp = client.post(
+        f"/api/jobs/imports/{batch['id']}/retry-failed?op_id={first['id']}", headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 404
+
+
+def test_retry_failed_route_requires_csrf_header(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+    first = client.post(f"/api/jobs/imports/{batch['id']}/analyze", headers=CSRF_HEADERS).json()["data"]
+
+    resp = client.post(f"/api/jobs/imports/{batch['id']}/retry-failed?op_id={first['id']}")
+    assert resp.status_code == 403
+
+
+def test_get_import_route_includes_job_list(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_ops(monkeypatch, db_session)
+    batch = _confirm_sample(client)
+
+    resp = client.get(f"/api/jobs/imports/{batch['id']}")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert len(data["jobs"]) == 1
+    assert data["jobs"][0]["title"] == "AI Engineer"
+    assert data["jobs"][0]["company"] == "Company A"

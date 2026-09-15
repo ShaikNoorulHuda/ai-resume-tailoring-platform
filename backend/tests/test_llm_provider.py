@@ -1,7 +1,7 @@
 import pytest
 
 from app.config import settings
-from app.core.llm_provider import AnthropicProvider, get_llm_provider
+from app.core.llm_provider import AnthropicProvider, get_llm_provider, get_llm_provider_for_background
 from app.core.provider_settings import ProviderDisabledError, get_or_create
 
 
@@ -164,3 +164,33 @@ def test_get_llm_provider_rebuilds_when_config_changes(monkeypatch, db_session):
 
     assert first is not second
     assert second._temperature == 0.9
+
+
+def test_get_llm_provider_for_background_returns_anthropic_provider_with_no_db():
+    # No `db` argument at all -- this is the whole point: a background
+    # task has no request-scoped session to build one, unlike
+    # get_llm_provider's Depends(get_db).
+    provider = get_llm_provider_for_background()
+    assert isinstance(provider, AnthropicProvider)
+
+
+def test_get_llm_provider_for_background_returns_fake_when_e2e_fake_providers_enabled(monkeypatch):
+    import app.core.llm_provider as llm_provider_module
+    from app.core.fake_providers import FakeLLMProvider
+
+    monkeypatch.setattr(llm_provider_module.settings, "E2E_FAKE_PROVIDERS", True)
+    provider = get_llm_provider_for_background()
+    assert isinstance(provider, FakeLLMProvider)
+
+
+def test_get_llm_provider_for_background_never_checks_provider_disabled_flag(db_session):
+    # Unlike get_llm_provider, this has no `db` to check
+    # provider_settings["anthropic"].enabled against -- an admin disabling
+    # the provider doesn't (and can't) block an already-running background
+    # task via this path. Documented in get_llm_provider_for_background's
+    # own docstring; this test just pins the behavior.
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = False
+    db_session.commit()
+    provider = get_llm_provider_for_background()
+    assert isinstance(provider, AnthropicProvider)
