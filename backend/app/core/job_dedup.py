@@ -8,7 +8,9 @@ def _normalize(s: str) -> str:
     return " ".join(s.split()).strip().lower()
 
 
-def find_canonical_match(db: Session, source: str, title: str, company: str, location: str) -> Job | None:
+def find_canonical_match(
+    db: Session, source: str, title: str, company: str, location: str, *, scope_user_id: str | None = None
+) -> Job | None:
     """Linear scan over canonical jobs (duplicate_of_job_id IS NULL) from a
     DIFFERENT source than `source`, comparing normalized (title, company,
     location) triples in Python — whitespace collapsing isn't expressible
@@ -23,13 +25,25 @@ def find_canonical_match(db: Session, source: str, title: str, company: str, loc
     rather than hydrating full Job rows with their Text description and
     JSON analysis blob. Only called on the insert path of upsert_jobs; a
     fuzzier or indexed approach is explicitly future work per the Spec 3
-    design doc."""
+    design doc.
+
+    `scope_user_id` is the import-privacy boundary: left at its default
+    (None, every native-provider caller), the scan only ever matches other
+    globally-visible jobs (imported_by_user_id IS NULL) -- a native search's
+    upsert can never link to someone's private import. Passed the
+    importing user's id (the import path only), the scan additionally
+    allows matching that SAME user's own prior private imports, but never
+    a different user's."""
     target = (_normalize(title), _normalize(company), _normalize(location))
-    candidates = db.execute(
-        select(Job.id, Job.title, Job.company, Job.location)
-        .where(Job.duplicate_of_job_id.is_(None), Job.source != source)
-    ).all()
-    for candidate_id, candidate_title, candidate_company, candidate_location in candidates:
+    query = select(Job.id, Job.title, Job.company, Job.location, Job.imported_by_user_id).where(
+        Job.duplicate_of_job_id.is_(None), Job.source != source
+    )
+    if scope_user_id is None:
+        query = query.where(Job.imported_by_user_id.is_(None))
+    else:
+        query = query.where(or_(Job.imported_by_user_id.is_(None), Job.imported_by_user_id == scope_user_id))
+    candidates = db.execute(query).all()
+    for candidate_id, candidate_title, candidate_company, candidate_location, _owner in candidates:
         candidate_triple = (_normalize(candidate_title), _normalize(candidate_company), _normalize(candidate_location))
         if candidate_triple == target:
             return db.get(Job, candidate_id)

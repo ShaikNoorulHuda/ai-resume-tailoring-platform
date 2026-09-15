@@ -57,6 +57,11 @@ class NormalizedJob(BaseModel):
     url: str
     posted_at: datetime | None = None
     remote_type: str | None = None
+    source_type: str = "native_provider"
+    imported_by_user_id: str | None = None
+    import_batch_id: str | None = None
+    original_source_label: str | None = None
+    import_raw: dict | None = None
 
 
 class JobSearchResult(BaseModel):

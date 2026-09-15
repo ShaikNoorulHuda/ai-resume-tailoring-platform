@@ -198,3 +198,77 @@ def test_count_sources_batch_empty_input_returns_empty_dict_no_query(db_session)
         result = count_sources_batch(db_session, [])
     assert result == {}
     assert counter.count == 0
+
+
+def test_native_upsert_never_links_to_a_private_imported_job(db_session):
+    from app.core.job_upsert import upsert_jobs
+    from app.schemas.job import NormalizedJob
+    import uuid
+    from app.models.user import User, UserRole
+
+    owner = User(id=str(uuid.uuid4()), email="owner@example.com", password_hash="x", full_name="Owner", role=UserRole.USER)
+    db_session.add(owner)
+    db_session.commit()
+
+    # User's private import, canonical (duplicate_of_job_id is None).
+    imported = NormalizedJob(
+        external_id="row-1", source=f"external:{owner.id}", title="AI Engineer", company="Acme",
+        location="London", description="Full JD.", url="https://example.com/apply",
+        source_type="external_excel", imported_by_user_id=owner.id,
+    )
+    upsert_jobs(db_session, [imported])
+
+    # A completely unrelated native Adzuna search returns the "same" job by
+    # (title, company, location) -- this must NOT link to the private one.
+    native = NormalizedJob(
+        external_id="adzuna-1", source="adzuna", title="AI Engineer", company="Acme",
+        location="London", description="Full JD.", url="https://adzuna.example/1",
+    )
+    result = upsert_jobs(db_session, [native])
+    assert result[0].duplicate_of_job_id is None
+
+
+def test_import_dedups_against_the_same_users_own_prior_import(db_session):
+    from app.core.job_dedup import find_canonical_match
+    from app.models.job import Job
+    import uuid
+    from app.models.user import User, UserRole
+
+    owner = User(id=str(uuid.uuid4()), email="owner2@example.com", password_hash="x", full_name="Owner", role=UserRole.USER)
+    db_session.add(owner)
+    db_session.commit()
+
+    prior = Job(
+        source=f"external:{owner.id}", external_id="row-1", title="AI Engineer", company="Acme",
+        location="London", description="Full JD.", url="https://example.com/apply",
+        source_type="external_excel", imported_by_user_id=owner.id,
+    )
+    db_session.add(prior)
+    db_session.commit()
+
+    match = find_canonical_match(db_session, "external_csv_reimport", "AI Engineer", "Acme", "London", scope_user_id=owner.id)
+    assert match is not None
+    assert match.id == prior.id
+
+
+def test_import_never_dedups_against_another_users_private_import(db_session):
+    from app.core.job_dedup import find_canonical_match
+    from app.models.job import Job
+    import uuid
+    from app.models.user import User, UserRole
+
+    a = User(id=str(uuid.uuid4()), email="a@example.com", password_hash="x", full_name="A", role=UserRole.USER)
+    b = User(id=str(uuid.uuid4()), email="b@example.com", password_hash="x", full_name="B", role=UserRole.USER)
+    db_session.add_all([a, b])
+    db_session.commit()
+
+    a_job = Job(
+        source=f"external:{a.id}", external_id="row-1", title="AI Engineer", company="Acme",
+        location="London", description="Full JD.", url="https://example.com/apply",
+        source_type="external_excel", imported_by_user_id=a.id,
+    )
+    db_session.add(a_job)
+    db_session.commit()
+
+    match = find_canonical_match(db_session, f"external:{b.id}", "AI Engineer", "Acme", "London", scope_user_id=b.id)
+    assert match is None

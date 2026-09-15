@@ -26,6 +26,11 @@ def _apply_fields(job: Job, normalized: NormalizedJob) -> None:
     job.posted_at = normalized.posted_at
     job.remote_type = normalized.remote_type
     job.experience_level = experience_level(normalized.title, normalized.description)
+    job.source_type = normalized.source_type
+    job.imported_by_user_id = normalized.imported_by_user_id
+    job.import_batch_id = normalized.import_batch_id
+    job.original_source_label = normalized.original_source_label
+    job.import_raw = normalized.import_raw
 
 
 def _find_existing(db: Session, normalized: NormalizedJob) -> Job | None:
@@ -52,7 +57,10 @@ def _upsert_one(db: Session, normalized: NormalizedJob, now: datetime) -> Job:
     # candidate, and duplicate_of_job_id is never touched on that path.
     try:
         with db.begin_nested():
-            canonical = find_canonical_match(db, normalized.source, normalized.title, normalized.company, normalized.location)
+            canonical = find_canonical_match(
+                db, normalized.source, normalized.title, normalized.company, normalized.location,
+                scope_user_id=normalized.imported_by_user_id,
+            )
             job = Job(
                 source=normalized.source, external_id=normalized.external_id,
                 first_seen_at=now, last_seen_at=now,
