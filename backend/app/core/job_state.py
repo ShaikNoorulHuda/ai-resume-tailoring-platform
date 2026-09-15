@@ -79,6 +79,23 @@ def list_saved(db: Session, user_id: str) -> list[Job]:
     )
 
 
+def list_applied(db: Session, user_id: str) -> list[Job]:
+    """Jobs the caller applied to (a non-null `application_status`),
+    regardless of `state` -- a job applied to but never saved/hidden still
+    has a JobState row (see get_or_create_state) and must be included, and
+    a job merely saved (state="saved", application_status still None) must
+    NOT be. Backs the Applied tab's `?filter=applied` variant of GET
+    /saved, which is a different set than list_saved's state=="saved"."""
+    return list(
+        db.scalars(
+            select(Job)
+            .join(JobState, JobState.job_id == Job.id)
+            .where(JobState.user_id == user_id, JobState.application_status.isnot(None))
+            .order_by(JobState.updated_at.desc())
+        ).all()
+    )
+
+
 def hidden_job_ids(db: Session, user_id: str) -> set[str]:
     return set(
         db.scalars(select(JobState.job_id).where(JobState.user_id == user_id, JobState.state == "hidden")).all()

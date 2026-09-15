@@ -73,6 +73,7 @@ def _serialize(
         "source_type": job.source_type,
         "original_source_label": job.original_source_label,
         "import_batch_id": job.import_batch_id,
+        "import_raw": job.import_raw,
     }
 
 

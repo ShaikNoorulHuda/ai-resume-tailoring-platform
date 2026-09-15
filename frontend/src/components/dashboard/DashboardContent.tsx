@@ -4,9 +4,10 @@ import { motion } from "framer-motion";
 import { FileText, Search, Sparkles, UserRound } from "lucide-react";
 import Link from "next/link";
 
+import { TargetCareerFitTile } from "@/components/profile/TargetCareerFitTile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { Resume, User } from "@/lib/types";
+import type { Profile, Resume, User } from "@/lib/types";
 
 const cardMotion = {
   initial: { opacity: 0, y: 12 },
@@ -18,11 +19,13 @@ export function DashboardContent({
   greeting,
   firstName,
   resume,
+  profile,
 }: {
   user: User | null;
   greeting: string;
   firstName: string;
   resume: Resume | null;
+  profile: Profile | null;
 }) {
   const completeness = user?.profile_completeness ?? 0;
 
@@ -134,6 +137,16 @@ export function DashboardContent({
           </CardContent>
         </Card>
       </motion.div>
+
+      {profile?.target_roles[0] && (
+        <motion.div {...cardMotion} transition={{ delay: 0.34, duration: 0.35 }} className="mt-6">
+          <TargetCareerFitTile
+            targetRole={profile.target_roles[0]}
+            score={profile.target_career_fit_score}
+            computedAt={profile.target_career_fit_computed_at}
+          />
+        </motion.div>
+      )}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ColumnMappingForm } from "@/components/imports/ColumnMappingForm";
 import { ImportBatchList } from "@/components/imports/ImportBatchList";
 import { ImportUpload } from "@/components/imports/ImportUpload";
+import { JobsTabs } from "@/components/jobs/JobsTabs";
 import { listImportBatches } from "@/lib/importFetch";
 import type { ImportBatch, ImportPreview } from "@/lib/types";
 
@@ -20,7 +21,8 @@ export default function JobImportsPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
-      <h1 className="mb-8 text-2xl font-semibold">Imported Jobs</h1>
+      <h1 className="mb-6 text-2xl font-semibold sm:mb-8">Imported Jobs</h1>
+      <JobsTabs />
 
       {pending ? (
         <ColumnMappingForm

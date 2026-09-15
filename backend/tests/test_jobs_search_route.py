@@ -507,6 +507,7 @@ def _seed_imported_job(db_session, *, owner_id, batch_suffix="1", job_suffix="1"
         location="London", description="Full JD text.", requirements=[], skills=[],
         url="https://example.com/apply", source_type="external_excel",
         imported_by_user_id=owner_id, import_batch_id=batch.id,
+        import_raw={"original_title": "Ai Engineer (contract)", "original_description": "Full JD text."},
     )
     db_session.add(job)
     db_session.commit()
@@ -530,6 +531,22 @@ def test_search_by_import_batch_id_bypasses_the_provider(app_client):
     assert body["jobs"][0]["id"] == job.id
     assert body["jobs"][0]["source_type"] == "external_excel"
     assert body["jobs"][0]["import_batch_id"] == batch.id
+    # import_raw round-trips through serialization too -- OriginalJdDialog
+    # (frontend) reads it verbatim to show what was actually uploaded.
+    assert body["jobs"][0]["import_raw"] == {
+        "original_title": "Ai Engineer (contract)", "original_description": "Full JD text.",
+    }
+
+
+def test_search_result_import_raw_is_null_for_a_native_provider_job(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    resp = client.get("/api/jobs/search", params={"keywords": "engineer"})
+
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert body["jobs"][0]["import_raw"] is None
 
 
 def test_search_by_import_batch_id_excludes_another_users_import(app_client):

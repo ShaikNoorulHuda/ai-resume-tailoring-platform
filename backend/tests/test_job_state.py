@@ -6,6 +6,7 @@ from app.core.job_state import (
     get_state,
     get_state_row,
     hidden_job_ids,
+    list_applied,
     list_saved,
     set_state,
     state_for_jobs,
@@ -204,6 +205,55 @@ def test_clear_state_deletes_the_row_when_no_application_status(db_session):
     set_state(db_session, user.id, job.id, "saved")
     clear_state(db_session, user.id, job.id)
     assert db_session.query(JobState).count() == 0
+
+
+def test_list_applied_returns_only_rows_with_a_non_null_application_status(db_session):
+    user = _user()
+    job1, job2, job3 = _job("1"), _job("2"), _job("3")
+    db_session.add_all([user, job1, job2, job3])
+    db_session.commit()
+
+    row1 = get_or_create_state(db_session, user.id, job1.id)
+    row1.application_status = "applied"
+    row2 = get_or_create_state(db_session, user.id, job2.id)
+    row2.state = "saved"  # saved but never applied -- must NOT appear
+    db_session.commit()
+    # job3 has no JobState row at all.
+
+    applied = list_applied(db_session, user.id)
+    assert [j.id for j in applied] == [job1.id]
+
+
+def test_list_applied_includes_jobs_never_saved_or_hidden(db_session):
+    """A job can carry application_status on a row whose state is still
+    None -- e.g. the user applied without ever clicking Save. list_applied
+    must surface it regardless of `state`."""
+    user = _user()
+    job = _job("1")
+    db_session.add_all([user, job])
+    db_session.commit()
+
+    row = get_or_create_state(db_session, user.id, job.id)
+    row.application_status = "interviewing"
+    db_session.commit()
+    assert row.state is None
+
+    applied = list_applied(db_session, user.id)
+    assert [j.id for j in applied] == [job.id]
+
+
+def test_list_applied_scoped_to_caller_only(db_session):
+    user = _user("a@example.com")
+    other = _user("b@example.com")
+    job = _job("1")
+    db_session.add_all([user, other, job])
+    db_session.commit()
+
+    row = get_or_create_state(db_session, other.id, job.id)
+    row.application_status = "applied"
+    db_session.commit()
+
+    assert list_applied(db_session, user.id) == []
 
 
 def test_clear_state_keeps_the_row_when_application_status_is_set(db_session):

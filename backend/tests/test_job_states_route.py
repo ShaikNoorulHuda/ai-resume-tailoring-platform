@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from app.api.job_states import router as job_states_router
-from app.core.job_state import get_state, set_state
+from app.core.job_state import get_or_create_state, get_state, set_state
 from app.core.security import create_access_token
 from app.database import get_db
 from app.models.job import Job
@@ -164,6 +164,59 @@ def test_get_saved_query_count_does_not_scale_with_saved_job_count(app_client):
     small = _save_n_jobs_and_count_queries(2)
     large = _save_n_jobs_and_count_queries(8)
     assert small == large
+
+
+def test_get_saved_with_filter_applied_returns_jobs_with_application_status_regardless_of_state(app_client):
+    """?filter=applied is the "application_status_only" variant the Applied
+    tab (JobsTabs -> /jobs/saved?filter=applied) needs -- unlike the default
+    list_saved behavior, it must include a job the caller applied to but
+    never saved, and it must exclude a job the caller merely saved."""
+    client, user, db_session = app_client
+    applied_job = _job(source="adzuna", external_id="applied")
+    saved_only_job = _job(source="adzuna", external_id="saved-only")
+    db_session.add_all([applied_job, saved_only_job])
+    db_session.commit()
+
+    client.put(f"/api/jobs/{applied_job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    client.put(f"/api/jobs/{saved_only_job.id}/state", json={"state": "saved"}, headers=CSRF_HEADERS)
+
+    resp = client.get("/api/jobs/saved?filter=applied")
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert [row["id"] for row in body] == [applied_job.id]
+    assert body[0]["application_status"] == "applied"
+
+
+def test_get_saved_with_filter_applied_scoped_to_caller_only(app_client):
+    client, user, db_session = app_client
+    other_user = User(id=str(uuid.uuid4()), email="c@example.com", password_hash="x", full_name="C", role=UserRole.USER)
+    db_session.add(other_user)
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    other_row = get_or_create_state(db_session, other_user.id, job.id)
+    other_row.application_status = "applied"
+    db_session.commit()
+
+    resp = client.get("/api/jobs/saved?filter=applied")
+    assert resp.status_code == 200
+    assert resp.json()["data"] == []
+
+
+def test_get_saved_without_filter_still_only_returns_saved_rows(app_client):
+    """Default behavior (no `filter` param) is unchanged -- a job the caller
+    applied to but never saved must NOT leak into the plain Saved tab."""
+    client, user, db_session = app_client
+    applied_only_job = _job(source="adzuna", external_id="applied-only")
+    db_session.add(applied_only_job)
+    db_session.commit()
+
+    client.put(f"/api/jobs/{applied_only_job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+
+    resp = client.get("/api/jobs/saved")
+    assert resp.status_code == 200
+    assert resp.json()["data"] == []
 
 
 def test_get_job_detail_404s_for_unknown_job(app_client):

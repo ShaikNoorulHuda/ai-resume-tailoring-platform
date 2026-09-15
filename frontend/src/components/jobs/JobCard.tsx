@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { ApplicationStatusSelect } from "@/components/jobs/ApplicationStatusSelect";
+import { OriginalJdDialog } from "@/components/jobs/OriginalJdDialog";
 import { SaveHideButtons } from "@/components/jobs/SaveHideButtons";
 import { Card, CardContent } from "@/components/ui/card";
 import type { JobState, JobSummary } from "@/lib/types";
@@ -45,10 +47,33 @@ export function JobCard({ job, onStateChange }: { job: JobSummary; onStateChange
           {job.experience_level && <span className="capitalize">{job.experience_level}</span>}
           {job.posted_at && <span>{new Date(job.posted_at).toLocaleDateString()}</span>}
           <span className="capitalize">{job.source}</span>
+          {job.source_type !== "native_provider" && (
+            <span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground">
+              External Import{job.original_source_label ? ` — ${job.original_source_label}` : ""}
+            </span>
+          )}
+          {job.priority && (
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
+                job.priority === "Apply First"
+                  ? "bg-red-500/10 text-red-600 dark:text-red-400"
+                  : job.priority === "Strong Match"
+                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : job.priority === "Consider"
+                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : "bg-muted text-muted-foreground"
+              }`}
+              title="Based on your profile fit — not a prediction of hiring outcome."
+            >
+              {job.priority}
+            </span>
+          )}
         </div>
 
-        <div className="mt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <SaveHideButtons jobId={job.id} initialState={job.state} onStateChange={onStateChange} />
+          <ApplicationStatusSelect jobId={job.id} initialStatus={job.application_status} />
+          <OriginalJdDialog importRaw={job.import_raw} />
         </div>
       </CardContent>
     </Card>

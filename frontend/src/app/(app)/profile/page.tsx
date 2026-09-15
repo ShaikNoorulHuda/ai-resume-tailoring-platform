@@ -19,6 +19,8 @@ const EMPTY_PROFILE: Profile = {
   job_types: [],
   work_authorization: null,
   completeness: 0,
+  target_career_fit_score: null,
+  target_career_fit_computed_at: null,
 };
 
 export default async function ProfilePage() {

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.jobs import _serialize
@@ -8,6 +8,7 @@ from app.core.job_state import (
     clear_state,
     get_or_create_state,
     get_state_row,
+    list_applied,
     list_saved,
     set_state,
     state_rows_for_jobs,
@@ -27,8 +28,16 @@ router = APIRouter()
 # otherwise swallow "/saved" as job_id="saved" (same gotcha resume_versions.py
 # solves for /compare vs /{version_id}).
 @router.get("/saved")
-def get_saved_jobs(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    jobs = list_saved(db, current_user.id)
+def get_saved_jobs(
+    filter_param: str | None = Query(None, alias="filter"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # `?filter=applied` is the "application_status_only" variant the
+    # Applied tab (/jobs/saved?filter=applied) needs -- it surfaces every
+    # job the caller applied to, including one never saved/hidden, rather
+    # than list_saved's state=="saved" set.
+    jobs = list_applied(db, current_user.id) if filter_param == "applied" else list_saved(db, current_user.id)
     # Batched (one query for the whole list, not one count_sources/state
     # call per saved job) -- same fix as jobs.py's search_jobs/export_jobs
     # for the identical per-job aggregate-query pattern.

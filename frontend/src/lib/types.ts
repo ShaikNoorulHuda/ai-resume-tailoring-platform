@@ -30,6 +30,8 @@ export type Profile = {
   job_types: string[];
   work_authorization: string | null;
   completeness: number;
+  target_career_fit_score: number | null;
+  target_career_fit_computed_at: string | null;
 };
 
 export type PersonalInformation = {
@@ -179,7 +181,8 @@ export type JobSummary = {
   import_batch_id: string | null;
   application_status: "applied" | "interviewing" | "rejected" | "offer" | null;
   applied_at: string | null;
-  priority: "Apply First" | "Strong Match" | "Consider" | "Stretch" | "Low Match";
+  priority: "Apply First" | "Strong Match" | "Consider" | "Stretch" | "Low Match" | null;
+  import_raw: Record<string, string | null> | null;
 };
 
 export type JobSearchResponse = {

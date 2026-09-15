@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { BulkTailorBar } from "@/components/jobs/BulkTailorBar";
 import { JobCard } from "@/components/jobs/JobCard";
 import { pollBulkOperation, startAnalyzeBatch } from "@/lib/importFetch";
 import type { ImportBatch, JobSummary } from "@/lib/types";
@@ -13,7 +14,12 @@ export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; 
   const [status, setStatus] = useState(batch.status);
   const [progress, setProgress] = useState<{ processed_count: number; failed_count: number; total: number } | null>(null);
   const [jobs] = useState(initialJobs);
+  const [selected, setSelected] = useState<string[]>([]);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  function toggleSelected(jobId: string, checked: boolean) {
+    setSelected((current) => (checked ? [...current, jobId] : current.filter((id) => id !== jobId)));
+  }
 
   // Polling must stop if this component unmounts mid-run (navigating away
   // from the batch-detail page) -- otherwise the interval keeps firing
@@ -65,8 +71,23 @@ export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; 
         </div>
       )}
 
+      <BulkTailorBar selectedIds={selected} />
+
       <div className="flex flex-col gap-3">
-        {jobs.map((job) => <JobCard key={job.id} job={job} />)}
+        {jobs.map((job) => (
+          <div key={job.id} className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-4 size-4 shrink-0"
+              checked={selected.includes(job.id)}
+              onChange={(e) => toggleSelected(job.id, e.target.checked)}
+              aria-label={`Select ${job.title} for bulk tailoring`}
+            />
+            <div className="flex-1">
+              <JobCard job={job} />
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
