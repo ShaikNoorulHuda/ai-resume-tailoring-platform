@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_states, jobs, profile, resume, resume_versions
+from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions
 from app.config import settings
 from app.core.logging_config import configure_logging, request_id_var
 from app.core.provider_settings import ProviderDisabledError
@@ -147,6 +147,9 @@ app.include_router(admin_providers.router, prefix="/api/admin/providers", tags=[
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(job_descriptions.router, prefix="/api/job-descriptions", tags=["job-descriptions"])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
+# job_imports MUST be included after jobs but before job_states — job_states'
+# GET /{job_id} is a catch-all that would otherwise swallow /import(s).
+app.include_router(job_imports.router, prefix="/api/jobs", tags=["job-imports"])
 # job_states MUST be included after jobs — its GET /{job_id} is a catch-all
 # that would otherwise swallow jobs.router's literal GET /search.
 app.include_router(job_states.router, prefix="/api/jobs", tags=["job-states"])
