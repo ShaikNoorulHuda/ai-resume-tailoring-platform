@@ -18,7 +18,12 @@ class ImportParseError(Exception):
 
 def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
     try:
-        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        # data_only=False: read formulas as strings (e.g. "=cmd|'/c calc'!A1")
+        # rather than trying to evaluate them. Untrusted spreadsheet content
+        # must be stored as inert literal strings, never evaluated. This way,
+        # formula-injection payloads survive the import→persist→export round
+        # trip as harmless text, exactly like any other cell value.
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=False)
     except (InvalidFileException, KeyError, OSError, zipfile.BadZipFile) as exc:
         raise ImportParseError("The file couldn't be read as a valid .xlsx spreadsheet") from exc
     ws = wb.active
