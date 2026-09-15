@@ -41,3 +41,9 @@ class Job(Base):
 
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    source_type: Mapped[str] = mapped_column(String(20), nullable=False, default="native_provider")
+    imported_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
+    import_batch_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("import_batches.id"), nullable=True, index=True)
+    original_source_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    import_raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)

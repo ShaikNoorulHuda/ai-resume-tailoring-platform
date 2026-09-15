@@ -7,6 +7,8 @@
 # enough to also register `User` (and vice versa) before ORM mapper
 # configuration ever runs.
 from app.models.audit import AuditLog
+from app.models.bulk_operation import BulkOperation
+from app.models.import_batch import ImportBatch
 from app.models.job import Job
 from app.models.job_description import JobDescription
 from app.models.job_state import JobState
@@ -20,6 +22,8 @@ from app.models.user import User, UserRole
 
 __all__ = [
     "AuditLog",
+    "BulkOperation",
+    "ImportBatch",
     "Job",
     "JobDescription",
     "JobState",

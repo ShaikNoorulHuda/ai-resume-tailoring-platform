@@ -23,6 +23,7 @@ class JobDescription(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source: Mapped[str] = mapped_column(String(10), nullable=False)  # "pasted" | "url"
     source_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=True, index=True)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
     analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

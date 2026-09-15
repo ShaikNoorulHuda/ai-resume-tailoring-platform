@@ -96,10 +96,14 @@ def test_usage_events_provider_created_composite_index_via_migration(monkeypatch
 
 
 def test_migration_downgrade_drops_all_new_indexes(monkeypatch):
+    """Targets the perf-indexes revision by id rather than the relative
+    "-1" -- head has since grown later migrations (e.g. 0012's external
+    job import), so "-1" would only undo the newest one instead of the
+    perf-indexes migration this test actually exercises."""
     with _scratch_sqlite_url(monkeypatch) as scratch_url:
         cfg = Config("alembic.ini")
         command.upgrade(cfg, "head")
-        command.downgrade(cfg, "-1")
+        command.downgrade(cfg, "a7d3e5f19c02")
 
         engine = create_engine(scratch_url)
         try:

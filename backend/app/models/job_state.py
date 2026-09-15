@@ -24,3 +24,6 @@ class JobState(Base):
     state: Mapped[str] = mapped_column(String(10), nullable=False)  # "saved" | "hidden"
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+    application_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # applied|interviewing|rejected|offer
+    applied_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
