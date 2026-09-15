@@ -39,6 +39,8 @@ class UserProfile(Base):
     salary_currency: Mapped[str | None] = mapped_column(String(10), nullable=True)
     job_types: Mapped[list | None] = mapped_column(JSON, nullable=True)
     work_authorization: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    target_career_fit_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_career_fit_computed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="profile")
