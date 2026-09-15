@@ -50,15 +50,18 @@ def get_or_create_state(db: Session, user_id: str, job_id: str) -> JobState:
 
 
 def clear_state(db: Session, user_id: str, job_id: str) -> None:
-    """Clears the save/hide decision. If the row also carries an
-    application_status (the job was applied to, independently of being
-    saved/hidden), the row is kept with `state` nulled out rather than
-    deleted outright -- otherwise clearing "saved" would silently wipe the
-    user's application tracking for that job too."""
+    """Clears the save/hide decision. If the row also carries application
+    tracking data -- an `application_status` or, independently, an
+    `applied_at` (a status can be nulled back to None via PUT /application
+    while `applied_at` deliberately survives, to preserve the record of when
+    the user originally applied) -- the row is kept with `state` nulled out
+    rather than deleted outright. Otherwise clearing "saved" (or unsaving
+    after the status was already cleared) would silently wipe the user's
+    application tracking for that job."""
     existing = get_state_row(db, user_id, job_id)
     if existing is None:
         return
-    if existing.application_status is not None:
+    if existing.application_status is not None or existing.applied_at is not None:
         existing.state = None
     else:
         db.delete(existing)

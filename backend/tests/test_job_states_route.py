@@ -333,6 +333,33 @@ def test_put_application_null_clears_status(app_client):
     assert resp.json()["data"]["applied_at"] is not None
 
 
+def test_delete_state_keeps_the_row_when_applied_at_survived_a_null_clear(app_client):
+    """Sequence: apply (sets application_status + applied_at) -> clear status
+    to null via PUT /application (application_status goes None, applied_at
+    deliberately survives -- see test_put_application_null_clears_status) ->
+    unsave via DELETE /{job_id}/state. The row must NOT be deleted: applied_at
+    still holds real application-tracking data even though application_status
+    is now None, so clear_state must keep the row (state nulled out) instead
+    of erasing the applied_at timestamp that was just preserved."""
+    client, user, db_session = app_client
+    job = _job()
+    db_session.add(job)
+    db_session.commit()
+
+    client.put(f"/api/jobs/{job.id}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
+    cleared = client.put(f"/api/jobs/{job.id}/application", json={"status": None}, headers=CSRF_HEADERS)
+    assert cleared.json()["data"]["application_status"] is None
+    assert cleared.json()["data"]["applied_at"] is not None
+
+    resp = client.delete(f"/api/jobs/{job.id}/state", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+
+    row = db_session.query(JobState).filter_by(user_id=user.id, job_id=job.id).one()
+    assert row.state is None
+    assert row.application_status is None
+    assert row.applied_at is not None
+
+
 def test_put_application_404s_for_unknown_job(app_client):
     client, user, db_session = app_client
     resp = client.put(f"/api/jobs/{uuid.uuid4()}/application", json={"status": "applied"}, headers=CSRF_HEADERS)
