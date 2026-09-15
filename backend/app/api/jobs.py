@@ -12,7 +12,7 @@ from app.core.job_dedup import count_sources_batch, resolve_canonical, resolve_c
 from app.core.job_export import build_export_workbook
 from app.core.job_matching import compute_job_match
 from app.core.job_provider import JobProvider, JobProviderError, SUPPORTED_COUNTRIES, get_job_provider
-from app.core.job_visibility import is_visible_to
+from app.core.job_visibility import is_visible_to, visible_to_user_clause
 from app.core import job_search
 from app.core.job_search import VALID_EXPERIENCE_LEVELS, VALID_REMOTE_TYPES
 from app.core.job_state import hidden_job_ids, state_for_jobs
@@ -287,9 +287,18 @@ async def export_jobs(
     # put_job_state/delete_job_state), so exporting a duplicate's id
     # exports the canonical (fully-populated) row instead of the
     # duplicate stub, and a repeated id in the request produces one row.
+    # Apply the same import-privacy guard as match_job/get_job_detail/
+    # put_job_state/delete_job_state: a job privately imported by another
+    # user is excluded here, in the same IN-clause query (no extra query,
+    # see test_export_query_count_does_not_scale_with_job_id_count), so it
+    # is treated exactly like a nonexistent id below -- silently dropped
+    # from the export, not a 404/500 for the whole request -- and never
+    # reaches match computation or the workbook.
     found_by_id: dict[str, Job] = {}
     if payload.job_ids:
-        rows = db.execute(select(Job).where(Job.id.in_(set(payload.job_ids)))).scalars().all()
+        rows = db.execute(
+            select(Job).where(Job.id.in_(set(payload.job_ids)), visible_to_user_clause(current_user.id))
+        ).scalars().all()
         found_by_id = {row.id: row for row in rows}
     resolved_by_job_id = resolve_canonical_batch(db, list(found_by_id.values()))
 

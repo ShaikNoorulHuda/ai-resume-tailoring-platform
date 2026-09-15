@@ -155,6 +155,55 @@ def test_export_400s_when_every_id_is_nonexistent(app_client):
     assert resp.status_code == 400
 
 
+def test_export_silently_skips_another_users_private_imported_job(app_client):
+    """A job privately imported by another user must never appear in --
+    or be matched against for -- someone else's export, even when its id
+    is explicitly requested. It should be dropped exactly like a
+    nonexistent id (see test_export_silently_skips_nonexistent_job_ids),
+    not cause a 404/500 for the whole request."""
+    client, user, db_session = app_client
+    other_user = User(
+        id=str(uuid.uuid4()), email="other@example.com", password_hash="x", full_name="O", role=UserRole.USER
+    )
+    db_session.add(other_user)
+    db_session.commit()
+
+    private_job = _job(
+        source="adzuna", external_id="private-1", title="Other User's Private Job",
+        imported_by_user_id=other_user.id,
+    )
+    own_job = _job(source="adzuna", external_id="own-1", title="My Own Job")
+    db_session.add_all([private_job, own_job])
+    db_session.commit()
+
+    resp = client.post(
+        "/api/jobs/export", json={"job_ids": [private_job.id, own_job.id]}, headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 200
+    wb = load_workbook(BytesIO(resp.content))
+    ws = wb["Matched Jobs"]
+    assert ws.max_row == 2  # header + only the visible job
+    titles = [ws.cell(row=r, column=1).value for r in range(2, ws.max_row + 1)]
+    assert "My Own Job" in titles
+    assert "Other User's Private Job" not in titles
+
+
+def test_export_400s_when_only_requested_job_is_another_users_private_import(app_client):
+    client, user, db_session = app_client
+    other_user = User(
+        id=str(uuid.uuid4()), email="other2@example.com", password_hash="x", full_name="O2", role=UserRole.USER
+    )
+    db_session.add(other_user)
+    db_session.commit()
+
+    private_job = _job(source="adzuna", external_id="private-2", imported_by_user_id=other_user.id)
+    db_session.add(private_job)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/export", json={"job_ids": [private_job.id]}, headers=CSRF_HEADERS)
+    assert resp.status_code == 400
+
+
 def test_export_requires_csrf_header(app_client):
     client, user, db_session = app_client
     job = _job()
