@@ -94,6 +94,29 @@ def test_target_career_fit_200s_and_stores_score(client_and_user):
     assert profile.target_career_fit_computed_at is not None
 
 
+def test_target_career_fit_502s_on_malformed_llm_response(client_and_user):
+    client, user, db_session, fake_llm = client_and_user
+    fake_llm.response = "not valid json"
+    db_session.add(UserProfile(user_id=user.id, target_roles=["AI Engineer"]))
+    db_session.add(Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=100, structured_profile=RESUME_PROFILE, field_provenance=None,
+    ))
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post("/api/profile/target-career-fit", headers=CSRF)
+    assert resp.status_code == 502
+
+    profile = db_session.query(UserProfile).filter_by(user_id=user.id).one()
+    assert profile.target_career_fit_score is None
+
+    from app.models.usage_event import UsageEvent
+    events = db_session.query(UsageEvent).filter_by(user_id=user.id).all()
+    assert len(events) == 1
+    assert events[0].success is False
+
+
 def test_target_career_fit_requires_csrf(client_and_user):
     client, user, db_session, fake_llm = client_and_user
     db_session.add(UserProfile(user_id=user.id, target_roles=["AI Engineer"]))

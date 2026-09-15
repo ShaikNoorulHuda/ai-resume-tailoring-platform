@@ -1,16 +1,23 @@
+import logging
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_csrf_header
+from app.core.jd_analysis import JdAnalysisError
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.profile_utils import compute_completeness
 from app.core.rate_limit import limiter
 from app.core.target_career_fit import compute_target_career_fit
 from app.core.timeutil import utcnow
+from app.core.usage_tracking import record_event
 from app.database import get_db
 from app.models.profile import UserProfile
 from app.models.user import User
 from app.schemas.profile import ProfileUpdate
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -93,7 +100,31 @@ async def compute_and_store_target_career_fit(
     if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
 
-    result = await compute_target_career_fit(llm, resume.structured_profile or {}, profile.target_roles[0])
+    start = time.monotonic()
+    try:
+        result = await compute_target_career_fit(llm, resume.structured_profile or {}, profile.target_roles[0])
+    except JdAnalysisError as exc:
+        try:
+            record_event(
+                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.warning("usage_tracking.record_event failed for a failed target-career-fit analysis", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    try:
+        record_event(
+            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("usage_tracking.record_event failed for a successful target-career-fit analysis", exc_info=True)
+
     profile.target_career_fit_score = result["score"]
     profile.target_career_fit_computed_at = utcnow()
     db.commit()
