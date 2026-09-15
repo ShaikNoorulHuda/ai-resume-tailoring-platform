@@ -134,6 +134,31 @@ def test_create_from_url_uses_page_title_and_fetched_text(client, monkeypatch):
     assert body["title"] == "Fetched Page Title"
 
 
+def test_create_with_job_id_is_idempotent(client, db_session):
+    test_client, user = client
+    from app.models.job import Job
+
+    job = Job(
+        source="adzuna", external_id="bridge-1", title="Engineer", company="Acme",
+        location="London", description="D", url="u",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    first = test_client.post(
+        "/api/job-descriptions", json={"title": "Engineer at Acme", "text": "D", "job_id": job.id}, headers=CSRF
+    )
+    second = test_client.post(
+        "/api/job-descriptions", json={"title": "Engineer at Acme", "text": "D", "job_id": job.id}, headers=CSRF
+    )
+
+    assert first.json()["data"]["id"] == second.json()["data"]["id"]
+
+    from app.models.job_description import JobDescription
+
+    assert db_session.query(JobDescription).filter_by(job_id=job.id, user_id=user.id).count() == 1
+
+
 def test_create_from_url_surfaces_fetch_failure_as_400(client, monkeypatch):
     test_client, user = client
 

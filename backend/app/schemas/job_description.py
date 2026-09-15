@@ -12,6 +12,10 @@ class JobDescriptionCreate(BaseModel):
     # applies independently to text extracted from a fetched `url`.
     text: str | None = Field(default=None, max_length=50_000)
     url: str | None = Field(default=None, max_length=2048)
+    # Set when this JobDescription is bridged from an imported Job (Task 9's
+    # find-or-create path in create_job_description) rather than pasted/
+    # fetched from scratch. Optional -- native paste/URL flows never set it.
+    job_id: str | None = None
 
     @model_validator(mode="after")
     def check_exactly_one_source(self) -> "JobDescriptionCreate":

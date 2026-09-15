@@ -47,7 +47,17 @@ class LocalStorage(StorageProvider):
             os.remove(path)
 
 
-storage = LocalStorage(settings.UPLOAD_DIR)
+def _build_storage() -> StorageProvider:
+    """The actual LocalStorage(...) construction, factored out of the
+    module-level singleton so get_storage_for_background can build/return
+    the same provider without going through the get_storage() FastAPI
+    dependency -- mirrors app/core/llm_provider.py's
+    _build_anthropic_provider factoring for the same reason (a background
+    task has no request-scoped Depends() to resolve)."""
+    return LocalStorage(settings.UPLOAD_DIR)
+
+
+storage = _build_storage()
 
 
 def get_storage() -> StorageProvider:
@@ -56,4 +66,16 @@ def get_storage() -> StorageProvider:
     temp-directory instance the same way `get_db` is overridden with a
     test session, instead of writing test fixture files into the real
     backend/uploads directory."""
+    return storage
+
+
+def get_storage_for_background() -> StorageProvider:
+    """Same storage as get_storage, for callers with no FastAPI request to
+    depend on (app/core/bulk_tailor.py's BackgroundTasks entry point).
+    Unlike get_llm_provider_for_background, there's no admin-toggle/db-backed
+    config to skip here -- storage has no provider_settings row -- so this
+    just returns the same module-level singleton. Kept as its own function
+    (rather than bulk_tailor.py importing `storage` directly) so its
+    dependency story mirrors get_llm_provider_for_background's, and tests
+    can monkeypatch it the same way."""
     return storage

@@ -2,10 +2,12 @@ import json
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.bulk_ops import run_analyze_batch
+from app.core.bulk_tailor import run_tailor_batch
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.import_parser import ImportParseError
 from app.core.job_dedup import count_sources_batch
@@ -191,4 +193,41 @@ async def retry_failed_analysis(
     db.refresh(op)
 
     background_tasks.add_task(run_analyze_batch, op.id, current_user.id, prior.failed_job_ids)
+    return {"data": _summarize_bulk_operation(op), "error": None}
+
+
+class BulkTailorRequest(BaseModel):
+    job_ids: list[str]
+
+
+@router.post("/tailor-bulk", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
+async def tailor_bulk(
+    request: Request,
+    payload: BulkTailorRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # visible_to_user_clause, not is_visible_to, since this filters a batch
+    # of ids in one query rather than checking an already-fetched Job --
+    # the same enforcement point as every other Job query scoped to a user
+    # in this file (see get_import above). A job the caller can't see
+    # (imported privately by someone else) is silently dropped here, same
+    # as analyze_import_batch's job_ids query -- never scheduled, and never
+    # surfaced as a per-job failure since the caller never should have known
+    # it existed.
+    visible_ids = list(
+        db.scalars(
+            select(Job.id).where(Job.id.in_(payload.job_ids), visible_to_user_clause(current_user.id))
+        ).all()
+    )
+    if not visible_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="None of the requested jobs were found")
+
+    op = BulkOperation(user_id=current_user.id, op_type="tailor", job_ids=visible_ids, status="running")
+    db.add(op)
+    db.commit()
+    db.refresh(op)
+    background_tasks.add_task(run_tailor_batch, op.id, current_user.id, visible_ids)
     return {"data": _summarize_bulk_operation(op), "error": None}

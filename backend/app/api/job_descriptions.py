@@ -94,12 +94,29 @@ async def create_job_description(
 
     title = (payload.title or default_title).strip()[:255] or "Untitled"
 
+    # find-or-create bridge: when this create call is tagged with the Job it
+    # came from (bulk_tailor.py's _bridge_job_description, or a future
+    # native-job "Tailor Resume" click), a repeat call for the same
+    # (job_id, user) must return the existing row instead of spawning a
+    # duplicate JobDescription -- this is the sole idempotency guard for
+    # that path, so it must run before the JobDescription(...) construction
+    # below, not after.
+    if payload.job_id:
+        existing = db.scalar(
+            select(JobDescription).where(
+                JobDescription.job_id == payload.job_id, JobDescription.user_id == current_user.id
+            )
+        )
+        if existing is not None:
+            return {"data": _serialize(existing), "error": None}
+
     jd = JobDescription(
         user_id=current_user.id,
         title=title,
         source=source,
         source_url=source_url,
         raw_text=raw_text,
+        job_id=payload.job_id,
     )
     db.add(jd)
     db.commit()
@@ -215,18 +232,16 @@ def match_job_description(
     return {"data": result, "error": None}
 
 
-@router.post("/{job_description_id}/tailor", dependencies=[Depends(require_csrf_header)])
-@limiter.limit("10/minute")
-async def tailor_job_description(
-    request: Request,
-    job_description_id: str,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-    llm: LLMProvider = Depends(get_llm_provider),
-    storage: StorageProvider = Depends(get_storage),
-):
-    jd = _get_owned_jd(db, job_description_id, current_user)
-
+async def _tailor_for_job_description(
+    db: Session, jd: JobDescription, current_user: User, llm: LLMProvider, storage: StorageProvider
+) -> dict:
+    """The full tailor pipeline (JD analysis if not cached ->
+    generate_tailored_profile -> ATS score -> match -> PDF -> ResumeVersion),
+    extracted out of tailor_job_description so app/core/bulk_tailor.py (Task
+    9) can call the EXACT same code for a bulk-tailor run instead of
+    reimplementing any part of it -- this module must never grow a second
+    tailoring engine. Raises HTTPException on any failure, same as the route
+    did before extraction; bulk_tailor.py catches that per-job."""
     resume = current_user.resume
     if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload a resume first")
@@ -324,7 +339,22 @@ async def tailor_job_description(
     db.add(version)
     db.commit()
     db.refresh(version)
-    return {"data": _serialize_version(version, jd.title), "error": None}
+    return _serialize_version(version, jd.title)
+
+
+@router.post("/{job_description_id}/tailor", dependencies=[Depends(require_csrf_header)])
+@limiter.limit("10/minute")
+async def tailor_job_description(
+    request: Request,
+    job_description_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    llm: LLMProvider = Depends(get_llm_provider),
+    storage: StorageProvider = Depends(get_storage),
+):
+    jd = _get_owned_jd(db, job_description_id, current_user)
+    result = await _tailor_for_job_description(db, jd, current_user, llm, storage)
+    return {"data": result, "error": None}
 
 
 @router.get("/{job_description_id}/versions")

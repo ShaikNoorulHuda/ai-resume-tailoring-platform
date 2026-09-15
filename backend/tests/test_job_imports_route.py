@@ -333,6 +333,121 @@ def test_retry_failed_route_requires_csrf_header(app_client, monkeypatch):
     assert resp.status_code == 403
 
 
+class _FakeBulkTailorLLM:
+    """Deterministic, network-free stand-in for get_llm_provider_for_background
+    -- see _FakeBulkLLM's docstring above; same reasoning, for the tailor
+    pipeline's two distinct prompt shapes (JD analysis + resume tailoring)."""
+
+    async def complete(self, *, system, user, max_tokens=1024):
+        if "resume tailoring assistant" in system.lower():
+            return json.dumps({
+                "summary": None, "experience_order": [], "experience_descriptions": {},
+                "education_order": [], "projects_order": [], "projects_descriptions": {}, "skills": {},
+            })
+        return json.dumps({
+            "required_skills": [], "preferred_skills": [], "responsibilities": [],
+            "qualifications": [], "experience_requirements": [], "education_requirements": [],
+            "technologies": [], "certifications": [], "keywords": [], "soft_skills": [],
+        })
+
+
+class _FakeBulkTailorStorage:
+    def save(self, content, extension):
+        return f"fake/{extension}"
+
+
+def _patch_bulk_tailor(monkeypatch, db_session, llm=None, storage=None):
+    """run_tailor_batch opens its OWN session via SessionLocal -- point it at
+    a fresh sessionmaker bound to the SAME shared (StaticPool, in-memory)
+    engine as this fixture's db_session, never the literal db_session
+    object, so its own `finally: db.close()` can't detach this fixture's
+    objects out from under the rest of the test. Same technique as
+    _patch_bulk_ops above."""
+    monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", lambda: llm or _FakeBulkTailorLLM())
+    monkeypatch.setattr("app.core.bulk_tailor.get_storage_for_background", lambda: storage or _FakeBulkTailorStorage())
+
+
+def test_tailor_bulk_excludes_jobs_not_visible_to_caller(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_tailor(monkeypatch, db_session)
+
+    mine = Job(
+        source=f"external:{user.id}", external_id="tb1", title="Engineer", company="Acme",
+        location="London", description="D", url="u1", imported_by_user_id=user.id,
+    )
+    others = Job(
+        source="external:someone-else", external_id="tb2", title="Engineer", company="Acme",
+        location="London", description="D", url="u2", imported_by_user_id="someone-else",
+    )
+    db_session.add_all([mine, others])
+    db_session.commit()
+
+    resp = client.post(
+        "/api/jobs/tailor-bulk", json={"job_ids": [mine.id, others.id]}, headers=CSRF_HEADERS,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"]["total"] == 1
+
+
+def test_tailor_bulk_404s_when_no_jobs_visible(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_tailor(monkeypatch, db_session)
+
+    others = Job(
+        source="external:someone-else", external_id="tb3", title="Engineer", company="Acme",
+        location="London", description="D", url="u3", imported_by_user_id="someone-else",
+    )
+    db_session.add(others)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/tailor-bulk", json={"job_ids": [others.id]}, headers=CSRF_HEADERS)
+    assert resp.status_code == 400
+
+
+def test_tailor_bulk_requires_csrf_header(app_client, monkeypatch):
+    client, user, db_session = app_client
+    _patch_bulk_tailor(monkeypatch, db_session)
+
+    mine = Job(
+        source=f"external:{user.id}", external_id="tb4", title="Engineer", company="Acme",
+        location="London", description="D", url="u4", imported_by_user_id=user.id,
+    )
+    db_session.add(mine)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/tailor-bulk", json={"job_ids": [mine.id]})
+    assert resp.status_code == 403
+
+
+def test_tailor_bulk_creates_resume_version_for_visible_job(app_client, monkeypatch):
+    from app.models.resume import Resume
+    from app.models.resume_version import ResumeVersion
+
+    client, user, db_session = app_client
+    _patch_bulk_tailor(monkeypatch, db_session)
+
+    db_session.add(Resume(
+        user_id=user.id, original_filename="r.pdf", storage_path="/tmp/r.pdf", file_type="pdf",
+        file_size_bytes=1, structured_profile={"experience": [], "education": [], "projects": [], "skills": {}},
+    ))
+    mine = Job(
+        source=f"external:{user.id}", external_id="tb5", title="Engineer", company="Acme",
+        location="London", description="D", url="u5", imported_by_user_id=user.id,
+    )
+    db_session.add(mine)
+    db_session.commit()
+
+    resp = client.post("/api/jobs/tailor-bulk", json={"job_ids": [mine.id]}, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    op_id = resp.json()["data"]["id"]
+
+    op_data = client.get(f"/api/jobs/bulk-operations/{op_id}").json()["data"]
+    assert op_data["processed_count"] == 1
+    assert op_data["failed_count"] == 0
+    assert db_session.query(ResumeVersion).filter_by(user_id=user.id).count() == 1
+
+
 def test_get_import_route_includes_job_list(app_client, monkeypatch):
     client, user, db_session = app_client
     _patch_bulk_ops(monkeypatch, db_session)
