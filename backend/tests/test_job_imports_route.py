@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+from sqlalchemy.orm import sessionmaker
 
 from app.api.job_imports import router as job_imports_router
 from app.core.security import create_access_token
@@ -169,10 +170,14 @@ def _patch_bulk_ops(monkeypatch, db_session, llm=None):
     """run_analyze_batch opens its OWN session via SessionLocal, which by
     default is bound to app.database's real engine -- a different
     in-memory SQLite database than this test's db_session fixture (and one
-    that never had Base.metadata.create_all run against it). Point it at
-    the fixture's session/engine instead, same technique test_bulk_ops.py
-    uses."""
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", lambda: db_session)
+    that never had Base.metadata.create_all run against it). Point it at a
+    fresh sessionmaker bound to the SAME shared (StaticPool, in-memory)
+    engine as this fixture instead of the literal db_session object --
+    run_analyze_batch's own `finally: db.close()` would otherwise detach
+    every object this test app's `get_db` override (also db_session,
+    line 44) depends on for the rest of the request/test. Same technique
+    test_bulk_ops.py uses."""
+    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
     monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: llm or _FakeBulkLLM())
 
 
