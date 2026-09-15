@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 from app.schemas.job import NormalizedJob
@@ -10,8 +10,16 @@ _NUMERIC_PATTERN = re.compile(r"^\d+(\.\d+)?$")
 
 @dataclass
 class RowValidation:
+    """`reason` is reserved for the fatal condition that makes a row
+    unimportable (`valid=False`, `NormalizedJob` is None) or for the
+    existing non-fatal "can't AI-match" note when description is missing.
+    `warnings` carries additional non-fatal flags that do NOT affect
+    `valid` or drop the row -- e.g. a malformed/rejected URL that was
+    blanked but shouldn't silently disappear from the caller's view."""
+
     valid: bool
     reason: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 def _get(row: dict[str, str], mapping: dict[str, str | None], field: str) -> str:
@@ -44,8 +52,17 @@ def normalize_row(row: dict[str, str], mapping: dict[str, str | None]) -> tuple[
     description = _get(row, mapping, "description")
     company = _get(row, mapping, "company")
     location = _get(row, mapping, "location")
-    url = _clean_url(_get(row, mapping, "url"))
+    raw_url = _get(row, mapping, "url")
+    url = _clean_url(raw_url)
     source_label = _get(row, mapping, "source_label") or None
+
+    warnings: list[str] = []
+    if raw_url and not url:
+        # The source had a URL-like value but _clean_url rejected it
+        # (malformed/unsafe scheme) -- flag it as a non-fatal warning
+        # rather than silently dropping it with no trace. A row with no
+        # URL at all in the source is not warning-worthy.
+        warnings.append("URL was malformed or unsafe and was dropped")
 
     job = NormalizedJob(
         external_id="",  # assigned by the caller once persisted (Task 4) -- not derivable from row content alone
@@ -65,11 +82,11 @@ def normalize_row(row: dict[str, str], mapping: dict[str, str | None]) -> tuple[
             "original_title": title,
             "original_location": location,
             "original_description": description,
-            "original_url": _get(row, mapping, "url"),  # the raw text, even if _clean_url rejected it
+            "original_url": raw_url,  # the raw text, even if _clean_url rejected it
             "original_source": source_label,
         },
     )
 
     if not description:
-        return job, RowValidation(valid=True, reason="Cannot AI-match — Job Description missing")
-    return job, RowValidation(valid=True, reason=None)
+        return job, RowValidation(valid=True, reason="Cannot AI-match — Job Description missing", warnings=warnings)
+    return job, RowValidation(valid=True, reason=None, warnings=warnings)

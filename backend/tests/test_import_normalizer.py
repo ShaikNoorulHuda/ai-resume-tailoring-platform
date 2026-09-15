@@ -52,10 +52,33 @@ def test_malformed_url_is_dropped_not_stored():
     assert job.url == ""
 
 
+def test_malformed_url_sets_a_warning_but_row_stays_valid():
+    """Regression test for review finding: a malformed/unsafe URL must be
+    flagged as a non-fatal warning (row still normalizes, valid stays
+    True, NormalizedJob is not None) -- distinct from the fatal
+    missing-description 'reason' that marks a row unimportable."""
+    row = {"Job Role": "AI Engineer", "Full Job Description": "JD", "Apply URL": "javascript:alert(1)"}
+    job, validation = normalize_row(row, BASE_MAPPING)
+    assert job is not None
+    assert job.url == ""
+    assert validation.valid is True
+    assert any("url" in w.lower() for w in validation.warnings)
+    assert job.import_raw["original_url"] == "javascript:alert(1)"
+
+
 def test_missing_url_is_dropped_not_stored():
     row = {"Job Role": "AI Engineer", "Full Job Description": "JD"}
     job, _ = normalize_row(row, BASE_MAPPING)
     assert job.url == ""
+
+
+def test_missing_url_does_not_set_a_warning():
+    """A URL column that's simply empty in the source (never provided) is
+    not warning-worthy -- only a URL-like value that got rejected is."""
+    row = {"Job Role": "AI Engineer", "Full Job Description": "JD"}
+    job, validation = normalize_row(row, BASE_MAPPING)
+    assert job is not None
+    assert validation.warnings == []
 
 
 def test_salary_text_is_parsed_when_unambiguous():

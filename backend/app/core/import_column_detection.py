@@ -31,46 +31,65 @@ def _clean(header: str) -> str:
     return re.sub(r"\s+", " ", header.strip().lower())
 
 
+def _matches(synonym: str, cleaned: str) -> bool:
+    """Word-boundary-aware containment check: `synonym` must appear in
+    `cleaned` as a whole token (or contiguous run of tokens for a
+    multi-word synonym), not merely as a substring. This stops a short
+    synonym like "source" from matching inside an unrelated word like
+    "outsourced" (no boundary between the 't' and 's'), while still
+    matching "source" inside "Source" or "Job Source"."""
+    return re.search(rf"\b{re.escape(synonym)}\b", cleaned) is not None
+
+
 def detect_columns(headers: list[str]) -> dict[str, str | None]:
     """Best-effort fuzzy match: each header is compared (case/whitespace-
-    insensitive) against every target field's synonym list; a header
-    matches the first target field whose synonym equals or is contained in
-    it (checked longest-synonym-first so "salary min" doesn't get claimed
-    by the plain "salary" fallback before the more specific "min salary").
+    insensitive, word-boundary-aware) against every target field's synonym
+    list. For every (header, field) pair we take that field's longest
+    matching synonym as the strength of that pair's match, then assign
+    headers to fields greedily, strongest match first (ties broken by
+    TARGET_FIELDS declaration order for determinism). This is a per-header
+    best-match ranking rather than a fixed global field order, so a
+    compound header like "Location (Remote/Hybrid/On-site)" -- which
+    contains word-boundary matches for both "location" (len 8) and
+    remote_type's "on-site" (len 7) -- resolves to whichever field matched
+    more of the header's own text (location), instead of whichever field
+    happened to be checked first.
     Every field in TARGET_FIELDS is always a key in the result, possibly
     mapped to None. A header claimed by one field is never reused by
-    another."""
+    another, and a field claimed by one header is never reassigned."""
     result: dict[str, str | None] = {field: None for field in TARGET_FIELDS}
-    claimed: set[str] = set()
+    claimed_headers: set[str] = set()
+    claimed_fields: set[str] = set()
 
-    ordered_fields = sorted(
-        TARGET_FIELDS,
-        key=lambda field: max((len(s) for s in _SYNONYMS.get(field, [])), default=0),
-        reverse=True,
-    )
-
-    for field in ordered_fields:
-        for header in headers:
-            if header in claimed:
-                continue
-            cleaned = _clean(header)
+    # (match_len, field_declaration_index, field, header)
+    candidates: list[tuple[int, int, str, str]] = []
+    for header in headers:
+        cleaned = _clean(header)
+        for field_index, field in enumerate(TARGET_FIELDS):
+            best_len = 0
             for synonym in _SYNONYMS.get(field, [field]):
-                if synonym == cleaned or synonym in cleaned:
-                    result[field] = header
-                    claimed.add(header)
-                    break
-            if result[field] is not None:
-                break
+                if _matches(synonym, cleaned):
+                    best_len = max(best_len, len(synonym))
+            if best_len:
+                candidates.append((best_len, field_index, field, header))
+
+    candidates.sort(key=lambda c: (-c[0], c[1]))
+    for _match_len, _field_index, field, header in candidates:
+        if field in claimed_fields or header in claimed_headers:
+            continue
+        result[field] = header
+        claimed_fields.add(field)
+        claimed_headers.add(header)
 
     # Bare "salary" (no min/max/currency qualifier) falls back to salary_min
     # only if salary_min wasn't already matched by something more specific.
     if result["salary_min"] is None:
         for header in headers:
-            if header in claimed:
+            if header in claimed_headers:
                 continue
             if _clean(header) == "salary":
                 result["salary_min"] = header
-                claimed.add(header)
+                claimed_headers.add(header)
                 break
 
     return result

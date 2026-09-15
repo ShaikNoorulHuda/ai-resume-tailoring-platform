@@ -32,6 +32,11 @@ def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
     for raw_row in rows_iter:
         if all(cell is None for cell in raw_row):
             continue
+        # Bail out the moment we exceed MAX_ROWS instead of finishing the
+        # full iteration first -- avoids materializing an oversized file
+        # in memory just to reject it a moment later.
+        if len(rows) >= MAX_ROWS:
+            raise ImportParseError(f"File has more than {MAX_ROWS} rows, exceeding the {MAX_ROWS}-row limit")
         rows.append({headers[i]: ("" if raw_row[i] is None else str(raw_row[i])) for i in range(len(headers))})
     return headers, rows
 
@@ -45,7 +50,13 @@ def _parse_csv(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
     headers = reader.fieldnames
     if not headers:
         raise ImportParseError("The spreadsheet has no data")
-    rows = [{k: (v or "") for k, v in row.items()} for row in reader]
+    rows = []
+    for row in reader:
+        # Same early bail-out as _parse_xlsx: check incrementally rather
+        # than materializing every row before the MAX_ROWS check.
+        if len(rows) >= MAX_ROWS:
+            raise ImportParseError(f"File has more than {MAX_ROWS} rows, exceeding the {MAX_ROWS}-row limit")
+        rows.append({k: (v or "") for k, v in row.items()})
     return list(headers), rows
 
 
@@ -63,6 +74,7 @@ def parse_upload(filename: str, content: bytes) -> tuple[list[str], list[dict[st
 
     if not rows:
         raise ImportParseError("The spreadsheet has no data rows")
-    if len(rows) > MAX_ROWS:
-        raise ImportParseError(f"File has {len(rows)} rows, exceeding the {MAX_ROWS}-row limit")
+    # NOTE: the MAX_ROWS check itself now happens inside _parse_xlsx/_parse_csv,
+    # incrementally during row iteration, so an oversized file is rejected
+    # before the full row list is ever materialized (see those functions).
     return headers, rows
