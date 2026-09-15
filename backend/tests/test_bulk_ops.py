@@ -1,6 +1,7 @@
 import uuid
 
 import pytest
+from sqlalchemy.orm import sessionmaker
 
 from app.core.bulk_ops import run_analyze_batch
 from app.models.bulk_operation import BulkOperation
@@ -41,9 +42,15 @@ async def test_run_analyze_batch_analyzes_every_job_and_updates_progress(db_sess
     db_session.add(op)
     db_session.commit()
 
-    # run_analyze_batch opens its OWN session via SessionLocal -- point that
-    # at the same in-memory engine this test's db_session fixture uses.
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", lambda: db_session)
+    # run_analyze_batch opens its OWN session via SessionLocal and closes it
+    # when done -- point SessionLocal at a fresh sessionmaker bound to the
+    # SAME shared (StaticPool, in-memory) engine as this test's db_session
+    # fixture, rather than handing it the literal db_session object. That
+    # way run_analyze_batch gets a genuinely separate Session it can safely
+    # .close() without detaching db_session's own objects (e.g. the
+    # `op`/`job` refresh() calls below), while both sessions still see each
+    # other's committed rows through the shared connection.
+    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
     monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: _FakeLLM())
 
     await run_analyze_batch(op.id, user.id, [j.id for j in jobs])
@@ -73,7 +80,7 @@ async def test_run_analyze_batch_skips_already_analyzed_jobs(db_session, monkeyp
             calls.append(1)
             raise AssertionError("should never be called for an already-analyzed job")
 
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
     monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: _CountingLLM())
 
     await run_analyze_batch(op.id, user.id, [jobs[0].id])
@@ -100,7 +107,7 @@ async def test_run_analyze_batch_records_failures_without_aborting(db_session, m
     db_session.add(op)
     db_session.commit()
 
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
     monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: _FlakyLLM())
 
     await run_analyze_batch(op.id, user.id, [j.id for j in jobs])

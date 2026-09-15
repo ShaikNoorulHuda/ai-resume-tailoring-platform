@@ -7,22 +7,21 @@ process restart (a running BulkOperation left mid-flight by a crash simply
 never finishes) -- see docs/superpowers/specs for the brainstorming
 decision. Never disguise this as a real durable queue.
 
-Consumes the EXISTING analyze_job_description/compute_job_match functions
-directly -- this module must never grow a second analysis or matching
-engine."""
+Consumes the EXISTING analyze_job_description function directly -- this
+module must never grow a second analysis engine. It does not compute or
+persist a match score: compute_job_match is a pure, request-time
+computation (see app/api/jobs.py) and deliberately stays out of this
+per-job path -- see _analyze_one's docstring for why."""
 
 import asyncio
 import logging
 
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
-from app.core.job_matching import compute_job_match
 from app.core.llm_provider import get_llm_provider_for_background
 from app.core.timeutil import utcnow
 from app.database import SessionLocal
 from app.models.bulk_operation import BulkOperation
 from app.models.job import Job
-from app.models.profile import UserProfile
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -41,34 +40,29 @@ def _dedupe(items: list[str]) -> list[str]:
     return result
 
 
-def _user_profile_dict(profile: UserProfile | None) -> dict:
-    if profile is None:
-        return {
-            "remote_preference": None, "preferred_cities": [], "preferred_countries": [],
-            "salary_min": None, "salary_currency": None,
-        }
-    return {
-        "remote_preference": profile.remote_preference,
-        "preferred_cities": profile.preferred_cities or [],
-        "preferred_countries": profile.preferred_countries or [],
-        "salary_min": profile.salary_min,
-        "salary_currency": profile.salary_currency,
-    }
-
-
 async def _analyze_one(db, llm, job_id: str) -> None:
     """Analyzes a single job in-place and commits. A job that already has
     an `analysis` is left untouched (and never re-billed against the LLM)
     -- this is what makes retry-failed and a re-POST to /analyze safe to
     call against an already-partially-analyzed batch. Missing JD text is
     never LLM-filled -- it's a hard failure surfaced to the caller as a
-    per-job failure, never fabricated."""
+    per-job failure, never fabricated.
+
+    Populates job.analysis only. Bulk-analyze does not compute a match
+    score -- compute_job_match is a pure, uncached computation that every
+    other consumer of it (app/api/jobs.py) already calls fresh at
+    request-time, so caching it here would just be a second, staler source
+    of truth. It's also unrelated to whether the JD analysis itself
+    succeeded, so it must not share this function's try/except with the
+    caller -- a match-computation failure must never get a job wrongly
+    recorded in failed_job_ids after its (expensive, already-committed)
+    JD analysis in fact succeeded."""
     job = db.get(Job, job_id)
     if job is None:
         raise RuntimeError(f"Job {job_id} no longer exists")
     if job.analysis is None:
         if not job.description:
-            raise RuntimeError("Job Description missing — cannot AI-match")
+            raise RuntimeError("Job Description missing — cannot analyze")
         analysis = await analyze_job_description(llm, job.description)
         job.analysis = analysis
         job.analyzed_at = utcnow()
@@ -78,11 +72,6 @@ async def _analyze_one(db, llm, job_id: str) -> None:
         )
         db.commit()
         db.refresh(job)
-
-    user = db.get(User, job.imported_by_user_id) if job.imported_by_user_id else None
-    resume = user.resume if user else None
-    if resume is not None:
-        compute_job_match(resume.structured_profile or {}, _user_profile_dict(user.profile if user else None), job, job.analysis)
 
 
 async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[str]) -> None:
@@ -95,34 +84,35 @@ async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[
     Bounded to MAX_CONCURRENT_ANALYSES concurrent LLM calls. One job's
     failure is recorded and never aborts the rest of the batch -- callers
     read `failed_job_ids`/`failed_count` on the BulkOperation to see what
-    needs a retry."""
+    needs a retry.
+
+    Closes its own session in `finally`, same as every other SessionLocal()
+    consumer in this codebase (app/database.py's get_db) -- this is the
+    only thing standing between a bulk-analyze run and connection-pool
+    exhaustion under concurrent requests, and it's also what releases the
+    session/transaction if anything above raises before this point."""
     db = SessionLocal()
-    llm = get_llm_provider_for_background()
-    semaphore = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
+    try:
+        llm = get_llm_provider_for_background()
+        semaphore = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
 
-    async def _guarded(job_id: str) -> tuple[str, Exception | None]:
-        async with semaphore:
-            try:
-                await _analyze_one(db, llm, job_id)
-                return job_id, None
-            except (JdAnalysisError, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
-                logger.warning("bulk analyze failed for job %s: %s", job_id, exc)
-                db.rollback()
-                return job_id, exc
+        async def _guarded(job_id: str) -> tuple[str, Exception | None]:
+            async with semaphore:
+                try:
+                    await _analyze_one(db, llm, job_id)
+                    return job_id, None
+                except (JdAnalysisError, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
+                    logger.warning("bulk analyze failed for job %s: %s", job_id, exc)
+                    db.rollback()
+                    return job_id, exc
 
-    # Deliberately no `finally: db.close()` here -- this session is the
-    # background task's own for the rest of its life (nothing else shares
-    # it), and closing it would expunge/detach the BulkOperation and Job
-    # rows just committed, which breaks a caller (or test) that reads them
-    # back through a still-open reference to the same session object right
-    # after this coroutine returns. Letting it fall out of scope releases
-    # its connection back to the pool once garbage collected, same as any
-    # other short-lived script-style session in this codebase.
-    results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
-    op = db.get(BulkOperation, bulk_operation_id)
-    failed = [job_id for job_id, exc in results if exc is not None]
-    op.processed_count = len(job_ids) - len(failed)
-    op.failed_count = len(failed)
-    op.failed_job_ids = failed
-    op.status = "done"
-    db.commit()
+        results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
+        op = db.get(BulkOperation, bulk_operation_id)
+        failed = [job_id for job_id, exc in results if exc is not None]
+        op.processed_count = len(job_ids) - len(failed)
+        op.failed_count = len(failed)
+        op.failed_job_ids = failed
+        op.status = "done"
+        db.commit()
+    finally:
+        db.close()

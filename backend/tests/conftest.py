@@ -24,6 +24,14 @@ def db_session():
     # database, so queries issued from inside a route fail with
     # "no such table". StaticPool keeps the whole fixture on one shared
     # connection regardless of which thread uses it.
+    #
+    # The engine itself isn't exposed as a separate fixture: a test whose
+    # production code needs to open its own, genuinely separate Session
+    # (e.g. one it can safely .close() without detaching this session's
+    # objects) can bind a fresh sessionmaker() to `db_session.bind` --
+    # SQLAlchemy always exposes the engine a Session was constructed with
+    # via that attribute -- and still see this fixture's committed rows
+    # over the same shared connection.
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
