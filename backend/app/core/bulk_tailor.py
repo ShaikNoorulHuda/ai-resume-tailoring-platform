@@ -86,7 +86,16 @@ async def run_tailor_batch(bulk_operation_id: str, user_id: str, job_ids: list[s
     batch. Closes its own session in `finally`, same as run_analyze_batch --
     this is what releases the session/transaction if anything above raises
     before that point, and what keeps a bulk-tailor run from leaking a
-    connection out of the pool."""
+    connection out of the pool.
+
+    Each concurrently-gathered job gets its OWN SessionLocal() session
+    (opened and closed inside `_guarded`), never the outer `db` shared
+    across the gather -- see run_analyze_batch's docstring in bulk_ops.py
+    for why a shared session's rollback()/commit() on one job would
+    corrupt another still-in-flight job's uncommitted state (the tailor
+    pipeline's multiple real await points make this the more, not less,
+    exposed of the two sibling modules). The outer `db` is only touched
+    before/after the gather completes, never concurrently."""
     db = SessionLocal()
     try:
         llm = get_llm_provider_for_background()
@@ -95,13 +104,16 @@ async def run_tailor_batch(bulk_operation_id: str, user_id: str, job_ids: list[s
 
         async def _guarded(job_id: str) -> tuple[str, Exception | None]:
             async with semaphore:
+                job_db = SessionLocal()
                 try:
-                    await _tailor_one(db, llm, storage, user_id, job_id)
+                    await _tailor_one(job_db, llm, storage, user_id, job_id)
                     return job_id, None
                 except (HTTPException, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
                     logger.warning("bulk tailor failed for job %s: %s", job_id, exc)
-                    db.rollback()
+                    job_db.rollback()
                     return job_id, exc
+                finally:
+                    job_db.close()
 
         results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
         op = db.get(BulkOperation, bulk_operation_id)

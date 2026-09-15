@@ -86,6 +86,17 @@ async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[
     read `failed_job_ids`/`failed_count` on the BulkOperation to see what
     needs a retry.
 
+    Each concurrently-gathered job gets its OWN SessionLocal() session
+    (opened and closed inside `_guarded`), not a session shared across the
+    gather. A shared session's `.rollback()` on one job's failure would
+    discard every other still-in-flight job's uncommitted work, and one
+    job's `.commit()` would prematurely persist another's -- a real risk
+    once `analyze_job_description`'s `await` genuinely suspends (this
+    module's fake-LLM tests never do, so this couldn't be caught by
+    running them). The outer `db` session below is only ever touched
+    before/after the gather completes, never concurrently, so sharing it
+    for the BulkOperation update is safe.
+
     Closes its own session in `finally`, same as every other SessionLocal()
     consumer in this codebase (app/database.py's get_db) -- this is the
     only thing standing between a bulk-analyze run and connection-pool
@@ -98,13 +109,16 @@ async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[
 
         async def _guarded(job_id: str) -> tuple[str, Exception | None]:
             async with semaphore:
+                job_db = SessionLocal()
                 try:
-                    await _analyze_one(db, llm, job_id)
+                    await _analyze_one(job_db, llm, job_id)
                     return job_id, None
                 except (JdAnalysisError, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
                     logger.warning("bulk analyze failed for job %s: %s", job_id, exc)
-                    db.rollback()
+                    job_db.rollback()
                     return job_id, exc
+                finally:
+                    job_db.close()
 
         results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
         op = db.get(BulkOperation, bulk_operation_id)
