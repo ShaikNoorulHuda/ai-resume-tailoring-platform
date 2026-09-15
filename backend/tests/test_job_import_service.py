@@ -61,6 +61,16 @@ def test_confirm_persists_jobs_privately_scoped_to_the_user(db_session):
     assert titles == {"AI Engineer", "ML Engineer"}
 
 
+def test_confirm_marks_batch_status_done_on_success(db_session):
+    user = _user(db_session)
+    mapping = preview_import("jobs.xlsx", SAMPLE)["mapping"]
+    batch = confirm_import(db_session, user.id, "jobs.xlsx", SAMPLE, mapping)
+    assert batch.status == "done"
+
+    persisted = db_session.query(ImportBatch).filter(ImportBatch.id == batch.id).one()
+    assert persisted.status == "done"
+
+
 def test_confirm_flags_missing_description_without_fabricating_one(db_session):
     user = _user(db_session)
     content = _xlsx([

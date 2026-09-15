@@ -79,7 +79,46 @@ def test_confirm_route_persists_and_returns_batch(app_client):
     assert resp.status_code == 200
     body = resp.json()["data"]
     assert body["valid_rows"] == 1
+    assert body["status"] == "done"
     assert db_session.query(ImportBatch).count() == 1
+
+
+def test_list_imports_route_reports_done_status_after_confirm(app_client):
+    client, user, db_session = app_client
+    preview = client.post(
+        "/api/jobs/import",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()["data"]
+    client.post(
+        "/api/jobs/import/confirm",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"mapping": json.dumps(preview["mapping"])},
+        headers=CSRF_HEADERS,
+    )
+
+    resp = client.get("/api/jobs/imports")
+    assert resp.status_code == 200
+    batches = resp.json()["data"]
+    assert len(batches) == 1
+    assert batches[0]["status"] == "done"
+
+
+def test_get_import_route_reports_done_status_after_confirm(app_client):
+    client, user, db_session = app_client
+    preview = client.post(
+        "/api/jobs/import",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()["data"]
+    confirm_body = client.post(
+        "/api/jobs/import/confirm",
+        files={"file": ("jobs.xlsx", SAMPLE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"mapping": json.dumps(preview["mapping"])},
+        headers=CSRF_HEADERS,
+    ).json()["data"]
+
+    resp = client.get(f"/api/jobs/imports/{confirm_body['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["data"]["status"] == "done"
 
 
 def test_confirm_route_requires_csrf_header(app_client):

@@ -139,6 +139,10 @@ def confirm_import(
     batch.duplicate_rows = duplicate_count
     batch.missing_description_rows = missing_description_count
     batch.invalid_rows = invalid_count
+    # "done" here means the import itself (parsing + persisting rows) finished
+    # successfully -- NOT that LLM analysis is done. "analyzing" is reserved
+    # for a future background analyze-pipeline task that doesn't exist yet.
+    batch.status = "done"
     db.commit()
     db.refresh(batch)
     return batch
