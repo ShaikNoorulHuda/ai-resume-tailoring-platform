@@ -10,6 +10,7 @@ from app.core.job_provider import JobProvider, JobProviderError, get_job_provide
 from app.core.provider_settings import ProviderDisabledError
 from app.core.security import create_access_token
 from app.database import get_db
+from app.models.import_batch import ImportBatch
 from app.models.job import Job
 from app.models.user import User, UserRole
 from app.models.usage_event import UsageEvent
@@ -487,6 +488,79 @@ def _search_query_count(app_client, run_id, n_duplicates):
     assert len(body["jobs"]) == 1  # all duplicates collapsed to the one canonical
     assert body["jobs"][0]["id"] == canonical.id
     return len(queries)
+
+
+def _seed_imported_job(db_session, *, owner_id, batch_suffix="1", job_suffix="1"):
+    """Mirrors test_import_models.py's test_job_can_be_imported_privately
+    fixture shape: a real ImportBatch row (import_batch_id is a genuine FK)
+    plus one Job privately owned by `owner_id`."""
+    batch = ImportBatch(
+        id=str(uuid.uuid4()), user_id=owner_id, original_filename=f"jobs-{batch_suffix}.xlsx",
+        column_mapping={"Company": "company"}, total_rows=1, valid_rows=1,
+        duplicate_rows=0, missing_description_rows=0, invalid_rows=0, status="pending",
+    )
+    db_session.add(batch)
+    db_session.commit()
+
+    job = Job(
+        source=f"external:{owner_id}", external_id=f"row-{job_suffix}", title="AI Engineer", company="Company A",
+        location="London", description="Full JD text.", requirements=[], skills=[],
+        url="https://example.com/apply", source_type="external_excel",
+        imported_by_user_id=owner_id, import_batch_id=batch.id,
+    )
+    db_session.add(job)
+    db_session.commit()
+    db_session.refresh(job)
+    return batch, job
+
+
+def test_search_by_import_batch_id_bypasses_the_provider(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    batch, job = _seed_imported_job(db_session, owner_id=user.id)
+
+    resp = client.get("/api/jobs/search", params={"import_batch_id": batch.id})
+
+    assert resp.status_code == 200
+    # The provider dependency is still injected (unchanged Depends), but
+    # its .search() coroutine must never actually be called on this path.
+    assert fake_provider.received_params is None
+    body = resp.json()["data"]
+    assert len(body["jobs"]) == 1
+    assert body["jobs"][0]["id"] == job.id
+    assert body["jobs"][0]["source_type"] == "external_excel"
+    assert body["jobs"][0]["import_batch_id"] == batch.id
+
+
+def test_search_by_import_batch_id_excludes_another_users_import(app_client):
+    """Privacy-critical: even knowing (or guessing) a real batch id that
+    belongs to a DIFFERENT user must never leak that user's private
+    import — the route scopes by import_batch_id AND
+    imported_by_user_id == current_user.id together, never by batch id
+    alone."""
+    client, user, fake_provider, db_session = app_client
+
+    other = User(id=str(uuid.uuid4()), email="other-importer@example.com", password_hash="x", full_name="Other", role=UserRole.USER)
+    db_session.add(other)
+    db_session.commit()
+    batch, _job = _seed_imported_job(db_session, owner_id=other.id)
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.get("/api/jobs/search", params={"import_batch_id": batch.id})
+
+    assert resp.status_code == 200
+    assert resp.json()["data"]["jobs"] == []
+    assert fake_provider.received_params is None
+
+
+def test_search_by_import_batch_id_does_not_record_a_job_search_event(app_client):
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    batch, _job = _seed_imported_job(db_session, owner_id=user.id)
+
+    client.get("/api/jobs/search", params={"import_batch_id": batch.id})
+
+    assert db_session.query(UsageEvent).filter_by(event_type="job_search").count() == 0
 
 
 def test_search_query_count_does_not_scale_with_duplicate_count(app_client):

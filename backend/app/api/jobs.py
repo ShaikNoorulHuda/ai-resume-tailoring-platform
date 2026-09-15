@@ -76,6 +76,29 @@ def _serialize(
     }
 
 
+def _collapse_and_serialize(db: Session, user_id: str, jobs: list[Job]) -> list[dict]:
+    """Shared canonical-resolution + hidden-exclusion + serialization tail.
+    Used by both the provider-backed search path below and the
+    import_batch_id bypass path — same collapse/hide/state/source-count
+    logic either way, just fed a different starting job list, so the two
+    paths can't silently drift apart on things like hidden-job filtering."""
+    hidden_ids = hidden_job_ids(db, user_id)
+    resolved_by_job_id = resolve_canonical_batch(db, jobs)
+    canonical_jobs: list[Job] = []
+    seen_ids: set[str] = set()
+    for job in jobs:
+        canonical = resolved_by_job_id[job.id]
+        if canonical.id in hidden_ids:
+            continue
+        if canonical.id not in seen_ids:
+            seen_ids.add(canonical.id)
+            canonical_jobs.append(canonical)
+
+    state_rows = state_rows_for_jobs(db, user_id, [job.id for job in canonical_jobs])
+    source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
+    return [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in canonical_jobs]
+
+
 @router.get("/search")
 @limiter.limit("10/minute")
 async def search_jobs(
@@ -93,6 +116,7 @@ async def search_jobs(
     companies: list[str] | None = Query(None),
     skills: list[str] | None = Query(None),
     industries: list[str] | None = Query(None),
+    import_batch_id: str | None = None,
     page: int = 1,
     results_per_page: int = Query(20, ge=1, le=50),
     current_user: User = Depends(get_current_user),
@@ -107,6 +131,29 @@ async def search_jobs(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported experience_levels: {experience_levels}"
         )
+
+    if import_batch_id is not None:
+        # Imported-jobs view (the batch-detail page): these rows are
+        # already in our DB, privately owned by the importing user — never
+        # fetched from Adzuna, so the provider call is skipped entirely.
+        # Privacy-critical: scoped by import_batch_id AND
+        # imported_by_user_id == current_user.id TOGETHER. Never trust the
+        # batch id alone — a guessed/leaked id must never surface another
+        # user's private import (see visible_to_user_clause/is_visible_to
+        # in job_visibility.py for the same rule applied elsewhere).
+        jobs = list(
+            db.scalars(
+                select(Job).where(
+                    Job.import_batch_id == import_batch_id,
+                    Job.imported_by_user_id == current_user.id,
+                )
+            ).all()
+        )
+        serialized_jobs = _collapse_and_serialize(db, current_user.id, jobs)
+        return {
+            "data": {"jobs": serialized_jobs, "total_results": len(serialized_jobs), "page": 1},
+            "error": None,
+        }
 
     params = JobSearchParams(
         keywords=keywords,
@@ -165,8 +212,6 @@ async def search_jobs(
     jobs_by_id = {job.id: job for job in db.scalars(select(Job).where(Job.id.in_(job_ids_in_order))).all()}
     jobs = [jobs_by_id[job_id] for job_id in job_ids_in_order if job_id in jobs_by_id]
 
-    hidden_ids = hidden_job_ids(db, current_user.id)
-
     # Resolve every result to its canonical job and collapse to unique
     # canonicals, preserving first-appearance order — a page can otherwise
     # show the same canonical job twice if two of its duplicates both
@@ -174,23 +219,11 @@ async def search_jobs(
     # own corpus-wide numbers, unaffected by this display-level collapse.
     # Hidden exclusion is scoped to current_user only — another user's
     # search over the same shared `jobs` table is unaffected.
-    resolved_by_job_id = resolve_canonical_batch(db, jobs)
-    canonical_jobs: list[Job] = []
-    seen_ids: set[str] = set()
-    for job in jobs:
-        canonical = resolved_by_job_id[job.id]
-        if canonical.id in hidden_ids:
-            continue
-        if canonical.id not in seen_ids:
-            seen_ids.add(canonical.id)
-            canonical_jobs.append(canonical)
-
-    state_rows = state_rows_for_jobs(db, current_user.id, [job.id for job in canonical_jobs])
-    source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
+    serialized_jobs = _collapse_and_serialize(db, current_user.id, jobs)
 
     return {
         "data": {
-            "jobs": [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in canonical_jobs],
+            "jobs": serialized_jobs,
             "total_results": result.total_results,
             "page": result.page,
         },
