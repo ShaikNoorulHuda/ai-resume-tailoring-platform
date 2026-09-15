@@ -67,6 +67,21 @@ def test_a_formula_cell_with_no_cached_value_imports_as_literal_formula_text():
     assert rows[0]["Salary Min"] == "=cmd|'/c calc'!A1"
 
 
+def test_a_row_where_every_cell_is_an_uncached_formula_is_not_dropped_as_blank():
+    # cached_row is all-None for this row (every cell is an uncached
+    # formula), which must NOT be mistaken for a genuinely empty row --
+    # the row has real content once the raw-text fallback resolves it.
+    content = _xlsx_bytes([
+        ["Company", "Job Role", "Full Job Description"],
+        ["=cmd|'/c calc'!A1", "=1+1", "=2+2"],
+        ["Real Co", "Real Engineer", "Real JD"],
+    ])
+    headers, rows = parse_upload("jobs.xlsx", content)
+    assert len(rows) == 2
+    assert rows[0]["Company"] == "=cmd|'/c calc'!A1"
+    assert rows[1]["Company"] == "Real Co"
+
+
 def test_parses_csv_headers_and_rows():
     content = b"Company,Job Role,Location\r\nCompany A,AI Engineer,London\r\n"
     headers, rows = parse_upload("jobs.csv", content)

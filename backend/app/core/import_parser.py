@@ -45,14 +45,19 @@ def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
     headers = [str(cell) if cell is not None else "" for cell in header_row]
     rows = []
     for cached_row, raw_row in zip(cached_rows_iter, raw_rows_iter):
-        if all(cell is None for cell in cached_row):
+        resolved = [cached if cached is not None else raw for cached, raw in zip(cached_row, raw_row)]
+        # Blank-row check must run on the RESOLVED values, not cached_row
+        # alone -- a row where every mapped column happens to be an
+        # uncached formula (cached_row is all None) still has real content
+        # once the raw-text fallback is applied, and must not be silently
+        # dropped as if it were empty.
+        if all(cell is None for cell in resolved):
             continue
         # Bail out the moment we exceed MAX_ROWS instead of finishing the
         # full iteration first -- avoids materializing an oversized file
         # in memory just to reject it a moment later.
         if len(rows) >= MAX_ROWS:
             raise ImportParseError(f"File has more than {MAX_ROWS} rows, exceeding the {MAX_ROWS}-row limit")
-        resolved = [cached if cached is not None else raw for cached, raw in zip(cached_row, raw_row)]
         rows.append({headers[i]: ("" if resolved[i] is None else str(resolved[i])) for i in range(len(headers))})
     return headers, rows
 
