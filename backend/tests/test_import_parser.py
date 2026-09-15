@@ -1,3 +1,5 @@
+import zipfile
+
 import pytest
 from openpyxl import Workbook
 from io import BytesIO
@@ -15,6 +17,28 @@ def _xlsx_bytes(rows: list[list[str]]) -> bytes:
     return buf.getvalue()
 
 
+def _xlsx_bytes_with_cached_formula(formula: str, cached_value: str) -> bytes:
+    """Builds an xlsx whose one data cell carries BOTH a formula and a
+    cached <v> result, exactly like real Excel writes after a user opens
+    and saves a workbook containing a formula -- as opposed to
+    openpyxl.Workbook.append(), which writes a formula with no cached
+    value at all (indistinguishable, to a naive data_only=True read, from
+    an injected formula payload that was never evaluated). This is what
+    proves the fix's fallback only kicks in for the latter case."""
+    content = _xlsx_bytes([["Company", "Job Role", "Salary Min"], ["Acme", "AI Engineer", formula]])
+    with zipfile.ZipFile(BytesIO(content)) as zin:
+        data = {name: zin.read(name) for name in zin.namelist()}
+    sheet_xml = data["xl/worksheets/sheet1.xml"].decode("utf-8")
+    patched = sheet_xml.replace(f"<f>{formula.lstrip('=')}</f>", f"<f>{formula.lstrip('=')}</f><v>{cached_value}</v>")
+    assert patched != sheet_xml, "formula tag not found to patch a cached value onto"
+    data["xl/worksheets/sheet1.xml"] = patched.encode("utf-8")
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as zout:
+        for name, blob in data.items():
+            zout.writestr(name, blob)
+    return out.getvalue()
+
+
 def test_parses_xlsx_headers_and_rows():
     content = _xlsx_bytes([
         ["Company", "Job Role", "Location"],
@@ -27,6 +51,20 @@ def test_parses_xlsx_headers_and_rows():
         {"Company": "Company A", "Job Role": "AI Engineer", "Location": "London"},
         {"Company": "Company B", "Job Role": "ML Engineer", "Location": "Edinburgh"},
     ]
+
+
+def test_a_real_formula_cell_with_a_cached_value_imports_as_its_computed_value():
+    content = _xlsx_bytes_with_cached_formula("=50000*1.1", "55000")
+    headers, rows = parse_upload("jobs.xlsx", content)
+    assert rows[0]["Salary Min"] == "55000"
+
+
+def test_a_formula_cell_with_no_cached_value_imports_as_literal_formula_text():
+    # No cached <v> patched in -- indistinguishable from a formula an
+    # injected/programmatic payload writer never had Excel evaluate.
+    content = _xlsx_bytes([["Company", "Job Role", "Salary Min"], ["Acme", "AI Engineer", "=cmd|'/c calc'!A1"]])
+    headers, rows = parse_upload("jobs.xlsx", content)
+    assert rows[0]["Salary Min"] == "=cmd|'/c calc'!A1"
 
 
 def test_parses_csv_headers_and_rows():

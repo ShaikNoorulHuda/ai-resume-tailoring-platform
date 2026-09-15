@@ -17,32 +17,43 @@ class ImportParseError(Exception):
 
 
 def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
+    # Loaded twice: data_only=True gives every formula cell's last-cached
+    # computed value (what a real user sees in Excel for a genuine formula
+    # like "=B2*1.1"), while data_only=False gives the raw cell content,
+    # including the literal formula text for a cell with NO cached value --
+    # which is exactly what an injected/programmatically-written formula
+    # payload (e.g. "=cmd|'/c calc'!A1", never opened/saved in real Excel)
+    # looks like. Preferring the cached value and falling back to the raw
+    # text only when the cache is empty means a legitimate formula cell
+    # still imports as its computed value, while an untrusted payload that
+    # was never evaluated by Excel is preserved as inert literal text
+    # instead of being silently dropped (data_only=True alone would return
+    # None for it) or silently corrupting every real formula cell
+    # (data_only=False alone would return raw formula text everywhere).
     try:
-        # data_only=False: read formulas as strings (e.g. "=cmd|'/c calc'!A1")
-        # rather than trying to evaluate them. Untrusted spreadsheet content
-        # must be stored as inert literal strings, never evaluated. This way,
-        # formula-injection payloads survive the import→persist→export round
-        # trip as harmless text, exactly like any other cell value.
-        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=False)
+        wb_cached = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        wb_raw = load_workbook(io.BytesIO(content), read_only=True, data_only=False)
     except (InvalidFileException, KeyError, OSError, zipfile.BadZipFile) as exc:
         raise ImportParseError("The file couldn't be read as a valid .xlsx spreadsheet") from exc
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
+    cached_rows_iter = wb_cached.active.iter_rows(values_only=True)
+    raw_rows_iter = wb_raw.active.iter_rows(values_only=True)
     try:
-        header_row = next(rows_iter)
+        header_row = next(cached_rows_iter)
+        next(raw_rows_iter)
     except StopIteration:
         raise ImportParseError("The spreadsheet has no data")
     headers = [str(cell) if cell is not None else "" for cell in header_row]
     rows = []
-    for raw_row in rows_iter:
-        if all(cell is None for cell in raw_row):
+    for cached_row, raw_row in zip(cached_rows_iter, raw_rows_iter):
+        if all(cell is None for cell in cached_row):
             continue
         # Bail out the moment we exceed MAX_ROWS instead of finishing the
         # full iteration first -- avoids materializing an oversized file
         # in memory just to reject it a moment later.
         if len(rows) >= MAX_ROWS:
             raise ImportParseError(f"File has more than {MAX_ROWS} rows, exceeding the {MAX_ROWS}-row limit")
-        rows.append({headers[i]: ("" if raw_row[i] is None else str(raw_row[i])) for i in range(len(headers))})
+        resolved = [cached if cached is not None else raw for cached, raw in zip(cached_row, raw_row)]
+        rows.append({headers[i]: ("" if resolved[i] is None else str(resolved[i])) for i in range(len(headers))})
     return headers, rows
 
 
