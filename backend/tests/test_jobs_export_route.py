@@ -102,7 +102,7 @@ def test_export_fills_match_columns_when_analysis_cached_and_resume_present(app_
     assert resp.status_code == 200
     wb = load_workbook(BytesIO(resp.content))
     row = [c.value for c in wb["Matched Jobs"][2]]
-    assert row[12] is not None  # Match Score populated
+    assert row[16] is not None  # Match Score populated
 
 
 def test_export_leaves_match_columns_blank_when_analysis_not_cached(app_client):
@@ -119,7 +119,7 @@ def test_export_leaves_match_columns_blank_when_analysis_not_cached(app_client):
     resp = client.post("/api/jobs/export", json={"job_ids": [job.id]}, headers=CSRF_HEADERS)
     wb = load_workbook(BytesIO(resp.content))
     row = [c.value for c in wb["Matched Jobs"][2]]
-    assert row[12] is None
+    assert row[16] is None
 
 
 def test_export_leaves_match_columns_blank_when_no_resume(app_client):
@@ -132,7 +132,7 @@ def test_export_leaves_match_columns_blank_when_no_resume(app_client):
     resp = client.post("/api/jobs/export", json={"job_ids": [job.id]}, headers=CSRF_HEADERS)
     wb = load_workbook(BytesIO(resp.content))
     row = [c.value for c in wb["Matched Jobs"][2]]
-    assert row[12] is None
+    assert row[16] is None
 
 
 def test_export_silently_skips_nonexistent_job_ids(app_client):

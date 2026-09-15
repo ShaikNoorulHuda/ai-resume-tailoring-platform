@@ -9,6 +9,7 @@ from app.models.job import Job
 _MATCHED_JOBS_HEADERS = [
     "Job Title", "Company", "Location", "Salary Min", "Salary Max", "Currency",
     "Employment Type", "Remote Type", "Experience Level", "Posted Date", "Source",
+    "Source Type", "Original Source", "Import Batch", "Application Status",
     "Job URL", "Match Score", "Skills Match %", "Experience Match %", "Education Match %",
     "Technology Match %", "Matching Skills", "Missing Skills", "Full Job Description",
     "Job Requirements", "Last Seen Date",
@@ -63,9 +64,9 @@ def test_job_row_values_without_match_result():
     assert row[0] == "Senior Engineer"
     assert row[1] == "Acme"
     assert row[5] == "GBP"
-    assert row[12] is None  # Match Score blank when uncached
-    assert row[17] is None  # Matching Skills blank (openpyxl round-trips "" as None)
-    assert row[18] is None  # Missing Skills blank (openpyxl round-trips "" as None)
+    assert row[16] is None  # Match Score blank when uncached
+    assert row[21] is None  # Matching Skills blank (openpyxl round-trips "" as None)
+    assert row[22] is None  # Missing Skills blank (openpyxl round-trips "" as None)
 
 
 def test_job_row_values_with_match_result():
@@ -73,13 +74,41 @@ def test_job_row_values_with_match_result():
     wb = load_workbook(BytesIO(content))
     ws = wb["Matched Jobs"]
     row = [c.value for c in ws[2]]
-    assert row[12] == 82  # Match Score
-    assert row[13] == 90  # Skills Match %
-    assert row[14] == 80  # Experience Match %
-    assert row[15] == 100  # Education Match %
-    assert row[16] == 70  # Technology Match %
-    assert row[17] == "Python"  # Matching Skills (strong/weak)
-    assert row[18] == "Kubernetes"  # Missing Skills
+    assert row[16] == 82  # Match Score
+    assert row[17] == 90  # Skills Match %
+    assert row[18] == 80  # Experience Match %
+    assert row[19] == 100  # Education Match %
+    assert row[20] == 70  # Technology Match %
+    assert row[21] == "Python"  # Matching Skills (strong/weak)
+    assert row[22] == "Kubernetes"  # Missing Skills
+
+
+def test_matched_jobs_sheet_includes_import_and_application_columns():
+    job = _job(source_type="external_excel", original_source_label="Claude", import_batch_id="batch-1")
+    content = build_export_workbook([job], {"job-1": None}, None, application_statuses={"job-1": "applied"})
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    assert "Source Type" in headers
+    assert "Original Source" in headers
+    assert "Import Batch" in headers
+    assert "Application Status" in headers
+    row = next(ws.iter_rows(min_row=2, max_row=2, values_only=True))
+    row_dict = dict(zip(headers, row))
+    assert row_dict["Source Type"] == "external_excel"
+    assert row_dict["Original Source"] == "Claude"
+    assert row_dict["Application Status"] == "applied"
+
+
+def test_matched_jobs_sheet_defaults_application_status_blank_when_not_provided():
+    job = _job()
+    content = build_export_workbook([job], {"job-1": None}, None)
+    wb = load_workbook(BytesIO(content))
+    ws = wb["Matched Jobs"]
+    headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    row = next(ws.iter_rows(min_row=2, max_row=2, values_only=True))
+    row_dict = dict(zip(headers, row))
+    assert row_dict["Application Status"] is None
 
 
 def test_frozen_panes_and_autofilter_cover_full_range():
@@ -87,7 +116,7 @@ def test_frozen_panes_and_autofilter_cover_full_range():
     wb = load_workbook(BytesIO(content))
     ws = wb["Matched Jobs"]
     assert ws.freeze_panes == "A2"
-    assert ws.auto_filter.ref == "A1:V2"
+    assert ws.auto_filter.ref == "A1:Z2"
 
 
 def test_date_columns_are_real_dates_not_strings():
@@ -97,7 +126,7 @@ def test_date_columns_are_real_dates_not_strings():
     wb = load_workbook(BytesIO(content))
     ws = wb["Matched Jobs"]
     posted_cell = ws.cell(row=2, column=10)
-    last_seen_cell = ws.cell(row=2, column=22)
+    last_seen_cell = ws.cell(row=2, column=26)
     assert isinstance(posted_cell.value, datetime)
     assert isinstance(last_seen_cell.value, datetime)
 
@@ -118,7 +147,7 @@ def test_tz_aware_dates_do_not_crash_openpyxl():
     wb = load_workbook(BytesIO(content))
     ws = wb["Matched Jobs"]
     posted_cell = ws.cell(row=2, column=10)
-    last_seen_cell = ws.cell(row=2, column=22)
+    last_seen_cell = ws.cell(row=2, column=26)
     assert isinstance(posted_cell.value, datetime)
     assert posted_cell.value.tzinfo is None
     assert isinstance(last_seen_cell.value, datetime)
@@ -187,7 +216,7 @@ def test_illegal_control_characters_are_stripped_not_crashed_on():
     ws = wb["Matched Jobs"]
     row = [c.value for c in ws[2]]
     assert row[0] == "RoleName"
-    assert row[19] == "Build  things  now"
+    assert row[23] == "Build  things  now"
 
 
 def test_cell_values_longer_than_xlsx_limit_are_truncated():
@@ -196,8 +225,8 @@ def test_cell_values_longer_than_xlsx_limit_are_truncated():
     wb = load_workbook(BytesIO(content))
     ws = wb["Matched Jobs"]
     row = [c.value for c in ws[2]]
-    assert len(row[19]) == 32767
-    assert row[19].endswith(" …[truncated]")
+    assert len(row[23]) == 32767
+    assert row[23].endswith(" …[truncated]")
 
 
 def test_formula_like_strings_round_trip_as_literal_text_not_formulas():
@@ -215,7 +244,7 @@ def test_formula_like_strings_round_trip_as_literal_text_not_formulas():
 
     matched_ws = wb["Matched Jobs"]
     title_cell = matched_ws.cell(row=2, column=1)
-    description_cell = matched_ws.cell(row=2, column=20)
+    description_cell = matched_ws.cell(row=2, column=24)
     assert title_cell.value == "=1+1"
     assert title_cell.data_type == "s"
     assert description_cell.value == "=cmd|' /C calc'!A1"

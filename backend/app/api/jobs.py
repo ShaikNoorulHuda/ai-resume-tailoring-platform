@@ -342,7 +342,14 @@ async def export_jobs(
         else:
             match_results[job.id] = None
 
-    content = build_export_workbook(jobs, match_results, payload.search_criteria)
+    state_rows = state_rows_for_jobs(db, current_user.id, [job.id for job in jobs])
+    application_statuses = {
+        job.id: (state_rows[job.id].application_status if job.id in state_rows else None) for job in jobs
+    }
+
+    content = build_export_workbook(
+        jobs, match_results, payload.search_criteria, application_statuses=application_statuses
+    )
 
     try:
         record_event(

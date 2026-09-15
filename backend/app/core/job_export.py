@@ -61,6 +61,7 @@ def _force_text_data_type(ws: Worksheet, row_idx: int) -> None:
 _MATCHED_JOBS_HEADERS = [
     "Job Title", "Company", "Location", "Salary Min", "Salary Max", "Currency",
     "Employment Type", "Remote Type", "Experience Level", "Posted Date", "Source",
+    "Source Type", "Original Source", "Import Batch", "Application Status",
     "Job URL", "Match Score", "Skills Match %", "Experience Match %", "Education Match %",
     "Technology Match %", "Matching Skills", "Missing Skills", "Full Job Description",
     "Job Requirements", "Last Seen Date",
@@ -95,13 +96,14 @@ def _requirement_texts(match_result: dict | None, statuses: tuple[str, ...]) -> 
     return ", ".join(texts)
 
 
-def _job_row(job: Job, match_result: dict | None) -> list:
+def _job_row(job: Job, match_result: dict | None, application_status: str | None) -> list:
     categories = match_result["categories"] if match_result else {}
     return [
         _clean_cell_value(v)
         for v in [
             job.title, job.company, job.location, job.salary_min, job.salary_max, job.currency,
             job.employment_type, job.remote_type, job.experience_level, _excel_naive(job.posted_at), job.source,
+            job.source_type, job.original_source_label, job.import_batch_id, application_status,
             job.url,
             match_result["overall_score"] if match_result else None,
             categories.get("skills"), categories.get("experience"), categories.get("education"),
@@ -135,12 +137,14 @@ def _autosize_and_style(ws: Worksheet, headers: list[str]) -> None:
         ws.column_dimensions[col_letter].width = min(max_len + 2, _MAX_COLUMN_WIDTH)
 
 
-def _write_matched_jobs_sheet(ws: Worksheet, jobs: list[Job], match_results: dict[str, dict | None]) -> None:
+def _write_matched_jobs_sheet(
+    ws: Worksheet, jobs: list[Job], match_results: dict[str, dict | None], application_statuses: dict[str, str | None]
+) -> None:
     ws.title = "Matched Jobs"
     ws.append(_MATCHED_JOBS_HEADERS)
     _force_text_data_type(ws, ws.max_row)
     for job in jobs:
-        ws.append(_job_row(job, match_results.get(job.id)))
+        ws.append(_job_row(job, match_results.get(job.id), application_statuses.get(job.id)))
         _force_text_data_type(ws, ws.max_row)
 
     for header_index, header in enumerate(_MATCHED_JOBS_HEADERS, start=1):
@@ -211,7 +215,8 @@ def _write_summary_sheet(ws: Worksheet, jobs: list[Job], match_results: dict[str
 
 
 def build_export_workbook(
-    jobs: list[Job], match_results: dict[str, dict | None], search_criteria: dict | None
+    jobs: list[Job], match_results: dict[str, dict | None], search_criteria: dict | None,
+    application_statuses: dict[str, str | None] | None = None,
 ) -> bytes:
     """Builds the export workbook and returns its raw .xlsx bytes.
     `match_results` maps job.id -> a compute_job_match() result, or None
@@ -219,11 +224,15 @@ def build_export_workbook(
     that job's match/skills columns are left blank, never re-computed via
     a new LLM call here. `search_criteria` (the frontend's JobFilterState,
     as a plain dict) adds a second "Search Criteria" sheet only when
-    truthy — omitted entirely for a saved-jobs export. A "Summary" sheet
-    (aggregate stats over `jobs`) is always added last."""
+    truthy — omitted entirely for a saved-jobs export. `application_statuses`
+    maps job.id -> the JobState row's `application_status` (or None) --
+    omitted entirely (or a job missing from the dict) leaves that job's
+    Application Status column blank, exactly like today's output for
+    callers that don't pass this argument. A "Summary" sheet (aggregate
+    stats over `jobs`) is always added last."""
     wb = Workbook()
     matched_ws = wb.active
-    _write_matched_jobs_sheet(matched_ws, jobs, match_results)
+    _write_matched_jobs_sheet(matched_ws, jobs, match_results, application_statuses or {})
 
     if search_criteria:
         criteria_ws = wb.create_sheet()
