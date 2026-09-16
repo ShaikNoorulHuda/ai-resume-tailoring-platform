@@ -2,18 +2,21 @@ import logging
 import time
 import uuid
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions
 from app.config import settings
 from app.core.logging_config import configure_logging, request_id_var
 from app.core.provider_settings import ProviderDisabledError
 from app.core.rate_limit import limiter
+from app.database import get_db
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -139,6 +142,33 @@ async def provider_disabled_handler(request: Request, exc: ProviderDisabledError
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.error("Unhandled exception", exc_info=exc)
     return JSONResponse(status_code=500, content={"data": None, "error": {"message": "Internal server error"}})
+
+
+@app.get("/health")
+def health() -> dict:
+    """Liveness only -- the process is up and serving requests. No auth, no
+    DB touch, so it can never itself become a false-negative under DB load
+    (that's what /health/ready is for). Deliberately outside the /api
+    prefix, matching the load-balancer/orchestrator convention of an
+    unauthenticated top-level health path."""
+    return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def health_ready(db: Session = Depends(get_db)) -> JSONResponse:
+    """Readiness -- can this instance actually serve traffic right now.
+    Only checks the database (the one dependency every request needs);
+    AI/job-provider reachability is deliberately NOT checked here since
+    those are allowed to be down or admin-disabled without taking the
+    whole app out of rotation (see provider_settings.require_enabled's
+    per-request 503, and app/config.py's startup warning for the
+    forgotten-credential case)."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.error("Readiness check failed: database unreachable", exc_info=exc)
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unreachable"})
+    return JSONResponse(status_code=200, content={"status": "ok", "database": "reachable"})
 
 
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { ProviderConfig, ProviderRow, ProviderTestResult } from "@/lib/types";
@@ -150,10 +150,19 @@ function ProviderConfigForm({
   onSave: (fields: Record<string, unknown>) => void;
 }) {
   const [form, setForm] = useState<ProviderConfigFormState>(() => toFormState(config));
-
-  useEffect(() => {
+  // React's documented "adjusting state when a prop changes" pattern
+  // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes)
+  // in place of a useEffect: setState called conditionally during render,
+  // gated on the prop reference actually changing, bails out in the same
+  // render pass instead of a separate post-commit effect pass -- same
+  // "re-sync the draft after a successful save updates config" behavior
+  // as before, without the cascading-render smell a useEffect-based reset
+  // has.
+  const [prevConfig, setPrevConfig] = useState(config);
+  if (config !== prevConfig) {
+    setPrevConfig(config);
     setForm(toFormState(config));
-  }, [config]);
+  }
 
   function handleSave() {
     const changed: Record<string, unknown> = {};

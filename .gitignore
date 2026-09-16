@@ -25,3 +25,6 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Local analysis tooling output
+graphify-out/

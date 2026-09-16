@@ -127,6 +127,40 @@ def test_job_descriptions_router_is_mounted(real_app_client):
     assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated
 
 
+def test_health_liveness_requires_no_auth_and_touches_no_db(real_app_client):
+    resp = real_app_client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+
+
+def test_health_readiness_reports_ok_when_database_reachable(real_app_client):
+    resp = real_app_client.get("/health/ready")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["database"] == "reachable"
+
+
+def test_health_readiness_reports_503_when_database_unreachable(real_app_client):
+    from app.main import app as fastapi_app
+    from app.database import get_db
+
+    def _broken_db():
+        class _Broken:
+            def execute(self, *args, **kwargs):
+                raise RuntimeError("connection refused")
+
+        yield _Broken()
+
+    fastapi_app.dependency_overrides[get_db] = _broken_db
+    try:
+        resp = real_app_client.get("/health/ready")
+    finally:
+        fastapi_app.dependency_overrides.pop(get_db, None)
+    assert resp.status_code == 503
+    assert resp.json()["status"] == "unavailable"
+
+
 def test_request_context_middleware_is_outermost():
     # Starlette's add_middleware() inserts each new middleware at index 0,
     # so app.user_middleware[0] is the LAST-registered one -- which is the
