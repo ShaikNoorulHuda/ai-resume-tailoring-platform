@@ -77,12 +77,33 @@ def _serialize(
     }
 
 
-def _collapse_and_serialize(db: Session, user_id: str, jobs: list[Job]) -> list[dict]:
+def _overall_score_for(job: Job, resume: "Resume | None", user_profile_dict: dict) -> int | None:
+    """Same guard `export_jobs` already uses for its per-job match_results
+    dict (job.analysis is not None and resume is not None) -- compute_job_match
+    is a pure, cheap computation over already-analyzed data (no LLM/network
+    call), so calling it per-job here costs ordinary CPU work, not a second
+    round of external-provider cost the route-level rate limiters exist to
+    protect against. Returns None (never a fabricated/default score) when
+    either guard fails -- an unanalyzed job or a resume-less caller simply
+    gets `priority: None` from `_serialize`, same as before this fix."""
+    if job.analysis is None or resume is None:
+        return None
+    return compute_job_match(resume.structured_profile or {}, user_profile_dict, job, job.analysis)["overall_score"]
+
+
+def _collapse_and_serialize(db: Session, current_user: User, jobs: list[Job]) -> list[dict]:
     """Shared canonical-resolution + hidden-exclusion + serialization tail.
     Used by both the provider-backed search path below and the
     import_batch_id bypass path — same collapse/hide/state/source-count
     logic either way, just fed a different starting job list, so the two
-    paths can't silently drift apart on things like hidden-job filtering."""
+    paths can't silently drift apart on things like hidden-job filtering.
+
+    Takes the full `current_user` (not just its id) so it can also thread a
+    per-job `overall_score` into `_serialize` -- the same
+    `compute_job_match` call `export_jobs` already makes per-job, guarded
+    the same way, so a job's priority badge is available anywhere this
+    shared tail is used, not just in the Excel export."""
+    user_id = current_user.id
     hidden_ids = hidden_job_ids(db, user_id)
     resolved_by_job_id = resolve_canonical_batch(db, jobs)
     canonical_jobs: list[Job] = []
@@ -97,7 +118,14 @@ def _collapse_and_serialize(db: Session, user_id: str, jobs: list[Job]) -> list[
 
     state_rows = state_rows_for_jobs(db, user_id, [job.id for job in canonical_jobs])
     source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
-    return [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in canonical_jobs]
+    resume = current_user.resume
+    user_profile_dict = _user_profile_dict(current_user.profile)
+    return [
+        _serialize(
+            job, source_counts[job.id], state_rows.get(job.id), _overall_score_for(job, resume, user_profile_dict)
+        )
+        for job in canonical_jobs
+    ]
 
 
 @router.get("/search")
@@ -150,7 +178,7 @@ async def search_jobs(
                 )
             ).all()
         )
-        serialized_jobs = _collapse_and_serialize(db, current_user.id, jobs)
+        serialized_jobs = _collapse_and_serialize(db, current_user, jobs)
         return {
             "data": {"jobs": serialized_jobs, "total_results": len(serialized_jobs), "page": 1},
             "error": None,
@@ -220,7 +248,7 @@ async def search_jobs(
     # own corpus-wide numbers, unaffected by this display-level collapse.
     # Hidden exclusion is scoped to current_user only — another user's
     # search over the same shared `jobs` table is unaffected.
-    serialized_jobs = _collapse_and_serialize(db, current_user.id, jobs)
+    serialized_jobs = _collapse_and_serialize(db, current_user, jobs)
 
     return {
         "data": {
