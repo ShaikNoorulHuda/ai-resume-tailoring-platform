@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import {
@@ -35,7 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Job Descriptions", href: "/job-descriptions", enabled: true, icon: ClipboardList },
   { label: "Find Jobs", href: "/jobs", enabled: true, icon: Search },
   { label: "Saved Jobs", href: "/jobs/saved", enabled: true, icon: Bookmark },
-  { label: "Applications", href: "/applications", enabled: false, icon: Briefcase },
+  { label: "Applications", href: "/jobs/saved?filter=applied", enabled: true, icon: Briefcase },
   { label: "Resume Tailor", href: "/tailor", enabled: true, icon: Wand2 },
   { label: "Search History", href: "/search-history", enabled: false, icon: History },
   { label: "Settings", href: "/settings", enabled: true, icon: Settings },
@@ -48,8 +48,15 @@ const NAV_ITEMS: NavItem[] = [
  * mobile drawer when a link is tapped; it's undefined (a no-op) on desktop
  * where there's no drawer to close.
  */
+function isActive(pathname: string, searchParams: URLSearchParams, href: string): boolean {
+  const [itemPath, itemQuery] = href.split("?");
+  if (pathname !== itemPath) return false;
+  return new URLSearchParams(itemQuery ?? "").get("filter") === searchParams.get("filter");
+}
+
 function SidebarContent({ user, onNavigate }: { user: User; onNavigate?: () => void }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -79,7 +86,7 @@ function SidebarContent({ user, onNavigate }: { user: User; onNavigate?: () => v
       <nav className="flex flex-col gap-0.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href;
+          const active = isActive(pathname, searchParams, item.href);
           return item.enabled ? (
             <Link
               key={item.href}
