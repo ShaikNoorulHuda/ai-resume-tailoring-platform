@@ -7,6 +7,7 @@ import Link from "next/link";
 import { TargetCareerFitTile } from "@/components/profile/TargetCareerFitTile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDate } from "@/lib/formatDate";
 import type { Profile, Resume, User } from "@/lib/types";
 
 const cardMotion = {
@@ -74,7 +75,7 @@ export function DashboardContent({
                 <>
                   <p className="truncate text-sm font-medium">{resume.original_filename}</p>
                   <p className="text-sm text-muted-foreground">
-                    Updated {new Date(resume.updated_at).toLocaleDateString()}
+                    Updated {formatDate(resume.updated_at)}
                   </p>
                 </>
               ) : (

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formatDate } from "@/lib/formatDate";
 import {
   listFromFormText,
   listToFormText,
@@ -92,7 +93,7 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
         <div>
           <p className="text-sm font-medium">{resume.original_filename}</p>
           <p className="text-xs text-muted-foreground">
-            Uploaded {new Date(resume.uploaded_at).toLocaleDateString()}
+            Uploaded {formatDate(resume.uploaded_at)}
           </p>
         </div>
         <a href="/api/resume/download" className="text-sm font-medium text-primary underline">

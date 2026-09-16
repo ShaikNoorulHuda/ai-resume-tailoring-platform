@@ -5,6 +5,7 @@ import { JobMatchPanel } from "@/components/jobs/JobMatchPanel";
 import { SaveHideButtons } from "@/components/jobs/SaveHideButtons";
 import { TailorResumeButton } from "@/components/jobs/TailorResumeButton";
 import { serverGet } from "@/lib/api";
+import { formatDate } from "@/lib/formatDate";
 import type { JobSummary } from "@/lib/types";
 
 const REMOTE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", on_site: "On-site" };
@@ -36,7 +37,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             {job.employment_type && <span className="capitalize">{job.employment_type}</span>}
             {job.remote_type && <span>{REMOTE_LABELS[job.remote_type] ?? job.remote_type}</span>}
             {salary && <span>{salary}</span>}
-            {job.posted_at && <span>Posted {new Date(job.posted_at).toLocaleDateString()}</span>}
+            {job.posted_at && <span>Posted {formatDate(job.posted_at)}</span>}
           </div>
         </div>
         <SaveHideButtons jobId={job.id} initialState={job.state} />

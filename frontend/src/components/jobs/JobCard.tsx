@@ -4,6 +4,7 @@ import { ApplicationStatusSelect } from "@/components/jobs/ApplicationStatusSele
 import { OriginalJdDialog } from "@/components/jobs/OriginalJdDialog";
 import { SaveHideButtons } from "@/components/jobs/SaveHideButtons";
 import { Card, CardContent } from "@/components/ui/card";
+import { formatDate } from "@/lib/formatDate";
 import type { JobState, JobSummary } from "@/lib/types";
 
 const REMOTE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", on_site: "On-site" };
@@ -45,7 +46,7 @@ export function JobCard({ job, onStateChange }: { job: JobSummary; onStateChange
           {job.remote_type && <span>{REMOTE_LABELS[job.remote_type] ?? job.remote_type}</span>}
           {salary && <span>{salary}</span>}
           {job.experience_level && <span className="capitalize">{job.experience_level}</span>}
-          {job.posted_at && <span>{new Date(job.posted_at).toLocaleDateString()}</span>}
+          {job.posted_at && <span>{formatDate(job.posted_at)}</span>}
           <span className="capitalize">{job.source}</span>
           {job.source_type !== "native_provider" && (
             <span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground">

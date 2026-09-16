@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDate } from "@/lib/formatDate";
 
 export function TargetCareerFitTile({
   targetRole,
@@ -43,7 +44,7 @@ export function TargetCareerFitTile({
             </p>
             <p className="text-xs text-muted-foreground">
               A general-role estimate, not tied to any specific posting.
-              {computedAt && ` Last updated ${new Date(computedAt).toLocaleDateString()}.`}
+              {computedAt && ` Last updated ${formatDate(computedAt)}.`}
             </p>
           </>
         ) : (

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { formatDateTime } from "@/lib/formatDate";
 import type { AuditLogResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -60,9 +61,7 @@ export function AdminAuditLogTable({
                     i % 2 === 1 && "bg-muted/20"
                   )}
                 >
-                  <td className="px-4 py-2.5 text-muted-foreground">
-                    {new Date(row.created_at).toLocaleString()}
-                  </td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{formatDateTime(row.created_at)}</td>
                   <td className="px-4 py-2.5">{row.email ?? "—"}</td>
                   <td className="px-4 py-2.5">{row.action}</td>
                   <td className="px-4 py-2.5 text-muted-foreground">

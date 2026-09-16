@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { requiresSelfDisableConfirmation } from "@/lib/adminSelfActions";
+import { formatDate } from "@/lib/formatDate";
 import type { AdminUserRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -186,11 +187,9 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
                         {user.is_active ? "Disable" : "Enable"}
                       </Button>
                     </td>
+                    <td className="px-4 py-2.5 text-muted-foreground">{formatDate(user.created_at)}</td>
                     <td className="px-4 py-2.5 text-muted-foreground">
-                      {new Date(user.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-2.5 text-muted-foreground">
-                      {user.last_login_at ? new Date(user.last_login_at).toLocaleDateString() : "Never"}
+                      {user.last_login_at ? formatDate(user.last_login_at) : "Never"}
                     </td>
                     <td className="px-4 py-2.5">
                       {!isSelf && (

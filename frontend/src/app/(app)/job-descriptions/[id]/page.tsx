@@ -4,6 +4,7 @@ import { DeleteJobDescriptionButton } from "@/components/job-descriptions/Delete
 import { MatchPanel } from "@/components/job-descriptions/MatchPanel";
 import { TailoredVersionsPanel } from "@/components/job-descriptions/TailoredVersionsPanel";
 import { serverGet } from "@/lib/api";
+import { formatDate } from "@/lib/formatDate";
 import type { JobDescription, Resume, ResumeVersionSummary } from "@/lib/types";
 
 export default async function JobDescriptionDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +26,7 @@ export default async function JobDescriptionDetailPage({ params }: { params: Pro
           <h1 className="text-2xl font-semibold">{jd.title}</h1>
           <p className="text-sm text-muted-foreground">
             {jd.source === "url" ? `From ${jd.source_url}` : "Pasted"} — saved{" "}
-            {new Date(jd.created_at).toLocaleDateString()}
+            {formatDate(jd.created_at)}
           </p>
         </div>
         <DeleteJobDescriptionButton id={jd.id} />

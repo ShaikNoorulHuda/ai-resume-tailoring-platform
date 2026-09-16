@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { serverGet } from "@/lib/api";
+import { formatDate } from "@/lib/formatDate";
 import type { ResumeVersionSummary } from "@/lib/types";
 
 export default async function TailorPage() {
@@ -27,7 +28,7 @@ export default async function TailorPage() {
                   {version.job_title}
                 </Link>
                 <p className="text-xs text-muted-foreground">
-                  v{version.version_number} — {new Date(version.created_at).toLocaleDateString()}
+                  v{version.version_number} — {formatDate(version.created_at)}
                 </p>
               </div>
               <div className="flex items-center gap-4 text-sm text-muted-foreground">

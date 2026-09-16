@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { JobDescriptionForm } from "@/components/job-descriptions/JobDescriptionForm";
 import { serverGet } from "@/lib/api";
+import { formatDate } from "@/lib/formatDate";
 import type { JobDescriptionSummary } from "@/lib/types";
 
 export default async function JobDescriptionsPage() {
@@ -27,7 +28,7 @@ export default async function JobDescriptionsPage() {
               <div>
                 <p className="text-sm font-medium">{jd.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {jd.source === "url" ? "From URL" : "Pasted"} — {new Date(jd.created_at).toLocaleDateString()}
+                  {jd.source === "url" ? "From URL" : "Pasted"} — {formatDate(jd.created_at)}
                 </p>
               </div>
             </Link>

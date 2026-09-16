@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { formatDate } from "@/lib/formatDate";
 import type { ImportBatch } from "@/lib/types";
 
 export function ImportBatchList({ batches }: { batches: ImportBatch[] }) {
@@ -18,7 +19,7 @@ export function ImportBatchList({ batches }: { batches: ImportBatch[] }) {
           >
             <div>
               <p className="font-medium">{batch.original_filename}</p>
-              <p className="text-xs text-muted-foreground">{new Date(batch.uploaded_at).toLocaleDateString()}</p>
+              <p className="text-xs text-muted-foreground">{formatDate(batch.uploaded_at)}</p>
             </div>
             <p className="text-sm text-muted-foreground">
               {batch.valid_rows} jobs
