@@ -78,8 +78,8 @@ def _patch_bulk_tailor(monkeypatch, db_session, llm=None, storage=None):
     own `finally: db.close()` can't detach db_session's own objects out from
     under the rest of the test (the same technique test_bulk_ops.py and
     test_job_imports_route.py use for run_analyze_batch)."""
-    monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", lambda db=None: llm or _FakeLLM())
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", lambda db=None: llm or _FakeLLM())
     monkeypatch.setattr("app.core.bulk_tailor.get_storage_for_background", lambda: storage or _FakeStorage())
 
 
@@ -205,12 +205,12 @@ async def test_run_tailor_batch_records_every_job_failed_when_provider_disabled(
 
     from app.core.provider_settings import ProviderDisabledError
 
-    monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
 
     def _raise_disabled(db=None):
         raise ProviderDisabledError("AI features are currently disabled by an administrator")
 
-    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", _raise_disabled)
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", _raise_disabled)
 
     await run_tailor_batch(op.id, user.id, [j.id for j in jobs])
 

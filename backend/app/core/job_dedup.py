@@ -8,8 +8,34 @@ def _normalize(s: str) -> str:
     return " ".join(s.split()).strip().lower()
 
 
+def fetch_canonical_candidates(db: Session, source: str, scope_user_id: str | None) -> list:
+    """The candidate-fetch half of find_canonical_match, split out so a
+    caller upserting many rows that share the same (source, scope_user_id)
+    -- job_upsert.py's upsert_jobs, in practice every real batch -- can
+    fetch this ONE query's worth of candidates ONCE and reuse it across
+    every row's match check, instead of re-issuing this exact query once
+    per new row (previously, an N-row import batch cost N of these
+    queries). Returns exactly what find_canonical_match queried for
+    before this split; see its docstring for the column/filter semantics."""
+    query = select(Job.id, Job.title, Job.company, Job.location, Job.imported_by_user_id).where(
+        Job.duplicate_of_job_id.is_(None), Job.source != source
+    )
+    if scope_user_id is None:
+        query = query.where(Job.imported_by_user_id.is_(None))
+    else:
+        query = query.where(or_(Job.imported_by_user_id.is_(None), Job.imported_by_user_id == scope_user_id))
+    return db.execute(query).all()
+
+
 def find_canonical_match(
-    db: Session, source: str, title: str, company: str, location: str, *, scope_user_id: str | None = None
+    db: Session,
+    source: str,
+    title: str,
+    company: str,
+    location: str,
+    *,
+    scope_user_id: str | None = None,
+    candidates: list | None = None,
 ) -> Job | None:
     """Linear scan over canonical jobs (duplicate_of_job_id IS NULL) from a
     DIFFERENT source than `source`, comparing normalized (title, company,
@@ -20,12 +46,9 @@ def find_canonical_match(
     SAME source are already distinguished by (source, external_id) — Spec
     2's upsert key — so a same-source triple collision here would silently
     and permanently hide a second genuinely distinct listing from that
-    source, which is not what cross-source dedup means. The scan selects
-    only the (id, title, company, location) columns it actually compares,
-    rather than hydrating full Job rows with their Text description and
-    JSON analysis blob. Only called on the insert path of upsert_jobs; a
-    fuzzier or indexed approach is explicitly future work per the Spec 3
-    design doc.
+    source, which is not what cross-source dedup means. Only called on the
+    insert path of upsert_jobs; a fuzzier or indexed approach is
+    explicitly future work per the Spec 3 design doc.
 
     `scope_user_id` is the import-privacy boundary: left at its default
     (None, every native-provider caller), the scan only ever matches other
@@ -33,17 +56,18 @@ def find_canonical_match(
     upsert can never link to someone's private import. Passed the
     importing user's id (the import path only), the scan additionally
     allows matching that SAME user's own prior private imports, but never
-    a different user's."""
+    a different user's.
+
+    `candidates`, when passed, must be exactly what
+    fetch_canonical_candidates(db, source, scope_user_id) would return for
+    these same (source, scope_user_id) -- skips re-querying it here. Only
+    upsert_jobs passes this (one fetch per unique (source, scope_user_id)
+    pair actually present in its batch, never reused across a different
+    pair); every other caller leaves it None and this queries fresh, same
+    as before this parameter existed."""
     target = (_normalize(title), _normalize(company), _normalize(location))
-    query = select(Job.id, Job.title, Job.company, Job.location, Job.imported_by_user_id).where(
-        Job.duplicate_of_job_id.is_(None), Job.source != source
-    )
-    if scope_user_id is None:
-        query = query.where(Job.imported_by_user_id.is_(None))
-    else:
-        query = query.where(or_(Job.imported_by_user_id.is_(None), Job.imported_by_user_id == scope_user_id))
-    candidates = db.execute(query).all()
-    for candidate_id, candidate_title, candidate_company, candidate_location, _owner in candidates:
+    rows = candidates if candidates is not None else fetch_canonical_candidates(db, source, scope_user_id)
+    for candidate_id, candidate_title, candidate_company, candidate_location, _owner in rows:
         candidate_triple = (_normalize(candidate_title), _normalize(candidate_company), _normalize(candidate_location))
         if candidate_triple == target:
             return db.get(Job, candidate_id)

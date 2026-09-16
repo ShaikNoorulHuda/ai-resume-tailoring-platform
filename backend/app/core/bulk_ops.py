@@ -13,22 +13,14 @@ persist a match score: compute_job_match is a pure, request-time
 computation (see app/api/jobs.py) and deliberately stays out of this
 per-job path -- see _analyze_one's docstring for why."""
 
-import asyncio
-import logging
-
-from app.core.jd_analysis import JdAnalysisError, analyze_job_description
-from app.core.llm_provider import get_llm_provider_for_background
-from app.core.provider_settings import ProviderDisabledError
+from app.core.bulk_runner import run_bulk_batch
+from app.core.jd_analysis import analyze_job_description
 from app.core.timeutil import utcnow
-from app.database import SessionLocal
-from app.models.bulk_operation import BulkOperation
 from app.models.import_batch import ImportBatch
 from app.models.job import Job
 
-logger = logging.getLogger(__name__)
-
-# Bounds concurrent LLM calls from one bulk-analyze run, same protective
-# spirit as the route-level rate limiter elsewhere in this app.
+# Bounds concurrent LLM calls from one bulk-analyze run -- see
+# bulk_runner.run_bulk_batch's max_concurrency.
 MAX_CONCURRENT_ANALYSES = 3
 
 
@@ -77,88 +69,36 @@ async def _analyze_one(db, llm, job_id: str) -> None:
 
 
 async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[str], import_batch_id: str) -> None:
-    """The BackgroundTasks entry point. Opens its OWN DB session via
-    SessionLocal (a request-scoped session is already closed by the time
-    this runs) and its own LLM provider instance -- never reuses
-    request-scoped Depends() objects, since neither survives past the
-    request/response cycle that queued this task.
+    """The BackgroundTasks entry point. All orchestration mechanics (own
+    SessionLocal sessions, per-job isolation, semaphore bound, admin
+    enabled-toggle check, BulkOperation progress bookkeeping) live in
+    bulk_runner.run_bulk_batch, shared with bulk_tailor.py's identically-
+    shaped run_tailor_batch -- see that function's docstring for the full
+    rationale. This function only supplies the per-job WORK
+    (`_analyze_one`) and the one thing specific to analyze:
+    `import_batch_id` flips ImportBatch.status back out of "analyzing"
+    once the whole batch is done (on_batch_done below) -- without it the
+    batch stayed stuck reporting "analyzing" forever after this task
+    finished, permanently hiding ImportBatchDetail's Analyze/Re-analyze
+    button and showing a perpetual "analyzing..." in ImportBatchList for
+    any batch revisited after the triggering browser session ended."""
 
-    Bounded to MAX_CONCURRENT_ANALYSES concurrent LLM calls. One job's
-    failure is recorded and never aborts the rest of the batch -- callers
-    read `failed_job_ids`/`failed_count` on the BulkOperation to see what
-    needs a retry.
+    def _make_process_one(llm):
+        async def _process_one(job_db, job_id: str) -> None:
+            await _analyze_one(job_db, llm, job_id)
 
-    Each concurrently-gathered job gets its OWN SessionLocal() session
-    (opened and closed inside `_guarded`), not a session shared across the
-    gather. A shared session's `.rollback()` on one job's failure would
-    discard every other still-in-flight job's uncommitted work, and one
-    job's `.commit()` would prematurely persist another's -- a real risk
-    once `analyze_job_description`'s `await` genuinely suspends (this
-    module's fake-LLM tests never do, so this couldn't be caught by
-    running them). The outer `db` session below is only ever touched
-    before/after the gather completes, never concurrently, so sharing it
-    for the BulkOperation update is safe.
+        return _process_one
 
-    Closes its own session in `finally`, same as every other SessionLocal()
-    consumer in this codebase (app/database.py's get_db) -- this is the
-    only thing standing between a bulk-analyze run and connection-pool
-    exhaustion under concurrent requests, and it's also what releases the
-    session/transaction if anything above raises before this point.
-
-    `import_batch_id` exists so this can also flip ImportBatch.status back
-    out of "analyzing" (set by the route before scheduling this task) once
-    done -- without it the batch stayed stuck reporting "analyzing"
-    forever after this task finished, permanently hiding
-    ImportBatchDetail's Analyze/Re-analyze button and showing a perpetual
-    "analyzing..." in ImportBatchList for any batch revisited after the
-    triggering browser session ended.
-
-    Checks the admin enabled-toggle via get_llm_provider_for_background(db)
-    before any job's LLM call -- if an admin has disabled the provider,
-    every job in this batch is recorded failed (not silently skipped, not
-    a crash that leaves the BulkOperation/ImportBatch stuck "running"/
-    "analyzing" forever) and the LLM is never actually called."""
-    db = SessionLocal()
-    try:
-        try:
-            llm = get_llm_provider_for_background(db)
-        except ProviderDisabledError:
-            op = db.get(BulkOperation, bulk_operation_id)
-            op.processed_count = 0
-            op.failed_count = len(job_ids)
-            op.failed_job_ids = list(job_ids)
-            op.status = "done"
-            batch = db.get(ImportBatch, import_batch_id)
-            if batch is not None:
-                batch.status = "done"
-            db.commit()
-            return
-
-        semaphore = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
-
-        async def _guarded(job_id: str) -> tuple[str, Exception | None]:
-            async with semaphore:
-                job_db = SessionLocal()
-                try:
-                    await _analyze_one(job_db, llm, job_id)
-                    return job_id, None
-                except (JdAnalysisError, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
-                    logger.warning("bulk analyze failed for job %s: %s", job_id, exc)
-                    job_db.rollback()
-                    return job_id, exc
-                finally:
-                    job_db.close()
-
-        results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
-        op = db.get(BulkOperation, bulk_operation_id)
-        failed = [job_id for job_id, exc in results if exc is not None]
-        op.processed_count = len(job_ids) - len(failed)
-        op.failed_count = len(failed)
-        op.failed_job_ids = failed
-        op.status = "done"
+    def _mark_import_batch_done(db) -> None:
         batch = db.get(ImportBatch, import_batch_id)
         if batch is not None:
             batch.status = "done"
-        db.commit()
-    finally:
-        db.close()
+
+    await run_bulk_batch(
+        bulk_operation_id,
+        job_ids,
+        max_concurrency=MAX_CONCURRENT_ANALYSES,
+        make_process_one=_make_process_one,
+        log_prefix="bulk analyze",
+        on_batch_done=_mark_import_batch_done,
+    )

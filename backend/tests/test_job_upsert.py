@@ -144,6 +144,69 @@ def test_upsert_leaves_duplicate_of_job_id_unset_when_no_match_exists(db_session
     assert job.duplicate_of_job_id is None
 
 
+def test_upsert_batch_dedups_every_new_row_against_a_pre_existing_canonical(db_session):
+    """Every row in one upsert_jobs() call shares one candidates_cache
+    entry (see job_upsert.py's docstring) -- proves the cache still
+    matches correctly for every row in the batch, not just the first one
+    to populate it."""
+    canonical = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="c1", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/c1",
+        )
+    ])[0]
+
+    batch = upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="i1", source="indeed", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/i1",
+        ),
+        NormalizedJob(
+            external_id="i2", source="indeed", title="Product Manager", company="Globex",
+            location="Remote", description="Own the roadmap.", url="https://example.com/i2",
+        ),
+    ])
+    assert batch[0].duplicate_of_job_id == canonical.id
+    assert batch[1].duplicate_of_job_id is None  # genuinely no match, cache correctly says so too
+
+
+def test_upsert_batch_issues_one_canonical_candidates_query_regardless_of_row_count(db_session):
+    from sqlalchemy import event
+
+    upsert_jobs(db_session, [
+        NormalizedJob(
+            external_id="c1", source="adzuna", title="Engineer", company="Acme",
+            location="London", description="Build things.", url="https://example.com/c1",
+        )
+    ])
+
+    normalized_jobs = [
+        NormalizedJob(
+            external_id=f"i{i}", source="indeed", title=f"Role {i}", company="Acme",
+            location="London", description="JD", url=f"https://example.com/i{i}",
+        )
+        for i in range(5)
+    ]
+
+    queries = []
+
+    def _before_cursor_execute(conn, cursor, statement, *_args):
+        if "jobs" in statement and "duplicate_of_job_id IS NULL" in statement:
+            queries.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        upsert_jobs(db_session, normalized_jobs)
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+    # 5 new rows, all sharing one (source, scope_user_id) pair -- before
+    # the candidates_cache fix this was 5 separate canonical-candidate
+    # queries, one per row.
+    assert len(queries) == 1
+
+
 def test_upsert_never_touches_duplicate_of_job_id_on_update(db_session):
     from app.models.job import Job
 

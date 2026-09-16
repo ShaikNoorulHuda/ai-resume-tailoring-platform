@@ -16,26 +16,17 @@ job_ids it schedules. A job the caller can't see, or that has no
 description, is recorded as a per-job failure and never fabricated or
 silently skipped."""
 
-import asyncio
-import logging
-
-from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core.bulk_runner import run_bulk_batch
 from app.core.job_visibility import is_visible_to
-from app.core.llm_provider import get_llm_provider_for_background
-from app.core.provider_settings import ProviderDisabledError
 from app.core.storage import get_storage_for_background
-from app.database import SessionLocal
-from app.models.bulk_operation import BulkOperation
 from app.models.job import Job
 from app.models.job_description import JobDescription
 from app.models.user import User
 
-logger = logging.getLogger(__name__)
-
-# Bounds concurrent LLM calls from one bulk-tailor run, same protective
-# spirit as MAX_CONCURRENT_ANALYSES in app/core/bulk_ops.py.
+# Bounds concurrent LLM calls from one bulk-tailor run -- see
+# bulk_runner.run_bulk_batch's max_concurrency.
 MAX_CONCURRENT_TAILORS = 3
 
 
@@ -78,67 +69,27 @@ async def _tailor_one(db, llm, storage, user_id: str, job_id: str) -> None:
 
 
 async def run_tailor_batch(bulk_operation_id: str, user_id: str, job_ids: list[str]) -> None:
-    """The BackgroundTasks entry point. Opens its OWN DB session via
-    SessionLocal and its own LLM/storage provider instances -- a
-    request-scoped session/Depends() is already gone by the time this runs.
+    """The BackgroundTasks entry point. All orchestration mechanics (own
+    SessionLocal sessions, per-job isolation, semaphore bound, admin
+    enabled-toggle check, BulkOperation progress bookkeeping) live in
+    bulk_runner.run_bulk_batch, shared with bulk_ops.py's identically-
+    shaped run_analyze_batch -- see that function's docstring for the full
+    rationale. This function only supplies the per-job WORK (`_tailor_one`,
+    closing over `storage` and `user_id`, which `_analyze_one` doesn't
+    need)."""
 
-    Bounded to MAX_CONCURRENT_TAILORS concurrent LLM calls. One job's
-    failure is recorded in failed_job_ids and never aborts the rest of the
-    batch. Closes its own session in `finally`, same as run_analyze_batch --
-    this is what releases the session/transaction if anything above raises
-    before that point, and what keeps a bulk-tailor run from leaking a
-    connection out of the pool.
-
-    Each concurrently-gathered job gets its OWN SessionLocal() session
-    (opened and closed inside `_guarded`), never the outer `db` shared
-    across the gather -- see run_analyze_batch's docstring in bulk_ops.py
-    for why a shared session's rollback()/commit() on one job would
-    corrupt another still-in-flight job's uncommitted state (the tailor
-    pipeline's multiple real await points make this the more, not less,
-    exposed of the two sibling modules). The outer `db` is only touched
-    before/after the gather completes, never concurrently.
-
-    Checks the admin enabled-toggle via get_llm_provider_for_background(db)
-    before any job's LLM call, same as run_analyze_batch -- if an admin
-    has disabled the provider, every job in this batch is recorded failed
-    instead of the LLM being silently called anyway or this coroutine
-    crashing and leaving the BulkOperation stuck "running" forever."""
-    db = SessionLocal()
-    try:
-        try:
-            llm = get_llm_provider_for_background(db)
-        except ProviderDisabledError:
-            op = db.get(BulkOperation, bulk_operation_id)
-            op.processed_count = 0
-            op.failed_count = len(job_ids)
-            op.failed_job_ids = list(job_ids)
-            op.status = "done"
-            db.commit()
-            return
-
+    def _make_process_one(llm):
         storage = get_storage_for_background()
-        semaphore = asyncio.Semaphore(MAX_CONCURRENT_TAILORS)
 
-        async def _guarded(job_id: str) -> tuple[str, Exception | None]:
-            async with semaphore:
-                job_db = SessionLocal()
-                try:
-                    await _tailor_one(job_db, llm, storage, user_id, job_id)
-                    return job_id, None
-                except (HTTPException, RuntimeError, Exception) as exc:  # noqa: BLE001 -- one bad job must never abort the batch
-                    logger.warning("bulk tailor failed for job %s: %s", job_id, exc)
-                    job_db.rollback()
-                    return job_id, exc
-                finally:
-                    job_db.close()
+        async def _process_one(job_db, job_id: str) -> None:
+            await _tailor_one(job_db, llm, storage, user_id, job_id)
 
-        results = await asyncio.gather(*(_guarded(job_id) for job_id in job_ids))
-        op = db.get(BulkOperation, bulk_operation_id)
-        failed = [job_id for job_id, exc in results if exc is not None]
-        op.processed_count = len(job_ids) - len(failed)
-        op.failed_count = len(failed)
-        op.failed_job_ids = failed
-        op.status = "done"
-        db.commit()
-    finally:
-        db.close()
+        return _process_one
+
+    await run_bulk_batch(
+        bulk_operation_id,
+        job_ids,
+        max_concurrency=MAX_CONCURRENT_TAILORS,
+        make_process_one=_make_process_one,
+        log_prefix="bulk tailor",
+    )

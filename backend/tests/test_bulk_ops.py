@@ -57,8 +57,8 @@ async def test_run_analyze_batch_analyzes_every_job_and_updates_progress(db_sess
     # .close() without detaching db_session's own objects (e.g. the
     # `op`/`job` refresh() calls below), while both sessions still see each
     # other's committed rows through the shared connection.
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda db=None: _FakeLLM())
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", lambda db=None: _FakeLLM())
 
     await run_analyze_batch(op.id, user.id, [j.id for j in jobs], batch.id)
 
@@ -89,8 +89,8 @@ async def test_run_analyze_batch_skips_already_analyzed_jobs(db_session, monkeyp
             calls.append(1)
             raise AssertionError("should never be called for an already-analyzed job")
 
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda db=None: _CountingLLM())
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", lambda db=None: _CountingLLM())
 
     await run_analyze_batch(op.id, user.id, [jobs[0].id], batch.id)
     db_session.refresh(op)
@@ -116,8 +116,8 @@ async def test_run_analyze_batch_records_failures_without_aborting(db_session, m
     db_session.add(op)
     db_session.commit()
 
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda db=None: _FlakyLLM())
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", lambda db=None: _FlakyLLM())
 
     await run_analyze_batch(op.id, user.id, [j.id for j in jobs], batch.id)
     db_session.refresh(op)
@@ -139,12 +139,12 @@ async def test_run_analyze_batch_records_every_job_failed_when_provider_disabled
     db_session.add(op)
     db_session.commit()
 
-    monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", sessionmaker(bind=db_session.bind))
 
     def _raise_disabled(db=None):
         raise ProviderDisabledError("AI features are currently disabled by an administrator")
 
-    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", _raise_disabled)
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", _raise_disabled)
 
     await run_analyze_batch(op.id, user.id, [j.id for j in jobs], batch.id)
 
