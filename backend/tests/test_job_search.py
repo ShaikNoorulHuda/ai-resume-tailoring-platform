@@ -216,3 +216,21 @@ async def test_unfiltered_multi_location_keeps_providers_own_total_summed():
     params = JobSearchParams(location="London", locations=["Manchester"])
     result = await job_search.search(provider, params)
     assert result.total_results == 30
+
+
+@pytest.mark.asyncio
+async def test_unfiltered_multi_location_subtracts_known_duplicates_from_summed_total():
+    provider = ScriptedProvider(
+        [
+            JobSearchResult(jobs=[_job("1"), _job("shared")], total_results=10, page=1),
+            JobSearchResult(jobs=[_job("2"), _job("shared")], total_results=20, page=1),
+        ]
+    )
+    params = JobSearchParams(location="London", locations=["Manchester"])
+    result = await job_search.search(provider, params)
+    ids = sorted(j.external_id for j in result.jobs)
+    assert ids == ["1", "2", "shared"]
+    # "shared" was counted once in each location's own provider total (10 + 20)
+    # but it's the same real job -- the overcount from that proven duplicate
+    # must be removed, not just merged away in the returned jobs list.
+    assert result.total_results == 29

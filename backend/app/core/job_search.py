@@ -107,6 +107,7 @@ async def search(provider: JobProvider, params: JobSearchParams) -> JobSearchRes
     seen_keys: set[tuple[str, str]] = set()
     candidates: list[NormalizedJob] = []
     provider_total = 0
+    duplicate_count = 0  # jobs seen again under a different location's search -- proven double-counted in provider_total
     pages_per_location = MAX_PROVIDER_PAGES_PER_LOCATION if local_filter else 1
 
     for loc in locations or [None]:
@@ -117,12 +118,15 @@ async def search(provider: JobProvider, params: JobSearchParams) -> JobSearchRes
             result = await provider.search(page_params)
             if page_num == 1:
                 # Sum of each location's own corpus-wide count -- a real
-                # (if imprecise, due to any cross-location overlap collapsed
-                # by seen_keys below) figure, never fabricated.
+                # figure, never fabricated, but each location counts a job
+                # that also matches another location's search on its own
+                # total, so duplicate_count below corrects the overcount for
+                # every such duplicate this fan-out actually observed.
                 provider_total += result.total_results
             for job in result.jobs:
                 key = (job.source, job.external_id)
                 if key in seen_keys:
+                    duplicate_count += 1
                     continue
                 seen_keys.add(key)
                 candidates.append(job)
@@ -133,7 +137,7 @@ async def search(provider: JobProvider, params: JobSearchParams) -> JobSearchRes
         candidates = [job for job in candidates if _matches_local_filters(job, params)]
         total_results = len(candidates)  # exact count of this filtered set, not a corpus estimate
     else:
-        total_results = provider_total
+        total_results = provider_total - duplicate_count
 
     start = (params.page - 1) * params.results_per_page
     end = start + params.results_per_page
