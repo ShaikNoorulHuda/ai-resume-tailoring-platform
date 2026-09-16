@@ -23,8 +23,27 @@ class Settings(BaseSettings):
     # swaps get_job_provider/get_llm_provider to app/core/fake_providers.py
     # so E2E doesn't hit real Adzuna/Anthropic APIs.
     E2E_FAKE_PROVIDERS: bool = False
+    # "anthropic" (default, real) | "demo" (offline, no API key -- see
+    # app/core/demo_providers.py). An ADDITION alongside the real provider,
+    # never a replacement: the real AnthropicProvider path is unchanged and
+    # still selected by default. Independent of E2E_FAKE_PROVIDERS, which
+    # exists purely for Playwright's own in-process test doubles -- this is
+    # for a human running the app locally with no key at all.
+    AI_PROVIDER: str = "anthropic"
+    # "adzuna" (default, real) | "demo" (offline, no API credentials --
+    # see app/core/demo_providers.py). Same additive relationship to
+    # AdzunaProvider that AI_PROVIDER has to AnthropicProvider.
+    JOB_PROVIDER: str = "adzuna"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @property
+    def DEMO_MODE(self) -> bool:
+        """True when EITHER provider is running the offline demo
+        implementation -- the one flag the frontend/admin UI needs to show
+        a "DEMO MODE" indicator, without having to know about
+        AI_PROVIDER/JOB_PROVIDER individually."""
+        return self.AI_PROVIDER == "demo" or self.JOB_PROVIDER == "demo"
 
 
 settings = Settings()
@@ -42,14 +61,15 @@ if len(settings.JWT_SECRET) < 32:
 # AI/job-search feature. Skipped in development and in an explicit E2E run
 # (E2E_FAKE_PROVIDERS), where running without real keys is expected.
 if settings.ENV != "development" and not settings.E2E_FAKE_PROVIDERS:
-    if not settings.ANTHROPIC_API_KEY:
+    if settings.AI_PROVIDER != "demo" and not settings.ANTHROPIC_API_KEY:
         logger.warning(
             "ANTHROPIC_API_KEY is not set -- AI features (JD analysis, matching, tailoring, "
             "target-career-fit) will fail at first use unless an admin has deliberately "
-            "disabled the anthropic provider."
+            "disabled the anthropic provider. Set AI_PROVIDER=demo to run fully offline instead."
         )
-    if not settings.ADZUNA_APP_ID or not settings.ADZUNA_APP_KEY:
+    if settings.JOB_PROVIDER != "demo" and (not settings.ADZUNA_APP_ID or not settings.ADZUNA_APP_KEY):
         logger.warning(
             "ADZUNA_APP_ID/ADZUNA_APP_KEY are not set -- native job search will fail at "
-            "first use unless an admin has deliberately disabled the adzuna provider."
+            "first use unless an admin has deliberately disabled the adzuna provider. "
+            "Set JOB_PROVIDER=demo to run fully offline instead."
         )

@@ -127,6 +127,31 @@ def test_job_descriptions_router_is_mounted(real_app_client):
     assert resp.status_code == 401  # unauthenticated — proves the route exists and is auth-gated
 
 
+def test_demo_status_reports_real_providers_by_default(real_app_client):
+    resp = real_app_client.get("/api/demo-status")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {"demo_mode": False, "ai_provider": "real", "job_provider": "real"}
+
+
+def test_demo_status_reports_demo_when_providers_set_to_demo(real_app_client, monkeypatch):
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "AI_PROVIDER", "demo")
+    monkeypatch.setattr(main_module.settings, "JOB_PROVIDER", "demo")
+    resp = real_app_client.get("/api/demo-status")
+    assert resp.status_code == 200
+    assert resp.json() == {"demo_mode": True, "ai_provider": "demo", "job_provider": "demo"}
+
+
+def test_demo_status_never_exposes_credentials(real_app_client):
+    resp = real_app_client.get("/api/demo-status")
+    body_text = resp.text.lower()
+    assert "key" not in body_text
+    assert "secret" not in body_text
+    assert "credential" not in body_text
+
+
 def test_health_liveness_requires_no_auth_and_touches_no_db(real_app_client):
     resp = real_app_client.get("/health")
     assert resp.status_code == 200

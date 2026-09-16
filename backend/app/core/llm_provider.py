@@ -120,11 +120,21 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
 
     E2E_FAKE_PROVIDERS (off by default, see app/config.py) short-circuits
     to app/core/fake_providers.FakeLLMProvider before any of the above --
-    same reasoning as get_job_provider's identical check."""
+    same reasoning as get_job_provider's identical check.
+
+    AI_PROVIDER=="demo" short-circuits to app/core/demo_providers.DemoLLMProvider
+    the same way, before require_enabled -- demo mode is a distinct provider
+    identity from "anthropic" entirely, not gated by that provider's own
+    admin enabled/disabled toggle, and must work on a fresh deployment with
+    no provider_settings rows populated at all."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeLLMProvider
 
         return FakeLLMProvider()
+    if settings.AI_PROVIDER == "demo":
+        from app.core.demo_providers import DemoLLMProvider
+
+        return DemoLLMProvider()
     row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
 
     global _provider, _provider_config_updated_at
@@ -158,6 +168,10 @@ def get_llm_provider_for_background(db: Session | None = None) -> LLMProvider:
         from app.core.fake_providers import FakeLLMProvider
 
         return FakeLLMProvider()
+    if settings.AI_PROVIDER == "demo":
+        from app.core.demo_providers import DemoLLMProvider
+
+        return DemoLLMProvider()
     if db is not None:
         require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
     return _build_anthropic_provider({})

@@ -154,6 +154,21 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/demo-status")
+def demo_status() -> dict:
+    """Which provider mode is actually active -- "demo" (offline, no API
+    key) or "real" (Anthropic/Adzuna). Never exposes actual credentials or
+    even whether a key is configured, only which CODE PATH is selected;
+    the frontend uses this to render the DEMO MODE indicator. No auth --
+    same reasoning as /health: this is not sensitive, and the indicator
+    needs to render before a user is necessarily logged in."""
+    return {
+        "demo_mode": settings.DEMO_MODE,
+        "ai_provider": "demo" if settings.AI_PROVIDER == "demo" else "real",
+        "job_provider": "demo" if settings.JOB_PROVIDER == "demo" else "real",
+    }
+
+
 @app.get("/health/ready")
 def health_ready(db: Session = Depends(get_db)) -> JSONResponse:
     """Readiness -- can this instance actually serve traffic right now.

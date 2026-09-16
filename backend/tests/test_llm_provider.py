@@ -140,6 +140,40 @@ def test_get_llm_provider_returns_fake_when_e2e_fake_providers_enabled(monkeypat
     assert isinstance(provider, FakeLLMProvider)
 
 
+def test_get_llm_provider_returns_demo_when_ai_provider_is_demo(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+    from app.core.demo_providers import DemoLLMProvider
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "demo")
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, DemoLLMProvider)
+
+
+def test_get_llm_provider_demo_mode_ignores_disabled_admin_toggle(monkeypatch, db_session):
+    """Demo mode is a distinct provider identity from "anthropic" -- an
+    admin disabling the real anthropic provider must not block demo mode."""
+    import app.core.llm_provider as llm_provider_module
+    from app.core.demo_providers import DemoLLMProvider
+    from app.core.provider_settings import get_or_create
+
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "demo")
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, DemoLLMProvider)
+
+
+def test_get_llm_provider_for_background_returns_demo_when_ai_provider_is_demo(monkeypatch):
+    import app.core.llm_provider as llm_provider_module
+    from app.core.demo_providers import DemoLLMProvider
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "demo")
+    provider = get_llm_provider_for_background()
+    assert isinstance(provider, DemoLLMProvider)
+
+
 def test_get_llm_provider_treats_missing_row_as_enabled(monkeypatch, db_session):
     import app.core.llm_provider as llm_provider_module
 

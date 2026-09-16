@@ -214,11 +214,22 @@ def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     E2E_FAKE_PROVIDERS (off by default, see app/config.py) short-circuits
     to app/core/fake_providers.FakeJobProvider before any of the above --
     real E2E (Playwright, a separate uvicorn process) can't use FastAPI's
-    dependency_overrides the way the pytest suite's own fakes do."""
+    dependency_overrides the way the pytest suite's own fakes do.
+
+    JOB_PROVIDER=="demo" short-circuits to
+    app/core/demo_providers.DemoJobProvider the same way, before
+    require_enabled -- demo mode is a distinct provider identity from
+    "adzuna" entirely, not gated by that provider's own admin
+    enabled/disabled toggle, and must work on a fresh deployment with no
+    provider_settings rows populated at all."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeJobProvider
 
         return FakeJobProvider()
+    if settings.JOB_PROVIDER == "demo":
+        from app.core.demo_providers import DemoJobProvider
+
+        return DemoJobProvider()
     require_enabled(db, "adzuna", "job", "Job search is currently disabled by an administrator")
     global _provider
     if _provider is None:

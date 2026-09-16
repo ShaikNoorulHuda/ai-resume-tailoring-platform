@@ -328,3 +328,9 @@ export type AuditLogResponse = {
   page: number;
   page_size: number;
 };
+
+export type DemoStatus = {
+  demo_mode: boolean;
+  ai_provider: "demo" | "real";
+  job_provider: "demo" | "real";
+};
