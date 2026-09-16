@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { BulkTailorBar } from "@/components/jobs/BulkTailorBar";
@@ -11,9 +12,20 @@ import type { ImportBatch, JobSummary } from "@/lib/types";
 const POLL_INTERVAL_MS = 2000;
 
 export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; initialJobs: JobSummary[] }) {
+  const router = useRouter();
   const [status, setStatus] = useState(batch.status);
   const [progress, setProgress] = useState<{ processed_count: number; failed_count: number; total: number } | null>(null);
-  const [jobs] = useState(initialJobs);
+  // Mirrors `initialJobs` rather than owning it outright: analysis runs in
+  // the background (BackgroundTasks), so the jobs this component first
+  // rendered with have no `analysis`/`priority` yet. Once polling sees
+  // status "done" below, router.refresh() re-runs the server component
+  // with fresh data, and this effect picks up the new `initialJobs` --
+  // without it, the priority badges Task 15 added would never appear
+  // until an unrelated full page reload.
+  const [jobs, setJobs] = useState(initialJobs);
+  useEffect(() => {
+    setJobs(initialJobs);
+  }, [initialJobs]);
   const [selected, setSelected] = useState<string[]>([]);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -43,6 +55,7 @@ export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; 
       if (op.status === "done") {
         clearInterval(interval);
         setStatus("done");
+        router.refresh();
       }
     }, POLL_INTERVAL_MS);
     intervalRef.current = interval;

@@ -203,6 +203,13 @@ export type ImportBatch = {
   status: "pending" | "analyzing" | "done";
 };
 
+// GET /api/jobs/imports/{id}'s response -- the batch summary plus its jobs,
+// already collapsed/hidden-filtered/priority-scored server-side (see
+// _collapse_and_serialize in backend/app/api/jobs.py). Not rate-limited
+// (unlike GET /api/jobs/search), so the batch-detail page reads jobs from
+// here rather than a second, rated /search request.
+export type ImportBatchDetailResponse = ImportBatch & { jobs: JobSummary[] };
+
 export type ImportPreviewRow = { title: string; company: string; location: string; flag: string | null };
 
 export type ImportPreview = {

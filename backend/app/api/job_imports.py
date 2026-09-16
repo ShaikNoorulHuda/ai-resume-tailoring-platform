@@ -10,9 +10,7 @@ from app.core.bulk_ops import run_analyze_batch
 from app.core.bulk_tailor import run_tailor_batch
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.import_parser import ImportParseError
-from app.core.job_dedup import count_sources_batch
 from app.core.job_import_service import confirm_import, preview_import
-from app.core.job_state import state_rows_for_jobs
 from app.core.job_visibility import visible_to_user_clause
 from app.core.rate_limit import limiter
 from app.database import get_db
@@ -111,14 +109,20 @@ def get_import(batch_id: str, current_user: User = Depends(get_current_user), db
             select(Job).where(Job.import_batch_id == batch.id, visible_to_user_clause(current_user.id))
         ).all()
     )
-    job_ids = [job.id for job in jobs]
-    source_counts = count_sources_batch(db, job_ids)
-    state_rows = state_rows_for_jobs(db, current_user.id, job_ids)
 
-    from app.api.jobs import _serialize  # local import: avoids a module-load-time cycle with app.api.jobs
+    # _collapse_and_serialize (local import: avoids a module-load-time cycle
+    # with app.api.jobs) -- same hidden-exclusion/canonical-collapse/
+    # priority-scoring tail GET /api/jobs/search?import_batch_id= uses, so
+    # this route and that one can't silently drift apart on what a batch's
+    # jobs look like. Unlike /search, this route carries no rate limit
+    # (it's a private, already-imported batch a user is revisiting, not a
+    # provider-backed search costing external quota), so the frontend's
+    # batch-detail page reads jobs from here instead of a second, rated
+    # /search request -- see frontend/src/app/(app)/jobs/imports/[id]/page.tsx.
+    from app.api.jobs import _collapse_and_serialize
 
     data = _summarize_batch(batch)
-    data["jobs"] = [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in jobs]
+    data["jobs"] = _collapse_and_serialize(db, current_user, jobs)
     return {"data": data, "error": None}
 
 
