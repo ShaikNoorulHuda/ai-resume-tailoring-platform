@@ -59,6 +59,7 @@ def preview_import(filename: str, content: bytes) -> dict:
 
     return {
         "mapping": mapping,
+        "headers": headers,
         "total_rows": total,
         "valid_rows": valid,
         "missing_description_rows": missing_description,
@@ -114,14 +115,19 @@ def confirm_import(
         if not validation.valid:
             invalid_count += 1
             continue
-        if job.description == "":
-            missing_description_count += 1
 
         external_id = _external_id_for(job)
         if external_id in seen_external_ids:
             duplicate_count += 1
             continue  # same file lists the same job twice -- one row, not two
         seen_external_ids.add(external_id)
+
+        # Counted only for rows that actually survive to be imported --
+        # counting this before the duplicate check above would inflate
+        # missing_description_rows for a duplicate row that's never
+        # actually imported (`continue`d away above).
+        if job.description == "":
+            missing_description_count += 1
 
         normalized_jobs.append(
             job.model_copy(update={

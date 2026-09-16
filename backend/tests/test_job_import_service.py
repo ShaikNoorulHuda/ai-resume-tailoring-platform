@@ -44,6 +44,21 @@ def test_preview_detects_mapping_and_counts_without_persisting(db_session):
     assert db_session.query(Job).count() == 0  # nothing persisted by preview
 
 
+def test_preview_headers_include_a_column_the_auto_detector_never_matches(db_session):
+    """ColumnMappingForm's manual-mapping fallback needs every real header,
+    not just the ones detect_columns() already matched to a field --
+    otherwise a header like this one can never be manually mapped at all."""
+    content = _xlsx([
+        ["Company", "Job Role", "Full Job Description", "Some Unmatched Column"],
+        ["Company A", "AI Engineer", "Build things.", "xyz"],
+    ])
+    result = preview_import("jobs.xlsx", content)
+    assert result["headers"] == ["Company", "Job Role", "Full Job Description", "Some Unmatched Column"]
+    # Confirms this header really is unmatched by any field -- it's only
+    # reachable through `headers`, not through any value in `mapping`.
+    assert "Some Unmatched Column" not in result["mapping"].values()
+
+
 def test_confirm_persists_jobs_privately_scoped_to_the_user(db_session):
     user = _user(db_session)
     mapping = preview_import("jobs.xlsx", SAMPLE)["mapping"]
@@ -82,6 +97,25 @@ def test_confirm_flags_missing_description_without_fabricating_one(db_session):
     assert batch.missing_description_rows == 1
     job = db_session.query(Job).filter(Job.import_batch_id == batch.id).one()
     assert job.description == ""
+
+
+def test_confirm_counts_missing_description_only_for_the_row_actually_kept(db_session):
+    """A same-file duplicate (same title/company/location, no URL to
+    distinguish it) with no description must count toward
+    missing_description_rows once -- for the row that's actually kept --
+    not once per raw row, since the duplicate is `continue`d away and
+    never imported."""
+    user = _user(db_session)
+    content = _xlsx([
+        ["Company", "Job Role", "Full Job Description"],
+        ["Company A", "AI Engineer", ""],
+        ["Company A", "AI Engineer", ""],
+    ])
+    mapping = preview_import("jobs.xlsx", content)["mapping"]
+    batch = confirm_import(db_session, user.id, "jobs.xlsx", content, mapping)
+    assert batch.duplicate_rows == 1
+    assert batch.missing_description_rows == 1
+    assert db_session.query(Job).filter(Job.import_batch_id == batch.id).count() == 1
 
 
 def test_confirm_rejects_rows_missing_title(db_session):

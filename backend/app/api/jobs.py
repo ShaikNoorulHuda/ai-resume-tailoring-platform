@@ -117,7 +117,7 @@ def _collapse_and_serialize(db: Session, current_user: User, jobs: list[Job]) ->
             canonical_jobs.append(canonical)
 
     state_rows = state_rows_for_jobs(db, user_id, [job.id for job in canonical_jobs])
-    source_counts = count_sources_batch(db, [job.id for job in canonical_jobs])
+    source_counts = count_sources_batch(db, [job.id for job in canonical_jobs], viewer_user_id=user_id)
     resume = current_user.resume
     user_profile_dict = _user_profile_dict(current_user.profile)
     return [

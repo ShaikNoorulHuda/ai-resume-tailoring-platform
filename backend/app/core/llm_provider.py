@@ -134,16 +134,30 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     return _provider
 
 
-def get_llm_provider_for_background() -> LLMProvider:
+def get_llm_provider_for_background(db: Session | None = None) -> LLMProvider:
     """Same provider construction as get_llm_provider, for callers with no
-    FastAPI request to depend on (app/core/bulk_ops.py's BackgroundTasks
-    entry point). Deliberately skips require_enabled's admin-toggle check
-    and the singleton-caching-by-updated_at dance -- both depend on a `db`
-    session scoped to a request that no longer exists by the time a
-    background task runs. Still honors E2E_FAKE_PROVIDERS so E2E runs never
-    hit the real Anthropic API from a background task either."""
+    FastAPI request to depend on (app/core/bulk_ops.py's/bulk_tailor.py's
+    BackgroundTasks entry points). Still honors E2E_FAKE_PROVIDERS so E2E
+    runs never hit the real Anthropic API from a background task either.
+
+    Skips the singleton-caching-by-updated_at dance regardless of `db` --
+    background tasks are infrequent enough that a fresh (uncached) build
+    per run is cheap, and reusing get_llm_provider's process-global cache
+    here would let a request-path and a background-path race over it.
+
+    `db`, when passed, DOES get require_enabled's admin-toggle check run
+    against it -- a caller with a session available (both real callers do:
+    they open one via SessionLocal() before calling this) has no excuse to
+    let a background job silently keep calling a provider an admin just
+    disabled. Raises ProviderDisabledError same as get_llm_provider; the
+    caller is responsible for catching it and recording the batch as
+    failed rather than letting it escape the BackgroundTasks coroutine
+    unhandled. Only skipped when `db` is left as None, for a hypothetical
+    future caller with genuinely no session to check against."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeLLMProvider
 
         return FakeLLMProvider()
+    if db is not None:
+        require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
     return _build_anthropic_provider({})

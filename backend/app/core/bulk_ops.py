@@ -18,9 +18,11 @@ import logging
 
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.llm_provider import get_llm_provider_for_background
+from app.core.provider_settings import ProviderDisabledError
 from app.core.timeutil import utcnow
 from app.database import SessionLocal
 from app.models.bulk_operation import BulkOperation
+from app.models.import_batch import ImportBatch
 from app.models.job import Job
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ async def _analyze_one(db, llm, job_id: str) -> None:
         db.refresh(job)
 
 
-async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[str]) -> None:
+async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[str], import_batch_id: str) -> None:
     """The BackgroundTasks entry point. Opens its OWN DB session via
     SessionLocal (a request-scoped session is already closed by the time
     this runs) and its own LLM provider instance -- never reuses
@@ -101,10 +103,37 @@ async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[
     consumer in this codebase (app/database.py's get_db) -- this is the
     only thing standing between a bulk-analyze run and connection-pool
     exhaustion under concurrent requests, and it's also what releases the
-    session/transaction if anything above raises before this point."""
+    session/transaction if anything above raises before this point.
+
+    `import_batch_id` exists so this can also flip ImportBatch.status back
+    out of "analyzing" (set by the route before scheduling this task) once
+    done -- without it the batch stayed stuck reporting "analyzing"
+    forever after this task finished, permanently hiding
+    ImportBatchDetail's Analyze/Re-analyze button and showing a perpetual
+    "analyzing..." in ImportBatchList for any batch revisited after the
+    triggering browser session ended.
+
+    Checks the admin enabled-toggle via get_llm_provider_for_background(db)
+    before any job's LLM call -- if an admin has disabled the provider,
+    every job in this batch is recorded failed (not silently skipped, not
+    a crash that leaves the BulkOperation/ImportBatch stuck "running"/
+    "analyzing" forever) and the LLM is never actually called."""
     db = SessionLocal()
     try:
-        llm = get_llm_provider_for_background()
+        try:
+            llm = get_llm_provider_for_background(db)
+        except ProviderDisabledError:
+            op = db.get(BulkOperation, bulk_operation_id)
+            op.processed_count = 0
+            op.failed_count = len(job_ids)
+            op.failed_job_ids = list(job_ids)
+            op.status = "done"
+            batch = db.get(ImportBatch, import_batch_id)
+            if batch is not None:
+                batch.status = "done"
+            db.commit()
+            return
+
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
 
         async def _guarded(job_id: str) -> tuple[str, Exception | None]:
@@ -127,6 +156,9 @@ async def run_analyze_batch(bulk_operation_id: str, user_id: str, job_ids: list[
         op.failed_count = len(failed)
         op.failed_job_ids = failed
         op.status = "done"
+        batch = db.get(ImportBatch, import_batch_id)
+        if batch is not None:
+            batch.status = "done"
         db.commit()
     finally:
         db.close()

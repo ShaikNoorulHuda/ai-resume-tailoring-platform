@@ -60,8 +60,11 @@ export function ColumnMappingForm({
               onChange={(e) => setMapping({ ...mapping, [field]: e.target.value || null })}
             >
               <option value="">Ignore column</option>
-              {/* Every original header the backend saw is a valid target -- derived from the union of every mapped value plus any still-unmapped header in preview.mapping's own values, so a header not auto-detected for anything is still selectable here. */}
-              {Array.from(new Set(Object.values(preview.mapping).filter((v): v is string => !!v))).map((header) => (
+              {/* preview.headers is every column header the upload actually had --
+                  not just the ones the backend's auto-detector matched to some
+                  field -- so a header nothing was auto-detected for is still
+                  selectable here, not silently unmappable. */}
+              {preview.headers.map((header) => (
                 <option key={header} value={header}>{header}</option>
               ))}
             </select>

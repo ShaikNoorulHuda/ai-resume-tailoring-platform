@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 import re
 
 from app.schemas.job import NormalizedJob
@@ -44,6 +45,21 @@ def _clean_url(raw: str) -> str:
     return ""  # missing or malformed (javascript:, data:, etc.) -- never stored, never a clickable href
 
 
+def _parse_posted_at(raw: str) -> datetime | None:
+    """Same never-guess stance as _parse_salary: only ISO 8601 is accepted
+    (e.g. "2024-01-15", or "2024-01-15 00:00:00" -- what str() on an
+    openpyxl-parsed Excel date cell produces, which fromisoformat also
+    accepts). An ambiguous format like "15/01/2024" (day/month or
+    month/day? locale-dependent) is never guessed at -- it stays null
+    rather than risk silently transposing day and month."""
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
 def normalize_row(row: dict[str, str], mapping: dict[str, str | None]) -> tuple[NormalizedJob | None, RowValidation]:
     title = _get(row, mapping, "title")
     if not title:
@@ -75,6 +91,15 @@ def normalize_row(row: dict[str, str], mapping: dict[str, str | None]) -> tuple[
         salary_max=_parse_salary(_get(row, mapping, "salary_max")),
         currency=_get(row, mapping, "currency") or None,
         employment_type=_get(row, mapping, "employment_type") or None,
+        # Stored verbatim, same as employment_type/currency above -- not
+        # normalized to job_search.py's VALID_REMOTE_TYPES vocabulary
+        # ("remote"/"hybrid"/"on_site"). A source value spelled
+        # differently (e.g. "Remote" vs "remote") is stored honestly but
+        # won't match the Remote-type filter -- same "never guess" stance
+        # as _parse_salary/_parse_posted_at, just for free text instead of
+        # numbers/dates.
+        remote_type=_get(row, mapping, "remote_type") or None,
+        posted_at=_parse_posted_at(_get(row, mapping, "posted_at")),
         skills=[s.strip() for s in _get(row, mapping, "skills").split(",") if s.strip()],
         original_source_label=source_label,
         import_raw={

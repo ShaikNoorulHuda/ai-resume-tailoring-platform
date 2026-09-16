@@ -214,6 +214,11 @@ export type ImportPreviewRow = { title: string; company: string; location: strin
 
 export type ImportPreview = {
   mapping: Record<string, string | null>;
+  // Every column header the upload actually had, not just the ones the
+  // backend's auto-detector matched to some field -- ColumnMappingForm
+  // needs the full list so a header nothing auto-detected can still be
+  // manually mapped.
+  headers: string[];
   total_rows: number;
   valid_rows: number;
   missing_description_rows: number;

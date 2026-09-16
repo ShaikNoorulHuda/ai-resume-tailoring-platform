@@ -41,7 +41,7 @@ def get_saved_jobs(
     # Batched (one query for the whole list, not one count_sources/state
     # call per saved job) -- same fix as jobs.py's search_jobs/export_jobs
     # for the identical per-job aggregate-query pattern.
-    source_counts = count_sources_batch(db, [job.id for job in jobs])
+    source_counts = count_sources_batch(db, [job.id for job in jobs], viewer_user_id=current_user.id)
     state_rows = state_rows_for_jobs(db, current_user.id, [job.id for job in jobs])
     return {
         "data": [_serialize(job, source_counts[job.id], state_rows.get(job.id)) for job in jobs],
@@ -58,7 +58,10 @@ def get_job_detail(job_id: str, current_user: User = Depends(get_current_user), 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     canonical = resolve_canonical(db, job)
     state_row = get_state_row(db, current_user.id, canonical.id)
-    return {"data": _serialize(canonical, count_sources(db, canonical.id), state_row), "error": None}
+    return {
+        "data": _serialize(canonical, count_sources(db, canonical.id, viewer_user_id=current_user.id), state_row),
+        "error": None,
+    }
 
 
 @router.put("/{job_id}/state", dependencies=[Depends(require_csrf_header)])

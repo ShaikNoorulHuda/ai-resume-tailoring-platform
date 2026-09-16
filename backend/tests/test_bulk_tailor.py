@@ -79,7 +79,7 @@ def _patch_bulk_tailor(monkeypatch, db_session, llm=None, storage=None):
     under the rest of the test (the same technique test_bulk_ops.py and
     test_job_imports_route.py use for run_analyze_batch)."""
     monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", lambda: llm or _FakeLLM())
+    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", lambda db=None: llm or _FakeLLM())
     monkeypatch.setattr("app.core.bulk_tailor.get_storage_for_background", lambda: storage or _FakeStorage())
 
 
@@ -188,3 +188,34 @@ async def test_run_tailor_batch_records_failures_without_aborting_the_rest(db_se
     assert op.processed_count == 1
     assert op.failed_count == 1
     assert op.failed_job_ids == [jobs[0].id]
+
+
+@pytest.mark.asyncio
+async def test_run_tailor_batch_records_every_job_failed_when_provider_disabled(db_session, monkeypatch):
+    """Mirrors test_bulk_ops.py's identical case -- get_llm_provider_for_background(db)
+    is exercised with a real db session (not stubbed), proving the admin
+    kill-switch check runs here too and fails the whole batch cleanly
+    rather than silently calling the LLM anyway."""
+    user, jobs = _seed(db_session, n_jobs=2)
+    op = BulkOperation(user_id=user.id, op_type="tailor", job_ids=[j.id for j in jobs], status="running")
+    db_session.add(op)
+    db_session.commit()
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.provider_settings import ProviderDisabledError
+
+    monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
+
+    def _raise_disabled(db=None):
+        raise ProviderDisabledError("AI features are currently disabled by an administrator")
+
+    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", _raise_disabled)
+
+    await run_tailor_batch(op.id, user.id, [j.id for j in jobs])
+
+    db_session.refresh(op)
+    assert op.status == "done"
+    assert op.processed_count == 0
+    assert op.failed_count == 2
+    assert set(op.failed_job_ids) == {j.id for j in jobs}

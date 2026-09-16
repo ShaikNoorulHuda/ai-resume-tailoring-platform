@@ -84,7 +84,7 @@ def resolve_canonical_batch(db: Session, jobs: list[Job]) -> dict[str, Job]:
     return resolved
 
 
-def count_sources_batch(db: Session, canonical_job_ids: list[str]) -> dict[str, int]:
+def count_sources_batch(db: Session, canonical_job_ids: list[str], *, viewer_user_id: str) -> dict[str, int]:
     """Batched count_sources: one query fetching every row matching ANY of
     `canonical_job_ids` by id or by duplicate_of_job_id, then counted in
     Python per requested id -- exactly count_sources's own OR-based
@@ -96,16 +96,29 @@ def count_sources_batch(db: Session, canonical_job_ids: list[str]) -> dict[str, 
     1 versus count_sources(db, that_id). Every real caller today only ever
     passes root/canonical ids (duplicate_of_job_id IS NULL --
     find_canonical_match never points at a non-root row), but this doesn't
-    rely on that: it's correct for arbitrary input, same as count_sources."""
+    rely on that: it's correct for arbitrary input, same as count_sources.
+
+    `viewer_user_id` applies the same import-privacy rule as
+    visible_to_user_clause to the SIBLING rows being counted, not just the
+    canonical id being queried: find_canonical_match lets a private import
+    become a duplicate of an otherwise-global canonical job (see its own
+    docstring), so an unscoped count here would leak a private import's
+    existence to every OTHER user viewing that global job, as a source_count
+    that's 1 higher than what they're actually allowed to see. Rows privately
+    imported by someone else are excluded from the count entirely."""
     if not canonical_job_ids:
         return {}
     ids = list(canonical_job_ids)
     rows = db.execute(
-        select(Job.id, Job.duplicate_of_job_id).where(or_(Job.id.in_(ids), Job.duplicate_of_job_id.in_(ids)))
+        select(Job.id, Job.duplicate_of_job_id, Job.imported_by_user_id).where(
+            or_(Job.id.in_(ids), Job.duplicate_of_job_id.in_(ids))
+        )
     ).all()
     id_set = set(ids)
     counts = {canonical_job_id: 0 for canonical_job_id in ids}
-    for job_id, duplicate_of_job_id in rows:
+    for job_id, duplicate_of_job_id, imported_by_user_id in rows:
+        if imported_by_user_id is not None and imported_by_user_id != viewer_user_id:
+            continue
         if job_id in id_set:
             counts[job_id] += 1
         if duplicate_of_job_id in id_set:
@@ -113,10 +126,11 @@ def count_sources_batch(db: Session, canonical_job_ids: list[str]) -> dict[str, 
     return counts
 
 
-def count_sources(db: Session, canonical_job_id: str) -> int:
+def count_sources(db: Session, canonical_job_id: str, *, viewer_user_id: str) -> int:
     """How many Job rows (the canonical row itself, plus every row whose
-    duplicate_of_job_id points at it) share this canonical id. Delegates
+    duplicate_of_job_id points at it) share this canonical id, visible to
+    `viewer_user_id` (see count_sources_batch). Delegates
     to count_sources_batch (a single-id batch) rather than duplicating its
     query -- one query either way, and job_states.py's single-job routes
     can't drift from the batched routes' counting logic."""
-    return count_sources_batch(db, [canonical_job_id])[canonical_job_id]
+    return count_sources_batch(db, [canonical_job_id], viewer_user_id=viewer_user_id)[canonical_job_id]

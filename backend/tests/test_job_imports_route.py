@@ -178,7 +178,7 @@ def _patch_bulk_ops(monkeypatch, db_session, llm=None):
     line 44) depends on for the rest of the request/test. Same technique
     test_bulk_ops.py uses."""
     monkeypatch.setattr("app.core.bulk_ops.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda: llm or _FakeBulkLLM())
+    monkeypatch.setattr("app.core.bulk_ops.get_llm_provider_for_background", lambda db=None: llm or _FakeBulkLLM())
 
 
 def _confirm_sample(client):
@@ -364,7 +364,9 @@ def _patch_bulk_tailor(monkeypatch, db_session, llm=None, storage=None):
     objects out from under the rest of the test. Same technique as
     _patch_bulk_ops above."""
     monkeypatch.setattr("app.core.bulk_tailor.SessionLocal", sessionmaker(bind=db_session.bind))
-    monkeypatch.setattr("app.core.bulk_tailor.get_llm_provider_for_background", lambda: llm or _FakeBulkTailorLLM())
+    monkeypatch.setattr(
+        "app.core.bulk_tailor.get_llm_provider_for_background", lambda db=None: llm or _FakeBulkTailorLLM()
+    )
     monkeypatch.setattr("app.core.bulk_tailor.get_storage_for_background", lambda: storage or _FakeBulkTailorStorage())
 
 

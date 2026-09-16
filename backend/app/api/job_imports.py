@@ -155,7 +155,7 @@ async def analyze_import_batch(
     db.commit()
     db.refresh(op)
 
-    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, job_ids)
+    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, job_ids, batch.id)
     return {"data": _summarize_bulk_operation(op), "error": None}
 
 
@@ -196,7 +196,7 @@ async def retry_failed_analysis(
     db.commit()
     db.refresh(op)
 
-    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, prior.failed_job_ids)
+    background_tasks.add_task(run_analyze_batch, op.id, current_user.id, prior.failed_job_ids, batch.id)
     return {"data": _summarize_bulk_operation(op), "error": None}
 
 

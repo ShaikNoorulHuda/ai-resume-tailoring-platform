@@ -24,6 +24,7 @@ from sqlalchemy import select
 
 from app.core.job_visibility import is_visible_to
 from app.core.llm_provider import get_llm_provider_for_background
+from app.core.provider_settings import ProviderDisabledError
 from app.core.storage import get_storage_for_background
 from app.database import SessionLocal
 from app.models.bulk_operation import BulkOperation
@@ -95,10 +96,26 @@ async def run_tailor_batch(bulk_operation_id: str, user_id: str, job_ids: list[s
     corrupt another still-in-flight job's uncommitted state (the tailor
     pipeline's multiple real await points make this the more, not less,
     exposed of the two sibling modules). The outer `db` is only touched
-    before/after the gather completes, never concurrently."""
+    before/after the gather completes, never concurrently.
+
+    Checks the admin enabled-toggle via get_llm_provider_for_background(db)
+    before any job's LLM call, same as run_analyze_batch -- if an admin
+    has disabled the provider, every job in this batch is recorded failed
+    instead of the LLM being silently called anyway or this coroutine
+    crashing and leaving the BulkOperation stuck "running" forever."""
     db = SessionLocal()
     try:
-        llm = get_llm_provider_for_background()
+        try:
+            llm = get_llm_provider_for_background(db)
+        except ProviderDisabledError:
+            op = db.get(BulkOperation, bulk_operation_id)
+            op.processed_count = 0
+            op.failed_count = len(job_ids)
+            op.failed_job_ids = list(job_ids)
+            op.status = "done"
+            db.commit()
+            return
+
         storage = get_storage_for_background()
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_TAILORS)
 

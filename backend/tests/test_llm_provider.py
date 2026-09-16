@@ -183,14 +183,30 @@ def test_get_llm_provider_for_background_returns_fake_when_e2e_fake_providers_en
     assert isinstance(provider, FakeLLMProvider)
 
 
-def test_get_llm_provider_for_background_never_checks_provider_disabled_flag(db_session):
-    # Unlike get_llm_provider, this has no `db` to check
-    # provider_settings["anthropic"].enabled against -- an admin disabling
-    # the provider doesn't (and can't) block an already-running background
-    # task via this path. Documented in get_llm_provider_for_background's
-    # own docstring; this test just pins the behavior.
+def test_get_llm_provider_for_background_skips_disabled_check_when_no_db_passed(db_session):
+    # With no `db` argument at all, there's nothing to check
+    # provider_settings["anthropic"].enabled against -- reserved for a
+    # hypothetical future caller with genuinely no session available.
+    # Both of this feature's real callers (bulk_ops.py, bulk_tailor.py) DO
+    # pass their own session -- see the two tests below for that path.
     row = get_or_create(db_session, "anthropic", "llm")
     row.enabled = False
     db_session.commit()
     provider = get_llm_provider_for_background()
+    assert isinstance(provider, AnthropicProvider)
+
+
+def test_get_llm_provider_for_background_raises_when_disabled_and_db_passed(db_session):
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = False
+    db_session.commit()
+    with pytest.raises(ProviderDisabledError):
+        get_llm_provider_for_background(db_session)
+
+
+def test_get_llm_provider_for_background_returns_provider_when_enabled_and_db_passed(db_session):
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = True
+    db_session.commit()
+    provider = get_llm_provider_for_background(db_session)
     assert isinstance(provider, AnthropicProvider)

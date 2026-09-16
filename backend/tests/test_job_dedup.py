@@ -81,7 +81,7 @@ def test_count_sources_includes_canonical_and_all_duplicates(db_session):
     db_session.add(_job("reed", "1", duplicate_of_job_id=canonical.id))
     db_session.commit()
 
-    assert count_sources(db_session, canonical.id) == 3
+    assert count_sources(db_session, canonical.id, viewer_user_id="viewer") == 3
 
 
 def test_count_sources_is_one_for_a_job_with_no_duplicates(db_session):
@@ -89,7 +89,7 @@ def test_count_sources_is_one_for_a_job_with_no_duplicates(db_session):
     db_session.add(job)
     db_session.commit()
 
-    assert count_sources(db_session, job.id) == 1
+    assert count_sources(db_session, job.id, viewer_user_id="viewer") == 1
 
 
 def test_resolve_canonical_falls_back_to_self_when_pointed_to_row_is_gone(db_session):
@@ -166,7 +166,7 @@ def test_resolve_canonical_batch_issues_one_query_regardless_of_job_count(db_ses
 def test_count_sources_batch_matches_single_job_semantics(db_session):
     plain, canonical_with_dupes, _dup1, _dup2, _orphan = _setup_mixed_batch(db_session)
 
-    counts = count_sources_batch(db_session, [plain.id, canonical_with_dupes.id])
+    counts = count_sources_batch(db_session, [plain.id, canonical_with_dupes.id], viewer_user_id="viewer")
 
     assert counts[plain.id] == 1
     assert counts[canonical_with_dupes.id] == 3
@@ -180,8 +180,8 @@ def test_count_sources_batch_matches_single_job_semantics_for_a_non_root_id(db_s
     dup1's own count_sources by 1 (it should still count itself)."""
     _plain, canonical_with_dupes, dup1, _dup2, _orphan = _setup_mixed_batch(db_session)
 
-    assert count_sources(db_session, dup1.id) == 1  # matches count_sources's own OR semantics
-    assert count_sources_batch(db_session, [dup1.id])[dup1.id] == 1
+    assert count_sources(db_session, dup1.id, viewer_user_id="viewer") == 1  # matches count_sources's own OR semantics
+    assert count_sources_batch(db_session, [dup1.id], viewer_user_id="viewer")[dup1.id] == 1
 
 
 def test_count_sources_batch_issues_one_query_regardless_of_job_count(db_session):
@@ -189,15 +189,39 @@ def test_count_sources_batch_issues_one_query_regardless_of_job_count(db_session
     ids = [plain.id, canonical_with_dupes.id]
 
     with _QueryCounter(db_session.get_bind()) as counter:
-        count_sources_batch(db_session, ids)
+        count_sources_batch(db_session, ids, viewer_user_id="viewer")
     assert counter.count == 1
 
 
 def test_count_sources_batch_empty_input_returns_empty_dict_no_query(db_session):
     with _QueryCounter(db_session.get_bind()) as counter:
-        result = count_sources_batch(db_session, [])
+        result = count_sources_batch(db_session, [], viewer_user_id="viewer")
     assert result == {}
     assert counter.count == 0
+
+
+def test_count_sources_batch_excludes_another_users_private_duplicate(db_session):
+    """A private import can become a duplicate of an otherwise-global
+    canonical job (find_canonical_match's own documented scope_user_id
+    rule), so an unscoped count would leak that private import's mere
+    existence to every OTHER user viewing the canonical job, as a
+    source_count one higher than what they're allowed to see -- regardless
+    of viewer, an unscoped count_sources_batch/count_sources would return
+    2 here. Scoped to a viewer who isn't the importer, it must stay 1."""
+    canonical = _job("adzuna", "1")
+    db_session.add(canonical)
+    db_session.commit()
+    private_dup = _job("external:owner-1", "row-1", duplicate_of_job_id=canonical.id)
+    private_dup.imported_by_user_id = "owner-1"
+    db_session.add(private_dup)
+    db_session.commit()
+
+    assert count_sources(db_session, canonical.id, viewer_user_id="someone-else") == 1
+    assert count_sources_batch(db_session, [canonical.id], viewer_user_id="someone-else")[canonical.id] == 1
+
+    # The importer themself still sees their own duplicate counted.
+    assert count_sources(db_session, canonical.id, viewer_user_id="owner-1") == 2
+    assert count_sources_batch(db_session, [canonical.id], viewer_user_id="owner-1")[canonical.id] == 2
 
 
 def test_native_upsert_never_links_to_a_private_imported_job(db_session):

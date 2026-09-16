@@ -28,6 +28,43 @@ def test_normalizes_a_complete_row():
     }
 
 
+def test_normalizes_remote_type_and_posted_at_when_mapped():
+    mapping = {**BASE_MAPPING, "remote_type": "Remote/Hybrid/On-site", "posted_at": "Date Posted"}
+    row = {
+        "Company": "Company A", "Job Role": "AI Engineer", "Location": "London",
+        "Full Job Description": "We need an AI Engineer.",
+        "Remote/Hybrid/On-site": "remote", "Date Posted": "2024-01-15",
+    }
+    job, validation = normalize_row(row, mapping)
+    assert validation.valid is True
+    assert job.remote_type == "remote"
+    assert job.posted_at is not None
+    assert job.posted_at.isoformat().startswith("2024-01-15")
+
+
+def test_posted_at_stays_null_for_an_ambiguous_non_iso_date():
+    """Never guess -- "15/01/2024" is day/month or month/day depending on
+    locale, same never-guess stance _parse_salary already takes for
+    ambiguous salary text."""
+    mapping = {**BASE_MAPPING, "posted_at": "Date Posted"}
+    row = {
+        "Company": "Company A", "Job Role": "AI Engineer",
+        "Full Job Description": "JD", "Date Posted": "15/01/2024",
+    }
+    job, validation = normalize_row(row, mapping)
+    assert job.posted_at is None
+
+
+def test_remote_type_and_posted_at_are_null_when_not_mapped():
+    row = {
+        "Company": "Company A", "Job Role": "AI Engineer",
+        "Full Job Description": "JD",
+    }
+    job, validation = normalize_row(row, BASE_MAPPING)
+    assert job.remote_type is None
+    assert job.posted_at is None
+
+
 def test_missing_title_is_invalid():
     row = {"Company": "Company A", "Job Role": "", "Full Job Description": "JD text"}
     job, validation = normalize_row(row, BASE_MAPPING)
