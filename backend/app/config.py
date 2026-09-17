@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     ENV: str = "development"
     ANTHROPIC_API_KEY: str | None = None
     ANTHROPIC_MODEL: str = "claude-haiku-4-5-20251001"
+    # A local Ollama server (https://ollama.com) -- no API key, no per-token
+    # cost, runs entirely on the user's own machine. OLLAMA_MODEL must
+    # already be pulled there (`ollama pull <model>`); this app never pulls
+    # one itself.
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen3:30b"
     ADZUNA_APP_ID: str | None = None
     ADZUNA_APP_KEY: str | None = None
     # Off by default, never set outside an explicit E2E run (Playwright's
@@ -24,11 +30,13 @@ class Settings(BaseSettings):
     # so E2E doesn't hit real Adzuna/Anthropic APIs.
     E2E_FAKE_PROVIDERS: bool = False
     # "anthropic" (default, real) | "demo" (offline, no API key -- see
-    # app/core/demo_providers.py). An ADDITION alongside the real provider,
-    # never a replacement: the real AnthropicProvider path is unchanged and
-    # still selected by default. Independent of E2E_FAKE_PROVIDERS, which
-    # exists purely for Playwright's own in-process test doubles -- this is
-    # for a human running the app locally with no key at all.
+    # app/core/demo_providers.py) | "ollama" (a local Ollama server -- see
+    # app/core/llm_provider.OllamaProvider). Each an ADDITION alongside the
+    # real provider, never a replacement: the real AnthropicProvider path is
+    # unchanged and still selected by default. Independent of
+    # E2E_FAKE_PROVIDERS, which exists purely for Playwright's own
+    # in-process test doubles -- this is for a human running the app
+    # locally with no Anthropic key at all.
     AI_PROVIDER: str = "anthropic"
     # "adzuna" (default, real) | "demo" (offline, no API credentials --
     # see app/core/demo_providers.py). Same additive relationship to
@@ -61,11 +69,12 @@ if len(settings.JWT_SECRET) < 32:
 # AI/job-search feature. Skipped in development and in an explicit E2E run
 # (E2E_FAKE_PROVIDERS), where running without real keys is expected.
 if settings.ENV != "development" and not settings.E2E_FAKE_PROVIDERS:
-    if settings.AI_PROVIDER != "demo" and not settings.ANTHROPIC_API_KEY:
+    if settings.AI_PROVIDER not in ("demo", "ollama") and not settings.ANTHROPIC_API_KEY:
         logger.warning(
             "ANTHROPIC_API_KEY is not set -- AI features (JD analysis, matching, tailoring, "
             "target-career-fit) will fail at first use unless an admin has deliberately "
-            "disabled the anthropic provider. Set AI_PROVIDER=demo to run fully offline instead."
+            "disabled the anthropic provider. Set AI_PROVIDER=demo (or ollama, with a local "
+            "server running) to run without a key instead."
         )
     if settings.JOB_PROVIDER != "demo" and (not settings.ADZUNA_APP_ID or not settings.ADZUNA_APP_KEY):
         logger.warning(

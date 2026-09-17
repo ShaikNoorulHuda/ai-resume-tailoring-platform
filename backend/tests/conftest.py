@@ -3,6 +3,12 @@ import os
 os.environ.setdefault("JWT_SECRET", "test-secret-key-at-least-32-characters-long")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("ENV", "development")
+# Tests that don't explicitly monkeypatch AI_PROVIDER (most of them) assume
+# the real AnthropicProvider path -- pin it so a developer's local
+# backend/.env (e.g. AI_PROVIDER=demo or =ollama for their own dev server)
+# never changes what the suite exercises.
+os.environ.setdefault("AI_PROVIDER", "anthropic")
+os.environ.setdefault("JOB_PROVIDER", "adzuna")
 
 import pytest
 from sqlalchemy import create_engine

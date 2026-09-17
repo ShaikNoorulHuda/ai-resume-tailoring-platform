@@ -1,7 +1,12 @@
 import pytest
 
 from app.config import settings
-from app.core.llm_provider import AnthropicProvider, get_llm_provider, get_llm_provider_for_background
+from app.core.llm_provider import (
+    AnthropicProvider,
+    OllamaProvider,
+    get_llm_provider,
+    get_llm_provider_for_background,
+)
 from app.core.provider_settings import ProviderDisabledError, get_or_create
 
 
@@ -103,6 +108,134 @@ async def test_complete_omits_temperature_kwarg_when_unset():
     provider = AnthropicProvider(api_key="x", model="m", client=fake_client)
     await provider.complete(system="s", user="u", max_tokens=10)
     assert "temperature" not in fake_client.last_kwargs
+
+
+class _FakeOllamaResponse:
+    def __init__(self, content: str):
+        self._content = content
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"message": {"role": "assistant", "content": self._content}}
+
+
+class _FailNTimesOllamaClient:
+    """Fake httpx.AsyncClient-shaped client -- only implements .post(), all
+    OllamaProvider.complete() calls on the real client. Raises RuntimeError
+    the first `fail_count` calls, then returns a real-shaped response."""
+
+    def __init__(self, fail_count: int):
+        self.fail_count = fail_count
+        self.calls = 0
+
+    async def post(self, path, json):
+        self.calls += 1
+        if self.calls <= self.fail_count:
+            raise RuntimeError("transient failure")
+        return _FakeOllamaResponse("ok")
+
+
+class _CapturingOllamaClient:
+    def __init__(self):
+        self.last_path = None
+        self.last_json = None
+
+    async def post(self, path, json):
+        self.last_path = path
+        self.last_json = json
+        return _FakeOllamaResponse("ok")
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_returns_message_content():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)
+    result = await provider.complete(system="s", user="u", max_tokens=10)
+    assert result == "ok"
+    assert client.last_path == "/api/chat"
+    assert client.last_json["model"] == "m"
+    assert client.last_json["messages"] == [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    assert client.last_json["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_maps_max_tokens_to_num_predict():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)
+    await provider.complete(system="s", user="u", max_tokens=42)
+    assert client.last_json["options"]["num_predict"] == 42
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_clamps_max_tokens_to_cap():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", max_tokens_cap=50, client=client)
+    await provider.complete(system="s", user="u", max_tokens=1000)
+    assert client.last_json["options"]["num_predict"] == 50
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_passes_temperature_when_set():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", temperature=0.3, client=client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert client.last_json["options"]["temperature"] == 0.3
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_omits_temperature_when_unset():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert "temperature" not in client.last_json["options"]
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_retries_up_to_retry_count_then_succeeds():
+    client = _FailNTimesOllamaClient(fail_count=2)
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", retry_count=2, client=client)
+    result = await provider.complete(system="s", user="u", max_tokens=10)
+    assert result == "ok"
+    assert client.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_raises_after_exhausting_retries():
+    client = _FailNTimesOllamaClient(fail_count=5)
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", retry_count=2, client=client)
+    with pytest.raises(RuntimeError):
+        await provider.complete(system="s", user="u", max_tokens=10)
+    assert client.calls == 3
+
+
+def test_get_llm_provider_returns_ollama_when_ai_provider_is_ollama(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, OllamaProvider)
+
+
+def test_get_llm_provider_ollama_mode_ignores_disabled_admin_toggle(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    row = get_or_create(db_session, "anthropic", "llm")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, OllamaProvider)
+
+
+def test_get_llm_provider_for_background_returns_ollama_when_ai_provider_is_ollama(monkeypatch):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    provider = get_llm_provider_for_background()
+    assert isinstance(provider, OllamaProvider)
 
 
 def test_get_llm_provider_raises_when_disabled(monkeypatch, db_session):

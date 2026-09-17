@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+import httpx
 from anthropic import AsyncAnthropic
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -74,6 +75,64 @@ class AnthropicProvider(LLMProvider):
                     raise
 
 
+class OllamaProvider(LLMProvider):
+    """Talks to a local Ollama server's /api/chat endpoint -- no API key,
+    no per-token cost, runs entirely on the user's own machine. Mirrors
+    AnthropicProvider's constructor shape (temperature/max_tokens_cap/
+    retry_count/timeout_seconds) so get_llm_provider's caller-facing
+    contract doesn't change based on which provider is selected."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        temperature: float | None = None,
+        max_tokens_cap: int | None = None,
+        retry_count: int = 0,
+        timeout_seconds: float | None = None,
+        client: httpx.AsyncClient | None = None,
+    ):
+        # A local model can take much longer than Anthropic's hosted API to
+        # produce a long completion (no dedicated inference hardware), so
+        # the default timeout is generous rather than reusing Anthropic's.
+        self._client = client or httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), timeout=timeout_seconds if timeout_seconds is not None else 300.0
+        )
+        self._model = model
+        self._temperature = temperature
+        self._max_tokens_cap = max_tokens_cap
+        self._retry_count = max(0, retry_count)
+
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+        effective_max_tokens = (
+            min(max_tokens, self._max_tokens_cap) if self._max_tokens_cap is not None else max_tokens
+        )
+        options: dict = {"num_predict": effective_max_tokens}
+        if self._temperature is not None:
+            options["temperature"] = self._temperature
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "stream": False,
+            "options": options,
+        }
+
+        # Same "no backoff, no exception narrowing" retry policy as
+        # AnthropicProvider.complete() -- see that method's comment.
+        for attempt in range(self._retry_count + 1):
+            try:
+                response = await self._client.post("/api/chat", json=payload)
+                response.raise_for_status()
+                return response.json()["message"]["content"]
+            except Exception:  # noqa: BLE001 -- re-raised verbatim once retries are exhausted
+                if attempt == self._retry_count:
+                    raise
+
+
 _provider: LLMProvider | None = None
 _provider_config_updated_at: datetime | None = None
 
@@ -126,7 +185,13 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     the same way, before require_enabled -- demo mode is a distinct provider
     identity from "anthropic" entirely, not gated by that provider's own
     admin enabled/disabled toggle, and must work on a fresh deployment with
-    no provider_settings rows populated at all."""
+    no provider_settings rows populated at all.
+
+    AI_PROVIDER=="ollama" short-circuits to OllamaProvider for the same
+    reason as demo mode: it's a distinct provider identity with no
+    provider_settings row of its own (there's nothing for an admin to
+    disable), pointed at a server the user runs themselves rather than
+    Anthropic's."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeLLMProvider
 
@@ -135,6 +200,8 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
         from app.core.demo_providers import DemoLLMProvider
 
         return DemoLLMProvider()
+    if settings.AI_PROVIDER == "ollama":
+        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL)
     row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
 
     global _provider, _provider_config_updated_at
@@ -172,6 +239,8 @@ def get_llm_provider_for_background(db: Session | None = None) -> LLMProvider:
         from app.core.demo_providers import DemoLLMProvider
 
         return DemoLLMProvider()
+    if settings.AI_PROVIDER == "ollama":
+        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL)
     if db is not None:
         require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
     return _build_anthropic_provider({})
