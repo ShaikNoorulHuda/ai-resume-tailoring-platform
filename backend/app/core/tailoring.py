@@ -167,7 +167,10 @@ def _build_user_prompt(resume_profile: dict, jd_analysis: dict) -> str:
 
 async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> dict:
     user_prompt = _build_user_prompt(resume_profile, jd_analysis)
-    response = await llm.complete(system=SYSTEM_PROMPT, user=user_prompt, max_tokens=4096)
+    try:
+        response = await llm.complete(system=SYSTEM_PROMPT, user=user_prompt, max_tokens=4096)
+    except Exception as exc:
+        raise TailoringError(f"LLM request failed: {exc}") from exc
     cleaned = response.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.strip("`")

@@ -84,6 +84,16 @@ async def test_raises_when_list_contains_non_string():
         await analyze_job_description(FakeLLMProvider(json.dumps(payload)), "some JD text")
 
 
+@pytest.mark.asyncio
+async def test_wraps_llm_call_failure_as_jd_analysis_error():
+    class BrokenLLMProvider(LLMProvider):
+        async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+            raise RuntimeError("connection refused")
+
+    with pytest.raises(JdAnalysisError):
+        await analyze_job_description(BrokenLLMProvider(), "some JD text")
+
+
 @pytest.mark.skipif(not settings.ANTHROPIC_API_KEY, reason="ANTHROPIC_API_KEY not set — skipping live API test")
 @pytest.mark.asyncio
 async def test_real_llm_analyzes_a_trivial_job_description():

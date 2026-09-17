@@ -28,7 +28,10 @@ class JdAnalysisError(Exception):
 
 
 async def analyze_job_description(llm: LLMProvider, raw_text: str) -> dict:
-    response = await llm.complete(system=SYSTEM_PROMPT, user=raw_text, max_tokens=2048)
+    try:
+        response = await llm.complete(system=SYSTEM_PROMPT, user=raw_text, max_tokens=2048)
+    except Exception as exc:
+        raise JdAnalysisError(f"LLM request failed: {exc}") from exc
     cleaned = response.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.strip("`")

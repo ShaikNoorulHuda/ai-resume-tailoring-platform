@@ -230,6 +230,16 @@ async def test_generate_tailored_profile_raises_on_invalid_json():
 
 
 @pytest.mark.asyncio
+async def test_generate_tailored_profile_wraps_llm_call_failure_as_tailoring_error():
+    class BrokenLLMProvider(LLMProvider):
+        async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+            raise RuntimeError("connection refused")
+
+    with pytest.raises(TailoringError):
+        await generate_tailored_profile(BrokenLLMProvider(), SOURCE_PROFILE, {})
+
+
+@pytest.mark.asyncio
 async def test_generate_tailored_profile_raises_on_non_object_json():
     llm = FakeLLMProvider(response="[1, 2, 3]")
     with pytest.raises(TailoringError, match="not a JSON object"):
