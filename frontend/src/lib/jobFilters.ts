@@ -1,3 +1,5 @@
+import type { SearchHistoryParams } from "./types";
+
 export type JobFilterState = {
   keywords: string;
   location: string;
@@ -106,6 +108,29 @@ export function jobFiltersToQueryString(filters: JobFilterState): string {
     if (value.trim()) params.append("industries", value.trim());
   }
   return params.toString();
+}
+
+/**
+ * Converts a Search History row's raw backend params (numbers/nulls, see
+ * SearchHistoryParams) into form-state shape so a "re-run" link can reuse
+ * jobFiltersToQueryString instead of a second query-string builder.
+ */
+export function searchHistoryParamsToFilterState(params: SearchHistoryParams): JobFilterState {
+  return {
+    keywords: params.keywords,
+    location: params.location,
+    locations: params.locations,
+    country: params.country,
+    salary_min: params.salary_min != null ? String(params.salary_min) : "",
+    salary_max: params.salary_max != null ? String(params.salary_max) : "",
+    job_type: params.job_type,
+    posted_within_days: params.posted_within_days != null ? String(params.posted_within_days) : "",
+    remote_types: params.remote_types,
+    experience_levels: params.experience_levels,
+    companies: params.companies,
+    skills: params.skills,
+    industries: params.industries,
+  };
 }
 
 /** True when any active filter has no Adzuna query parameter and is

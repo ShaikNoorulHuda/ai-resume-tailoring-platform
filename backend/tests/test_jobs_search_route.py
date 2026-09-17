@@ -285,6 +285,44 @@ def test_search_records_a_failed_job_search_event_on_provider_error(app_client):
     assert "401" in events[0].meta["error"]
 
 
+def test_search_event_meta_captures_full_filters_for_search_history_replay(app_client):
+    """app/api/search_history.py reconstructs a "re-run" request straight
+    from this meta dict -- every filter search_jobs accepts must round-trip
+    through it, not just query/location."""
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get(
+        "/api/jobs/search",
+        params={
+            "keywords": "data scientist",
+            "location": "London",
+            "locations": ["Manchester"],
+            "salary_min": 50000,
+            "salary_max": 90000,
+            "job_type": ["full_time"],
+            "posted_within_days": 7,
+            "remote_types": ["remote"],
+            "experience_levels": ["senior"],
+            "companies": ["Acme"],
+            "skills": ["Python"],
+            "industries": ["fintech"],
+        },
+    )
+
+    event = db_session.query(UsageEvent).filter_by(event_type="job_search").one()
+    meta = event.meta
+    assert meta["locations"] == ["Manchester"]
+    assert meta["salary_min"] == 50000
+    assert meta["salary_max"] == 90000
+    assert meta["job_type"] == ["full_time"]
+    assert meta["posted_within_days"] == 7
+    assert meta["remote_types"] == ["remote"]
+    assert meta["experience_levels"] == ["senior"]
+    assert meta["companies"] == ["Acme"]
+    assert meta["skills"] == ["Python"]
+    assert meta["industries"] == ["fintech"]
+
+
 def test_search_still_succeeds_even_if_record_event_raises(app_client, monkeypatch):
     """Proves the fail-safe try/except actually works, not just that it's
     present in the code."""

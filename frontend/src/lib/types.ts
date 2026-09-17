@@ -131,6 +131,34 @@ export type JobDescription = JobDescriptionSummary & {
   analyzed_at: string | null;
 };
 
+// The backend's raw param shapes (numbers/nulls) -- NOT JobFilterState,
+// which is form-state (all strings). See jobFilters.ts's
+// searchHistoryParamsToFilterState for the conversion a "re-run" link needs.
+export type SearchHistoryParams = {
+  keywords: string;
+  location: string;
+  locations: string[];
+  country: string;
+  salary_min: number | null;
+  salary_max: number | null;
+  job_type: string[];
+  posted_within_days: number | null;
+  remote_types: string[];
+  experience_levels: string[];
+  companies: string[];
+  skills: string[];
+  industries: string[];
+};
+
+export type SearchHistoryEntry = {
+  id: string;
+  created_at: string;
+  success: boolean;
+  result_count: number | null;
+  error: string | null;
+  params: SearchHistoryParams;
+};
+
 export type ResumeVersionSummary = {
   id: string;
   job_description_id: string;
@@ -331,6 +359,6 @@ export type AuditLogResponse = {
 
 export type DemoStatus = {
   demo_mode: boolean;
-  ai_provider: "demo" | "real";
+  ai_provider: "demo" | "ollama" | "real";
   job_provider: "demo" | "real";
 };

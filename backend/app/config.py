@@ -50,7 +50,9 @@ class Settings(BaseSettings):
         """True when EITHER provider is running the offline demo
         implementation -- the one flag the frontend/admin UI needs to show
         a "DEMO MODE" indicator, without having to know about
-        AI_PROVIDER/JOB_PROVIDER individually."""
+        AI_PROVIDER/JOB_PROVIDER individually. AI_PROVIDER=="ollama" does
+        NOT set this -- Ollama is a real, working local model, not a stub;
+        see demo_status()'s ai_provider field for surfacing that instead."""
         return self.AI_PROVIDER == "demo" or self.JOB_PROVIDER == "demo"
 
 

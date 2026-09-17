@@ -16,7 +16,9 @@ export function DemoModeBanner({ status }: { status: DemoStatus }) {
       <span aria-hidden className="text-amber-500/50">
         ·
       </span>
-      <span>AI: {status.ai_provider === "demo" ? "Local Demo" : "Anthropic"}</span>
+      <span>
+        AI: {status.ai_provider === "demo" ? "Local Demo" : status.ai_provider === "ollama" ? "Ollama (local)" : "Anthropic"}
+      </span>
       <span aria-hidden className="text-amber-500/50">
         ·
       </span>

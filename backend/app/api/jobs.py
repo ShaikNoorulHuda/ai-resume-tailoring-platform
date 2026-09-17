@@ -77,6 +77,40 @@ def _serialize(
     }
 
 
+def _search_history_meta(
+    locations: list[str] | None,
+    country: str,
+    salary_min: int | None,
+    salary_max: int | None,
+    job_type: list[str] | None,
+    posted_within_days: int | None,
+    remote_types: list[str] | None,
+    experience_levels: list[str] | None,
+    companies: list[str] | None,
+    skills: list[str] | None,
+    industries: list[str] | None,
+) -> dict:
+    """Every search_jobs param beyond `query`/`location` (already recorded
+    separately, kept as-is for app/core/admin_analytics.py's existing
+    top_n_by_meta_field("query") lookups), folded into the same job_search
+    UsageEvent so app/api/search_history.py can reconstruct the exact
+    request a "re-run" click needs -- no second table duplicating what
+    record_event already persists on every search."""
+    return {
+        "locations": locations or [],
+        "country": country,
+        "salary_min": salary_min,
+        "salary_max": salary_max,
+        "job_type": job_type or [],
+        "posted_within_days": posted_within_days,
+        "remote_types": remote_types or [],
+        "experience_levels": experience_levels or [],
+        "companies": companies or [],
+        "skills": skills or [],
+        "industries": industries or [],
+    }
+
+
 def _overall_score_for(job: Job, resume: "Resume | None", user_profile_dict: dict) -> int | None:
     """Same guard `export_jobs` already uses for its per-job match_results
     dict (job.analysis is not None and resume is not None) -- compute_job_match
@@ -208,7 +242,14 @@ async def search_jobs(
         try:
             record_event(
                 db, user_id=current_user.id, event_type="job_search", provider="adzuna",
-                success=False, meta={"result_count": 0, "query": keywords, "location": location, "error": str(exc)[:500]},
+                success=False,
+                meta={
+                    "result_count": 0, "query": keywords, "location": location, "error": str(exc)[:500],
+                    **_search_history_meta(
+                        locations, country, salary_min, salary_max, job_type, posted_within_days,
+                        remote_types, experience_levels, companies, skills, industries,
+                    ),
+                },
             )
             db.commit()
         except Exception:
@@ -225,7 +266,14 @@ async def search_jobs(
     try:
         record_event(
             db, user_id=current_user.id, event_type="job_search", provider="adzuna",
-            success=True, meta={"result_count": len(result.jobs), "query": keywords, "location": location},
+            success=True,
+            meta={
+                "result_count": len(result.jobs), "query": keywords, "location": location,
+                **_search_history_meta(
+                    locations, country, salary_min, salary_max, job_type, posted_within_days,
+                    remote_types, experience_levels, companies, skills, industries,
+                ),
+            },
         )
         db.commit()
     except Exception:

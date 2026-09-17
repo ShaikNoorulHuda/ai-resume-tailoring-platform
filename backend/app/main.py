@@ -11,7 +11,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions
+from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions, search_history
 from app.config import settings
 from app.core.logging_config import configure_logging, request_id_var
 from app.core.provider_settings import ProviderDisabledError
@@ -156,15 +156,16 @@ def health() -> dict:
 
 @app.get("/api/demo-status")
 def demo_status() -> dict:
-    """Which provider mode is actually active -- "demo" (offline, no API
-    key) or "real" (Anthropic/Adzuna). Never exposes actual credentials or
-    even whether a key is configured, only which CODE PATH is selected;
-    the frontend uses this to render the DEMO MODE indicator. No auth --
-    same reasoning as /health: this is not sensitive, and the indicator
-    needs to render before a user is necessarily logged in."""
+    """Which provider mode is actually active per category -- "demo"
+    (offline, no API key), "ollama" (a local Ollama server, AI only), or
+    "real" (Anthropic/Adzuna). Never exposes actual credentials or even
+    whether a key is configured, only which CODE PATH is selected; the
+    frontend uses this to render the DEMO MODE indicator. No auth -- same
+    reasoning as /health: this is not sensitive, and the indicator needs
+    to render before a user is necessarily logged in."""
     return {
         "demo_mode": settings.DEMO_MODE,
-        "ai_provider": "demo" if settings.AI_PROVIDER == "demo" else "real",
+        "ai_provider": settings.AI_PROVIDER if settings.AI_PROVIDER in ("demo", "ollama") else "real",
         "job_provider": "demo" if settings.JOB_PROVIDER == "demo" else "real",
     }
 
@@ -201,3 +202,4 @@ app.include_router(job_states.router, prefix="/api/jobs", tags=["job-states"])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(resume.router, prefix="/api/resume", tags=["resume"])
 app.include_router(resume_versions.router, prefix="/api/resume-versions", tags=["resume-versions"])
+app.include_router(search_history.router, prefix="/api/search-history", tags=["search-history"])
