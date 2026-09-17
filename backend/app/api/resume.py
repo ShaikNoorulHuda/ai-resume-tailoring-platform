@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.ats_score import compute_ats_score
+from app.core.content_disposition import content_disposition_attachment
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.file_validation import validate_upload
 from app.core.rate_limit import limiter
@@ -183,14 +184,11 @@ def download_resume(
         )
     # original_filename is the client-supplied name from upload time — never
     # trusted verbatim in a header value, same principle as the magic-byte
-    # content sniffing in file_validation.py. Escaping backslash and double
-    # quote (RFC 2616 quoted-string rules) prevents a crafted filename from
-    # breaking out of the filename="..." parameter.
-    safe_filename = resume.original_filename.replace("\\", "\\\\").replace('"', '\\"')
+    # content sniffing in file_validation.py.
     return Response(
         content=content,
         media_type=_CONTENT_TYPES.get(resume.file_type, "application/octet-stream"),
-        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+        headers={"Content-Disposition": content_disposition_attachment(resume.original_filename)},
     )
 
 

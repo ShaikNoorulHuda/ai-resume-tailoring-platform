@@ -127,3 +127,43 @@ def test_download_escapes_quotes_in_filename(db_session, tmp_path):
     resp = client.get("/api/resume/download")
     assert resp.status_code == 200
     assert resp.headers["content-disposition"] == 'attachment; filename="evil\\".txt"'
+
+
+def test_download_handles_non_ascii_filename_without_crashing(db_session, tmp_path):
+    """HTTP header values must be latin-1 encodable -- original_filename is
+    the client-supplied name from upload time and can contain anything a
+    real filesystem allows, including characters outside that range (an
+    accented letter, an em dash, a non-Latin script). This previously
+    crashed the route with a raw UnicodeEncodeError/500."""
+    user = User(
+        id=str(uuid.uuid4()), email="unicode@example.com", password_hash="x", full_name="U", role=UserRole.USER
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    stored_path = os.path.join(str(tmp_path), "unicode-stored.txt")
+    with open(stored_path, "wb") as f:
+        f.write(b"content")
+
+    resume = Resume(
+        user_id=user.id,
+        original_filename="Résumé — Noor.txt",
+        storage_path="unicode-stored.txt",
+        file_type="txt",
+        file_size_bytes=7,
+    )
+    db_session.add(resume)
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(resume_router, prefix="/api/resume")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_storage] = lambda: LocalStorage(str(tmp_path))
+    client = TestClient(app)
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    resp = client.get("/api/resume/download")
+    assert resp.status_code == 200
+    disposition = resp.headers["content-disposition"]
+    assert 'filename="Rsum  Noor.txt"' in disposition
+    assert "filename*=UTF-8''R%C3%A9sum%C3%A9%20%E2%80%94%20Noor.txt" in disposition

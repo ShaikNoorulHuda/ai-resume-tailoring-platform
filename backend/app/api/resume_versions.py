@@ -3,6 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.content_disposition import content_disposition_attachment
 from app.core.deps import get_current_user, require_csrf_header
 from app.core.storage import StorageProvider, get_storage
 from app.core.version_serializers import _serialize_version, _summarize_version
@@ -95,11 +96,8 @@ def download_resume_version_pdf(
 
     job_title = version.job_description.title
     raw_filename = f"{job_title}_v{version.version_number}.pdf"
-    # Same escaping principle as resume.py's download_resume — a JD title is
-    # user-supplied and never trusted verbatim in a header value.
-    safe_filename = raw_filename.replace("\\", "\\\\").replace('"', '\\"')
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+        headers={"Content-Disposition": content_disposition_attachment(raw_filename)},
     )

@@ -53,6 +53,42 @@ def test_download_pdf_returns_bytes_with_correct_headers(app_client):
     assert 'attachment; filename="Backend Role_v3.pdf"' in resp.headers["content-disposition"]
 
 
+def test_download_pdf_handles_non_ascii_job_title_without_crashing(db_session, tmp_path):
+    """HTTP header values must be latin-1 encodable -- a job title with an
+    em dash (or any other non-latin-1 character) previously crashed this
+    route with a raw UnicodeEncodeError/500 the moment Response() tried to
+    build the Content-Disposition header from it verbatim."""
+    user = User(id=str(uuid.uuid4()), email="unicode@example.com", password_hash="x", full_name="U", role=UserRole.USER)
+    db_session.add(user)
+    db_session.commit()
+    jd = JobDescription(user_id=user.id, title="Live Test — Senior ML Engineer", source="pasted", raw_text="x")
+    db_session.add(jd)
+    db_session.commit()
+
+    storage = LocalStorage(str(tmp_path))
+    pdf_path = storage.save(b"%PDF-1.4 fake pdf bytes", "pdf")
+    version = ResumeVersion(
+        user_id=user.id, job_description_id=jd.id, version_number=1,
+        structured_profile={}, ats_score={}, match_result={}, pdf_storage_path=pdf_path,
+    )
+    db_session.add(version)
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(versions_router, prefix="/api/resume-versions")
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_storage] = lambda: storage
+    client = TestClient(app)
+    client.cookies.set("access_token", create_access_token(user.id))
+
+    resp = client.get(f"/api/resume-versions/{version.id}/pdf")
+    assert resp.status_code == 200
+    assert resp.content == b"%PDF-1.4 fake pdf bytes"
+    disposition = resp.headers["content-disposition"]
+    assert 'filename="Live Test  Senior ML Engineer_v1.pdf"' in disposition
+    assert "filename*=UTF-8''Live%20Test%20%E2%80%94%20Senior%20ML%20Engineer_v1.pdf" in disposition
+
+
 def test_download_pdf_404s_for_non_owner(app_client):
     client, user, other, version = app_client
     client.cookies.set("access_token", create_access_token(other.id))
