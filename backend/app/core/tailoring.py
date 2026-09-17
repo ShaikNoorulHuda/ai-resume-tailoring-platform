@@ -68,6 +68,7 @@ def _merge(source: dict, llm_output: dict) -> dict:
         "certifications": source.get("certifications") or [],
         "languages": source.get("languages") or [],
         "achievements": source.get("achievements") or [],
+        "soft_skills": source.get("soft_skills") or [],
     }
 
 
@@ -86,7 +87,7 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
 
     if tailored.get("personal_information") != (source.get("personal_information") or {}):
         violations.append("personal_information was changed")
-    for field in ("certifications", "languages", "achievements"):
+    for field in ("certifications", "languages", "achievements", "soft_skills"):
         if (tailored.get(field) or []) != (source.get(field) or []):
             violations.append(f"{field} was changed")
 
@@ -135,6 +136,14 @@ Rules:
 - You may omit an entry by leaving its index out of the corresponding "_order" list.
 - You may reorder or recategorize skills, but only using skill strings that already appear in the provided skills list — never add a new skill string.
 
+Evidence and terminology:
+- When the job description's exact wording ("machine learning pipelines", "cross-functional collaboration", "model evaluation", etc.) truthfully describes something the candidate's original text already implies, use that exact wording instead of a paraphrase.
+- For any skill genuinely evidenced in an experience or project entry, make sure that entry's rewritten text actually names the skill/technology — don't leave a real technology's only appearance in the skills list when the original text already shows it being used.
+- Prefer concrete phrasing (technology + action + purpose, e.g. "Developed NLP models using PyTorch for text classification") over a bare technology name or a generic claim.
+- Never write these filler words: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
+- Do not repeat the same keyword in every bullet — repetition across summary/experience/skills is fine, stuffing one bullet with unrelated keywords is not.
+- Every rewritten sentence must remain something the candidate could defend in an interview — do not upgrade scope, scale, or seniority beyond what the original text says.
+
 Return ONLY a JSON object with exactly these keys:
 summary (string), experience_order (list of integers), experience_descriptions (object mapping index-as-string to new text, only for indices you changed), education_order (list of integers), projects_order (list of integers), projects_descriptions (object mapping index-as-string to new text, only for indices you changed), skills (object with the same category keys you were given, each a list of strings drawn only from the skills you were given).
 
@@ -165,8 +174,13 @@ def _build_user_prompt(resume_profile: dict, jd_analysis: dict) -> str:
     return json.dumps(payload)
 
 
-async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> dict:
-    user_prompt = _build_user_prompt(resume_profile, jd_analysis)
+_MAX_ATTEMPTS = 2  # LLM output is stochastic -- a JSON-parse glitch or an
+# invented skill (a smaller/local model ignoring the "never add a new skill
+# string" rule) often doesn't repeat on a fresh completion, so one retry
+# clears most of these without the caller ever seeing an error.
+
+
+async def _generate_tailored_profile_once(llm: LLMProvider, resume_profile: dict, jd_analysis: dict, user_prompt: str) -> dict:
     try:
         response = await llm.complete(system=SYSTEM_PROMPT, user=user_prompt, max_tokens=4096)
     except Exception as exc:
@@ -191,3 +205,14 @@ async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_a
         raise TailoringError("Tailored resume failed fabrication check: " + "; ".join(violations))
 
     return tailored
+
+
+async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> dict:
+    user_prompt = _build_user_prompt(resume_profile, jd_analysis)
+    last_error: TailoringError | None = None
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return await _generate_tailored_profile_once(llm, resume_profile, jd_analysis, user_prompt)
+        except TailoringError as exc:
+            last_error = exc
+    raise last_error

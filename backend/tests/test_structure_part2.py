@@ -106,6 +106,7 @@ def test_structure_resume_combines_everything():
     assert structured_profile["certifications"] == []
     assert structured_profile["languages"] == []
     assert structured_profile["achievements"] == []
+    assert structured_profile["soft_skills"] == []
 
     assert field_provenance == {
         "personal_information": "explicit",
@@ -117,4 +118,5 @@ def test_structure_resume_combines_everything():
         "certifications": "missing",
         "languages": "missing",
         "achievements": "missing",
+        "soft_skills": "missing",
     }

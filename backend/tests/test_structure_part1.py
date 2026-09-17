@@ -55,7 +55,7 @@ def test_extract_personal_information_finds_name_and_email():
 
 def test_extract_personal_information_missing_when_nothing_found():
     info, provenance = extract_personal_information("", {})
-    assert info == {"name": None, "email": None, "phone": None}
+    assert info == {"name": None, "email": None, "phone": None, "location": None, "links": []}
     assert provenance == "missing"
 
 

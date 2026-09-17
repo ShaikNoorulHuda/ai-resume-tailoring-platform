@@ -21,12 +21,15 @@ from app.database import get_db
 from app.models.job_description import JobDescription
 from app.models.resume_version import ResumeVersion
 from app.models.user import User
-from app.pdf.classic_ats import TEMPLATES
+from app.pdf.classic_ats import TEMPLATES as CLASSIC_TEMPLATES
+from app.pdf.original_style import TEMPLATES as ORIGINAL_STYLE_TEMPLATES
 from app.schemas.job_description import JobDescriptionCreate
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+TEMPLATES = {**CLASSIC_TEMPLATES, **ORIGINAL_STYLE_TEMPLATES}
 
 MAX_RAW_TEXT_LENGTH = 50_000
 DEFAULT_TITLE_LENGTH = 60
@@ -310,7 +313,7 @@ async def _tailor_for_job_description(
     ats_score = compute_ats_score(tailored_profile)
     match_result = compute_match(tailored_profile, jd.analysis)
 
-    pdf_bytes = TEMPLATES["classic_ats"].render(tailored_profile)
+    pdf_bytes = TEMPLATES["original_style"].render(tailored_profile)
     pdf_storage_path = storage.save(pdf_bytes, "pdf")
 
     # Not transactionally atomic against concurrent tailor requests for the

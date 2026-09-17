@@ -218,6 +218,7 @@ def _full_resume_text(profile: dict) -> str:
     parts.extend(profile.get("projects") or [])
     parts.extend(profile.get("certifications") or [])
     parts.extend(profile.get("achievements") or [])
+    parts.extend(profile.get("soft_skills") or [])
     return " ".join(parts)
 
 
