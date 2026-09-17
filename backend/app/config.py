@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # already be pulled there (`ollama pull <model>`); this app never pulls
     # one itself.
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "qwen3:30b"
+    OLLAMA_MODEL: str = "qwen2.5:7b"
     ADZUNA_APP_ID: str | None = None
     ADZUNA_APP_KEY: str | None = None
     # Off by default, never set outside an explicit E2E run (Playwright's
