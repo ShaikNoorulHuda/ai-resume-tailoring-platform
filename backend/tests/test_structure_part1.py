@@ -93,3 +93,19 @@ def test_extract_skills_missing_when_section_absent():
     skills, provenance = extract_skills({})
     assert skills["tools"] == []
     assert provenance == "missing"
+
+
+def test_extract_skills_splits_on_a_lost_line_break_between_items():
+    """A two-column/table-style resume layout can lose a real newline
+    during PDF text extraction, leaving a run of several spaces where a
+    line break used to be -- e.g. one skill immediately followed by the
+    NEXT section's own sub-heading, with no comma between them. Splitting
+    only on comma/newline/bullet (the pre-fix behavior) glued them into
+    one bogus item like "NumPy   Data & Pipelines", which downstream
+    tailoring's fabrication check then rejected as an invented skill the
+    moment the LLM output the clean "NumPy" on its own. A run of 2+ spaces
+    is the signal: every genuine multi-word skill in real resumes here
+    uses a single space between words."""
+    sections = {"skills": "Python, NumPy   Data & Pipelines\nSQL, Docker"}
+    skills, _ = extract_skills(sections)
+    assert skills["tools"] == ["Python", "NumPy", "Data & Pipelines", "SQL", "Docker"]

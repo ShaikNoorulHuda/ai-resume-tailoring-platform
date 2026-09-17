@@ -75,7 +75,12 @@ def extract_skills(sections: dict[str, str]) -> tuple[dict, Provenance]:
     if not block:
         return empty, "missing"
 
-    items = [item.strip(" \t-•*") for item in re.split(r"[,\n•]", block)]
+    # `\s{2,}` also splits on a run of 2+ spaces -- a two-column/table-style
+    # PDF layout can lose a real line break during text extraction, leaving
+    # exactly that (no comma, no \n) between one skill and the next
+    # section's own sub-heading. Every genuine multi-word skill seen in
+    # practice uses a single space, so this never splits a real skill name.
+    items = [item.strip(" \t-•*") for item in re.split(r"[,\n•]|\s{2,}", block)]
     items = [item for item in items if item]
     empty["tools"] = items
     return empty, "inferred"
