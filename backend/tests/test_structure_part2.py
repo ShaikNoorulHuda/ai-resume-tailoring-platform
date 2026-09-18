@@ -80,6 +80,31 @@ def test_extract_education_missing_when_no_section():
     assert provenance == "missing"
 
 
+def test_extract_education_captures_description_paragraph():
+    sections = find_sections("EDUCATION\nMSc Data Science, University of Aberdeen | 2024 - 2025\nFocused on machine learning and NLP, with strong\nemphasis on practical implementation.\n")
+    entries, _ = extract_education(sections)
+    assert entries[0]["degree"] == "MSc Data Science"
+    assert entries[0]["institution"] == "University of Aberdeen"
+    assert entries[0]["description"] == "Focused on machine learning and NLP, with strong emphasis on practical implementation."
+
+
+def test_extract_experience_normalises_bullets_and_joins_wrapped_lines():
+    sections = find_sections("EXPERIENCE\nData Engineer - Acme | 2020 - 2024\n• Developed NLP models using Python, supporting data-driven\ndecision systems.\n• Worked with pipelines.\n")
+    entries, _ = extract_experience(sections)
+    assert entries[0]["description"] == "Developed NLP models using Python, supporting data-driven decision systems.\nWorked with pipelines."
+
+
+def test_extract_soft_skills_splits_two_labelled_items_glued_on_one_line():
+    from app.services.resume_parser.structure import extract_soft_skills
+
+    sections = {"soft_skills": "Collaboration: Works with teams to ship solutions. Stakeholder\nManagement: Translates needs into recommendations."}
+    items, _ = extract_soft_skills(sections)
+    assert items == [
+        "Collaboration: Works with teams to ship solutions.",
+        "Stakeholder Management: Translates needs into recommendations.",
+    ]
+
+
 def test_extract_simple_list_section_splits_per_line():
     sections = find_sections(SAMPLE_WITH_CERTIFICATIONS)
     items, provenance = extract_simple_list_section(sections, "certifications")
@@ -101,7 +126,8 @@ def test_structure_resume_combines_everything():
     assert "Experienced software engineer" in structured_profile["summary"]
     assert structured_profile["experience"][0]["title"] == "Senior Engineer"
     assert structured_profile["education"][0]["degree"] == "BS Computer Science"
-    assert structured_profile["skills"]["tools"] == ["Python", "SQL", "Docker", "AWS"]
+    assert structured_profile["skills"]["programming"] == ["Python", "SQL"]
+    assert structured_profile["skills"]["cloud"] == ["Docker", "AWS"]
     assert structured_profile["projects"] == []
     assert structured_profile["certifications"] == []
     assert structured_profile["languages"] == []

@@ -3,7 +3,8 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { ResumeVersionSummary } from "@/lib/types";
+import { TailoringReportCard } from "@/components/job-descriptions/TailoringReportCard";
+import type { ResumeVersionDetail, ResumeVersionSummary } from "@/lib/types";
 
 export function TailoredVersionsPanel({
   jobDescriptionId,
@@ -19,6 +20,7 @@ export function TailoredVersionsPanel({
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [latest, setLatest] = useState<ResumeVersionDetail | null>(null);
 
   async function tailor() {
     setLoading(true);
@@ -31,7 +33,9 @@ export function TailoredVersionsPanel({
         return;
       }
       const body = await res.json();
-      setVersions((prev) => [body.data as ResumeVersionSummary, ...prev]);
+      const created = body.data as ResumeVersionDetail;
+      setVersions((prev) => [created, ...prev]);
+      setLatest(created);
     } catch {
       setError("Couldn't reach the server — check your connection and try again");
     } finally {
@@ -50,6 +54,7 @@ export function TailoredVersionsPanel({
       }
       setVersions((prev) => prev.filter((v) => v.id !== id));
       setSelected((prev) => prev.filter((s) => s !== id));
+      setLatest((prev) => (prev?.id === id ? null : prev));
     } catch {
       setError("Couldn't reach the server — check your connection and try again");
     } finally {
@@ -83,6 +88,10 @@ export function TailoredVersionsPanel({
 
       {!hasResume && <p className="text-sm text-muted-foreground">Upload a resume first to tailor it for this job.</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
+
+      {latest?.tailoring_report && (
+        <TailoringReportCard report={latest.tailoring_report} versionNumber={latest.version_number} />
+      )}
 
       {versions.length > 0 && (
         <ul className="flex flex-col gap-2">

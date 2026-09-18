@@ -19,4 +19,5 @@ def _serialize_version(version: ResumeVersion, job_title: str) -> dict:
         "structured_profile": version.structured_profile,
         "match_result": version.match_result,
         "ats_result": version.ats_score,
+        "tailoring_report": version.tailoring_report,
     }

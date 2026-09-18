@@ -38,6 +38,8 @@ export type PersonalInformation = {
   name: string | null;
   email: string | null;
   phone: string | null;
+  location?: string | null;
+  links?: string[];
 };
 
 export type ExperienceEntry = {
@@ -53,6 +55,7 @@ export type EducationEntry = {
   institution: string | null;
   start_date: string | null;
   end_date: string | null;
+  description?: string | null;
 };
 
 export type ResumeProfile = {
@@ -65,6 +68,7 @@ export type ResumeProfile = {
   certifications: string[];
   languages: string[];
   achievements: string[];
+  soft_skills?: string[];
 };
 
 export type FieldProvenance = Record<string, "explicit" | "inferred" | "missing"> | null;
@@ -169,10 +173,31 @@ export type ResumeVersionSummary = {
   created_at: string;
 };
 
+export type TailoringRejection = {
+  where: string;
+  text: string | null;
+  reasons: string[];
+};
+
+export type TailoringReport = {
+  summary: "rewritten" | "kept_source" | "omitted";
+  bullets_total: number;
+  bullets_rewritten: number;
+  bullets_kept_source: number;
+  rejections: TailoringRejection[];
+  skills_dropped_as_invented: string[];
+  skills_restored: string[];
+  evidenced_terms: string[];
+  unevidenced_terms: string[];
+  attempts: number;
+  llm_error?: string;
+};
+
 export type ResumeVersionDetail = ResumeVersionSummary & {
   structured_profile: ResumeProfile;
   match_result: MatchResult;
   ats_result: AtsScoreResult;
+  tailoring_report?: TailoringReport | null;
 };
 
 export type VersionComparison = {

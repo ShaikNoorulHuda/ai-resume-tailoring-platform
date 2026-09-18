@@ -97,31 +97,42 @@ async def test_demo_llm_provider_tailor_reorders_by_jd_relevance_and_never_fabri
     jd_analysis = analyze_job_description_text(_JD_A)
 
     provider = DemoLLMProvider()
+    resume_profile["projects"] = ["React UI kit | 2021\nBuilt a design system in React.", "Spark ETL | 2023\nBuilt Spark and Airflow pipelines on AWS."]
     user_prompt = json.dumps(
         {
-            "job_description_analysis": jd_analysis,
+            "job": jd_analysis,
             "summary": resume_profile["summary"],
-            "experience": [
-                {"index": i, "description": e["description"]} for i, e in enumerate(resume_profile["experience"])
+            "entries": [
+                {"id": "e0", "type": "experience", "heading": "Frontend Developer – WebCo"},
+                {"id": "e1", "type": "experience", "heading": "Data Engineer – DataCo"},
+                {"id": "p0", "type": "project", "heading": "React UI kit | 2021"},
+                {"id": "p1", "type": "project", "heading": "Spark ETL | 2023"},
             ],
-            "education_count": len(resume_profile["education"]),
-            "projects": [],
+            "bullets": [
+                {"id": "e0.0", "entry": "e0", "text": resume_profile["experience"][0]["description"]},
+                {"id": "e1.0", "entry": "e1", "text": resume_profile["experience"][1]["description"]},
+                {"id": "p0.0", "entry": "p0", "text": "Built a design system in React."},
+                {"id": "p1.0", "entry": "p1", "text": "Built Spark and Airflow pipelines on AWS."},
+            ],
             "skills": resume_profile["skills"],
         }
     )
     response = await provider.complete(system="You are a resume tailoring assistant.", user=user_prompt)
     llm_output = json.loads(response)
 
-    # The Data Engineer entry (index 1) genuinely overlaps more with this
-    # Data Engineer JD than the Frontend Developer entry (index 0) --
-    # must be ranked first, not left in original index order.
-    assert llm_output["experience_order"][0] == 1
+    # The Spark ETL project (index 1) genuinely overlaps more with this
+    # Data Engineer JD than the React one (index 0) -- must be ranked
+    # first, not left in original index order.
+    assert llm_output["projects_order"][0] == 1
+    # every bullet echoed verbatim -- nothing invented
+    assert {b["id"]: b["text"] for b in llm_output["bullets"]}["e1.0"] == resume_profile["experience"][1]["description"]
 
     from app.core.tailoring import _merge
 
-    tailored = _merge(resume_profile, llm_output)
+    tailored, _report = _merge(resume_profile, llm_output, jd_analysis=jd_analysis)
     violations = validate_no_fabrication(tailored, resume_profile)
     assert violations == []
+    assert tailored["projects"][0].startswith("Spark ETL")
 
 
 @pytest.mark.asyncio
@@ -135,8 +146,8 @@ async def test_demo_llm_provider_tailor_never_invents_a_skill():
     provider = DemoLLMProvider()
     user_prompt = json.dumps(
         {
-            "job_description_analysis": jd_analysis, "summary": "S", "experience": [],
-            "education_count": 0, "projects": [], "skills": resume_profile["skills"],
+            "job": jd_analysis, "summary": "S", "entries": [],
+            "bullets": [], "skills": resume_profile["skills"],
         }
     )
     response = await provider.complete(system="You are a resume tailoring assistant.", user=user_prompt)

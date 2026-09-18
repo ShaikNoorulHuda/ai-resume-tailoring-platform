@@ -85,7 +85,9 @@ def test_extract_skills_populates_tools_bucket():
     sections = find_sections(SAMPLE_RESUME)
     skills, provenance = extract_skills(sections)
     assert set(skills.keys()) == {"programming", "data", "cloud", "ai_ml", "databases", "tools"}
-    assert skills["tools"] == ["Python", "SQL", "Docker", "AWS"]
+    # a flat comma list is still filed by what each item is
+    assert skills["programming"] == ["Python", "SQL"]
+    assert skills["cloud"] == ["Docker", "AWS"]
     assert provenance == "inferred"
 
 
@@ -108,4 +110,32 @@ def test_extract_skills_splits_on_a_lost_line_break_between_items():
     uses a single space between words."""
     sections = {"skills": "Python, NumPy   Data & Pipelines\nSQL, Docker"}
     skills, _ = extract_skills(sections)
-    assert skills["tools"] == ["Python", "NumPy", "Data & Pipelines", "SQL", "Docker"]
+    flat = [s for values in skills.values() for s in values]
+    assert sorted(flat) == sorted(["Python", "NumPy", "Data & Pipelines", "SQL", "Docker"])
+    assert "NumPy" in skills["data"]
+
+
+def test_extract_skills_uses_bulleted_sub_headings_as_categories():
+    sections = {"skills": "Programming & AI Development\n• Python ,R and SQL\n• Machine Learning & Deep Learning\nCloud & Platforms\n• Azure (Databricks, ADF)\n• Snowflake\nVisualisation & Reporting:\n• Power BI, Matplotlib"}
+    skills, _ = extract_skills(sections)
+    assert skills["programming"] == ["Python", "R and SQL"]
+    assert skills["ai_ml"] == ["Machine Learning & Deep Learning"]
+    assert skills["cloud"] == ["Azure (Databricks, ADF)"]
+    assert skills["databases"] == ["Snowflake"]
+    assert skills["tools"] == ["Power BI", "Matplotlib"]
+    # sub-headings themselves never become skills
+    assert "Cloud & Platforms" not in [s for v in skills.values() for s in v]
+
+
+def test_extract_skills_reads_label_colon_lines():
+    sections = {"skills": "Languages: Python, Java\nDatabases: PostgreSQL, MongoDB"}
+    skills, _ = extract_skills(sections)
+    assert skills["programming"] == ["Python", "Java"]
+    assert skills["databases"] == ["PostgreSQL", "MongoDB"]
+
+
+def test_find_sections_recognises_career_objective_and_trailing_colon():
+    text = "Jane\n\nCAREER OBJECTIVE:\nAI engineer with NLP focus.\n\nWORK EXPERIENCE\nEngineer\nAcme\n2020 - Present\nDid things."
+    sections = find_sections(text)
+    assert "summary" in sections and "experience" in sections
+    assert extract_summary(sections)[0] == "AI engineer with NLP focus."

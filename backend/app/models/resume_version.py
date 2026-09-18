@@ -26,6 +26,11 @@ class ResumeVersion(Base):
     structured_profile: Mapped[dict] = mapped_column(JSON, nullable=False)
     ats_score: Mapped[dict] = mapped_column(JSON, nullable=False)
     match_result: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # What the tailoring referee did with the model's output: how many
+    # bullets were rewritten vs kept from the source, every rejected
+    # rewrite with its reason, evidenced/unevidenced JD terms. Nullable
+    # because versions created before this column existed have none.
+    tailoring_report: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     pdf_storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 

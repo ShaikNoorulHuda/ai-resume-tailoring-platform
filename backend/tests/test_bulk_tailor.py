@@ -19,11 +19,9 @@ class _FakeLLM:
             return json.dumps(
                 {
                     "summary": None,
-                    "experience_order": [],
-                    "experience_descriptions": {},
-                    "education_order": [],
+                    "experience": [],
+                    "projects": [],
                     "projects_order": [],
-                    "projects_descriptions": {},
                     "skills": {},
                 }
             )

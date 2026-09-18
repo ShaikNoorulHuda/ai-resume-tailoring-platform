@@ -3,8 +3,11 @@ from abc import ABC, abstractmethod
 
 class ResumeTemplate(ABC):
     @abstractmethod
-    def render(self, profile: dict) -> bytes:
-        """Renders a structured_profile-shaped dict into PDF bytes."""
+    def render(self, profile: dict, **options) -> bytes:
+        """Renders a structured_profile-shaped dict into PDF bytes.
+
+        `options` are template-specific hints (e.g. `highlight_terms`);
+        every template must accept and may ignore any of them."""
         raise NotImplementedError
 
 

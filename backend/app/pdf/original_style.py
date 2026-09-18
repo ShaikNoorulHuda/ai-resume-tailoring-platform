@@ -1,48 +1,75 @@
+"""The default resume template: a faithful, cleaner version of the classic
+single-column CV the platform's users upload (centered name, one contact
+line, bold-underlined ALL-CAPS section titles, "Title – Company | Dates"
+entry headers, real bullet glyphs with a hanging indent, skills grouped by
+category, "Label: text" soft skills).
+
+ATS-safe by construction: one column, no tables, no images, no text in
+graphics, real selectable text, standard section names, standard fonts.
+
+Layout rules that keep it looking designed rather than generated:
+- Calibri (the source resumes' own face) when the host has it, Helvetica
+  otherwise; body 11pt, entry headers bold 11pt, section titles bold 12pt.
+- Consistent vertical rhythm: 1.35 line height, fixed gaps before/after
+  sections and between entries, never a section title or entry header
+  stranded at the bottom of a page.
+- Two-page budget: if the content overflows two pages at 11pt the body
+  steps down through 10.5 and 10pt before anything is allowed to spill to a
+  third page. Nothing is ever cut.
+- Evidenced job-description terminology (passed in as `highlight_terms`)
+  is bolded inside the summary and education text, exactly the way a
+  human-written CV emphasises its key phrases.
+"""
+
+from __future__ import annotations
+
 import math
+import re
 from pathlib import Path
 
 from fpdf import FPDF, XPos, YPos
 
 from app.pdf.base import ResumeTemplate, sanitize_text
+from app.core.resume_text import split_bullets, split_project
 
-_MARGIN = 15
-_NAME_SIZE = 20
-_HEADING_SIZE = 11
-_BODY_SIZE = 10
+_MARGIN_X = 18.0
+_MARGIN_TOP = 14.0
+_MARGIN_BOTTOM = 14.0
+
+_NAME_SIZE = 24
+_CONTACT_SIZE = 10.5
+_HEADING_SIZE = 12
+_ACCENT_RGB = (31, 56, 100)  # deep navy for section titles / rule
+_LINK_RGB = (17, 85, 204)
+
+_BULLET_INDENT = 4.0  # mm from left margin to the bullet glyph
+_BULLET_TEXT_INDENT = 9.0  # mm from left margin to the bullet text
 
 # Referenced from this machine's own installed copy at generation time only —
-# never copied into the repo/redistributed, since Calibri's license doesn't
-# allow shipping the font file itself. Gets the source resume's actual
-# typeface (and real bullet/en-dash glyphs, no ASCII downgrade needed) on any
-# Windows machine that has it installed; falls back to fpdf2's built-in
-# Helvetica anywhere it doesn't.
+# never copied into the repo/redistributed (Calibri's license doesn't allow
+# shipping the font file). Falls back to fpdf2's built-in Helvetica.
 _CALIBRI_DIR = Path(r"C:\Windows\Fonts")
 _CALIBRI_FILES = {"": "calibri.ttf", "B": "calibrib.ttf", "I": "calibrii.ttf", "BI": "calibriz.ttf"}
 
-# Characters known to exist in Calibri beyond plain Latin-1: the smart
-# typography a tailored bullet/summary routinely contains. Anything outside
-# Latin-1 and this set (emoji, non-Latin scripts) falls back to "?" rather
-# than raising fpdf2's FPDFUnicodeEncodingException mid-render.
-_CALIBRI_EXTRA_CHARS = "•–—''""…"
+_CALIBRI_EXTRA_CHARS = "•–—‘’“”…"
+
+SKILL_CATEGORY_LABELS = {
+    "programming": "Programming",
+    "ai_ml": "AI & Machine Learning",
+    "data": "Data & Pipelines",
+    "cloud": "Cloud & Platforms",
+    "databases": "Databases",
+    "tools": "Tools & Visualisation",
+}
+_SKILL_CATEGORY_ORDER = ("programming", "ai_ml", "data", "cloud", "databases", "tools")
+
+_MD_ESCAPE = [("**", "\u2217\u2217"), ("__", "\u2017"), ("--", "–")]
 
 
 def _light_sanitize(text: object) -> str:
     if text is None:
         return ""
     return "".join(c if (ord(c) < 256 or c in _CALIBRI_EXTRA_CHARS) else "?" for c in str(text))
-
-
-def _estimate_block_height(pdf: FPDF, texts: list[str], width: float, line_h: float = 5) -> float:
-    """Rough wrapped-line-count estimate (no drawing) so a short block-style
-    section (summary/skills/certifications/soft skills) can be kept off a
-    page it won't fit on, instead of splitting mid-block. Uses the
-    currently-set font, so callers must set_font to what they'll actually
-    render with before calling this."""
-    lines = 0
-    for text in texts:
-        for line in (text or "").split("\n"):
-            lines += max(1, math.ceil(pdf.get_string_width(line) / width)) if width > 0 else 1
-    return lines * line_h
 
 
 def _register_font(pdf: FPDF) -> str:
@@ -53,154 +80,287 @@ def _register_font(pdf: FPDF) -> str:
     return "Helvetica"
 
 
-_HEADER_OVERHEAD_MM = 10
+def _escape_markdown(text: str) -> str:
+    for needle, replacement in _MD_ESCAPE:
+        text = text.replace(needle, replacement)
+    return text
+
+
+def _bold_phrases(text: str, phrases: list[str], limit: int = 8) -> str:
+    """Wraps up to `limit` distinct evidenced phrases in **bold** markdown,
+    longest first so "Natural Language Processing (NLP)" is bolded as one
+    unit rather than "NLP" alone inside it. Already-bolded spans are
+    protected with placeholders while shorter phrases are applied."""
+    text = _escape_markdown(text)
+    if not phrases:
+        return text
+    placeholders: list[str] = []
+    applied = 0
+    for phrase in sorted({p.strip() for p in phrases if p and len(p.strip()) >= 3}, key=len, reverse=True):
+        if applied >= limit:
+            break
+        pattern = re.compile(r"(?<![\w*])" + re.escape(phrase) + r"(?![\w*])", re.IGNORECASE)
+        match = pattern.search(text)
+        if not match:
+            continue
+        placeholders.append(f"**{match.group(0)}**")
+        text = text[: match.start()] + f"\x00{len(placeholders) - 1}\x00" + text[match.end() :]
+        applied += 1
+    for idx, bolded in enumerate(placeholders):
+        text = text.replace(f"\x00{idx}\x00", bolded)
+    return text
 
 
 class OriginalStyleTemplate(ResumeTemplate):
-    """Clones the visual identity of a common single-column resume layout:
-    centered bold name, a centered contact line (location/email/phone/links),
-    a bold rule under the header, bold-underlined ALL-CAPS section titles,
-    and a single bold line per experience/education entry ("Title - Company |
-    Start - End") instead of classic_ats's stacked title/date lines. Still
-    selectable text, no tables/images/multi-column layout — ATS-safe like
-    classic_ats. Content naturally flows to a 2nd page via fpdf2's
-    auto-page-break; nothing here caps it at one page or pads it to two."""
+    def render(self, profile: dict, **options) -> bytes:
+        highlight_terms: list[str] = list(options.get("highlight_terms") or [])
+        pdf: FPDF | None = None
+        for body_size in (11.0, 10.5, 10.0):
+            pdf = self._build(profile, highlight_terms, body_size)
+            if pdf.page <= 2:
+                break
+        assert pdf is not None
+        return bytes(pdf.output())
 
-    def render(self, profile: dict) -> bytes:
-        pdf = FPDF()
+    # ------------------------------------------------------------------ build
+
+    def _build(self, profile: dict, highlight_terms: list[str], body_size: float) -> FPDF:
+        pdf = FPDF(format="A4")
         font = _register_font(pdf)
+        self._pdf = pdf
         self._font = font
+        self._body = body_size
+        self._line = round(body_size * 0.47, 2)  # ~1.33 line height in mm
         self._sanitize = _light_sanitize if font == "Calibri" else sanitize_text
+        self._highlight = highlight_terms
+        self._usable = pdf.w - 2 * _MARGIN_X
 
-        pdf.set_margins(_MARGIN, _MARGIN, _MARGIN)
-        pdf.set_auto_page_break(auto=True, margin=_MARGIN)
+        pdf.set_margins(_MARGIN_X, _MARGIN_TOP, _MARGIN_X)
+        pdf.set_auto_page_break(auto=True, margin=_MARGIN_BOTTOM)
+        pdf.set_title(self._sanitize((profile.get("personal_information") or {}).get("name") or "Resume"))
+        pdf.set_author(self._sanitize((profile.get("personal_information") or {}).get("name") or ""))
         pdf.add_page()
 
-        personal = profile.get("personal_information") or {}
-        pdf.set_font(font, style="B", size=_NAME_SIZE)
-        pdf.cell(w=0, h=10, text=self._sanitize(personal.get("name") or "Resume"), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-        contact_parts = [
-            p
-            for p in (personal.get("location"), personal.get("email"), personal.get("phone"), *(personal.get("links") or []))
-            if p
-        ]
-        if contact_parts:
-            pdf.set_font(font, size=_BODY_SIZE)
-            pdf.cell(w=0, h=6, text=" | ".join(self._sanitize(p) for p in contact_parts), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-        pdf.ln(1)
-        pdf.set_draw_color(0, 0, 0)
-        pdf.set_line_width(0.6)
-        pdf.line(_MARGIN, pdf.get_y(), pdf.w - _MARGIN, pdf.get_y())
-        pdf.set_line_width(0.2)
-        pdf.ln(3)
-
-        usable_width = pdf.w - 2 * _MARGIN
+        self._header(profile.get("personal_information") or {})
 
         summary = profile.get("summary")
         if summary:
-            pdf.set_font(font, size=_BODY_SIZE)
-            self._section(pdf, "Career Objective", body_height=_estimate_block_height(pdf, [summary], usable_width))
-            pdf.set_font(font, size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=self._sanitize(summary), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            self._section("Professional Summary", keep_with=self._paragraph_height(summary))
+            self._paragraph(summary, bold_terms=True)
 
         experience = profile.get("experience") or []
         if experience:
-            self._section(pdf, "Work Experience")
+            self._section("Work Experience")
             for entry in experience:
-                self._experience_entry(pdf, entry)
+                self._experience_entry(entry)
 
         education = profile.get("education") or []
         if education:
-            self._section(pdf, "Education")
+            self._section("Education")
             for entry in education:
-                self._education_entry(pdf, entry)
+                self._education_entry(entry)
 
         projects = profile.get("projects") or []
         if projects:
-            self._section(pdf, "Projects")
+            self._section("Projects")
             for project in projects:
-                self._project_entry(pdf, project)
+                self._project_entry(project)
 
         skills = profile.get("skills") or {}
-        flat_skills = [s for values in skills.values() for s in values]
-        if flat_skills:
-            skills_text = ", ".join(flat_skills)
-            pdf.set_font(font, size=_BODY_SIZE)
-            self._section(pdf, "Technical Skills", body_height=_estimate_block_height(pdf, [skills_text], usable_width))
-            pdf.set_font(font, size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=self._sanitize(skills_text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        skill_lines = self._skill_lines(skills)
+        if skill_lines:
+            self._section("Technical Skills", keep_with=sum(self._paragraph_height(l) for l in skill_lines))
+            for line in skill_lines:
+                self._labelled_line(line)
+            pdf.ln(1)
 
         certifications = profile.get("certifications") or []
         if certifications:
-            certifications_text = ", ".join(certifications)
-            pdf.set_font(font, size=_BODY_SIZE)
-            self._section(pdf, "Certifications", body_height=_estimate_block_height(pdf, [certifications_text], usable_width))
-            pdf.set_font(font, size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=self._sanitize(certifications_text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            self._section("Certifications", keep_with=len(certifications) * self._line)
+            for item in certifications:
+                self._bullet(item)
+            pdf.ln(1)
+
+        achievements = profile.get("achievements") or []
+        if achievements:
+            self._section("Achievements", keep_with=len(achievements) * self._line)
+            for item in achievements:
+                self._bullet(item)
+            pdf.ln(1)
 
         soft_skills = profile.get("soft_skills") or []
         if soft_skills:
-            pdf.set_font(font, size=_BODY_SIZE)
-            self._section(pdf, "Soft Skills", body_height=_estimate_block_height(pdf, soft_skills, usable_width))
-            pdf.set_font(font, size=_BODY_SIZE)
+            self._section("Soft Skills", keep_with=sum(self._paragraph_height(s) for s in soft_skills))
             for item in soft_skills:
-                pdf.multi_cell(w=0, h=5, text=self._sanitize(item), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                self._labelled_line(item)
+            pdf.ln(1)
 
-        return bytes(pdf.output())
+        languages = profile.get("languages") or []
+        if languages:
+            self._section("Languages", keep_with=self._line * 2)
+            self._paragraph(", ".join(languages))
 
-    def _section(self, pdf: FPDF, title: str, body_height: float | None = None) -> None:
-        # A section that fits on one page by itself (body_height given) but
-        # doesn't fit in what's left of the current page should move to a
-        # fresh page as a whole block, instead of splitting so most of it
-        # spills onto an almost-empty next page. Sections whose content
-        # inherently spans multiple pages regardless of where they start
-        # (experience/education/projects -- body_height omitted) keep the
-        # older, simpler "don't strand the header alone" check instead.
-        remaining = pdf.page_break_trigger - pdf.get_y()
-        if body_height is not None:
-            total = _HEADER_OVERHEAD_MM + body_height
-            page_capacity = pdf.page_break_trigger - _MARGIN
-            if total <= page_capacity and total > remaining:
-                pdf.add_page()
-        elif remaining < 20:
+        return pdf
+
+    # ---------------------------------------------------------------- pieces
+
+    def _header(self, personal: dict) -> None:
+        pdf = self._pdf
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font(self._font, style="B", size=_NAME_SIZE)
+        pdf.cell(w=0, h=11, text=self._sanitize(personal.get("name") or "Resume"), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+        parts: list[tuple[str, str | None]] = []
+        if personal.get("location"):
+            parts.append((personal["location"], None))
+        if personal.get("email"):
+            parts.append((personal["email"], f"mailto:{personal['email']}"))
+        if personal.get("phone"):
+            parts.append((personal["phone"], None))
+        for link in personal.get("links") or []:
+            url = link if link.lower().startswith(("http://", "https://", "www.")) else None
+            parts.append((link, url))
+
+        if parts:
+            pdf.set_font(self._font, size=_CONTACT_SIZE)
+            separator = "  |  "
+            widths = [pdf.get_string_width(self._sanitize(t)) for t, _ in parts]
+            sep_w = pdf.get_string_width(separator)
+            total = sum(widths) + sep_w * (len(parts) - 1)
+            x = max(_MARGIN_X, (pdf.w - total) / 2)
+            y = pdf.get_y()
+            pdf.set_xy(x, y)
+            for i, ((text, url), w) in enumerate(zip(parts, widths)):
+                if url:
+                    pdf.set_text_color(*_LINK_RGB)
+                    pdf.cell(w=w, h=6, text=self._sanitize(text), link=url if url.startswith("http") else url)
+                    pdf.set_text_color(0, 0, 0)
+                else:
+                    pdf.cell(w=w, h=6, text=self._sanitize(text))
+                if i < len(parts) - 1:
+                    pdf.cell(w=sep_w, h=6, text=separator)
+            pdf.ln(6)
+
+        pdf.ln(1.5)
+        pdf.set_draw_color(*_ACCENT_RGB)
+        pdf.set_line_width(0.7)
+        pdf.line(_MARGIN_X, pdf.get_y(), pdf.w - _MARGIN_X, pdf.get_y())
+        pdf.set_line_width(0.2)
+        pdf.ln(2.5)
+
+    def _remaining(self) -> float:
+        return self._pdf.page_break_trigger - self._pdf.get_y()
+
+    def _section(self, title: str, keep_with: float | None = None) -> None:
+        """Section title. `keep_with` is the height of a short body that
+        should move to the next page together with its title rather than
+        be split; long bodies (experience etc.) pass None and only the
+        title-orphan rule applies."""
+        pdf = self._pdf
+        needed = 9 + (min(keep_with, 60) if keep_with is not None else 12)
+        if self._remaining() < needed:
             pdf.add_page()
-        pdf.ln(2)
+        pdf.ln(2.2)
+        pdf.set_text_color(*_ACCENT_RGB)
         pdf.set_font(self._font, style="BU", size=_HEADING_SIZE)
-        pdf.cell(w=0, h=7, text=self._sanitize(title.upper()), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.ln(1)
+        pdf.cell(w=0, h=6.5, text=self._sanitize(title.upper()), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(0, 0, 0)
+        pdf.ln(1.2)
 
-    def _entry_header(self, pdf: FPDF, primary: str, secondary: str | None, start: str | None, end: str | None) -> None:
-        line = primary
+    def _paragraph_height(self, text: str) -> float:
+        pdf = self._pdf
+        pdf.set_font(self._font, size=self._body)
+        lines = 0
+        for line in (text or "").split("\n"):
+            lines += max(1, math.ceil(pdf.get_string_width(self._sanitize(line)) / self._usable))
+        return lines * self._line
+
+    def _paragraph(self, text: str, bold_terms: bool = False) -> None:
+        pdf = self._pdf
+        pdf.set_font(self._font, size=self._body)
+        content = self._sanitize(text)
+        if bold_terms and self._highlight:
+            pdf.multi_cell(w=0, h=self._line, text=_bold_phrases(content, self._highlight), markdown=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        else:
+            pdf.multi_cell(w=0, h=self._line, text=content, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(0.8)
+
+    def _labelled_line(self, text: str) -> None:
+        """"Label: rest" rendered with the label in bold; plain otherwise."""
+        pdf = self._pdf
+        pdf.set_font(self._font, size=self._body)
+        content = _escape_markdown(self._sanitize(text))
+        match = re.match(r"^([^:]{2,60}):\s+(.+)$", content, re.DOTALL)
+        if match:
+            content = f"**{match.group(1)}:** {match.group(2)}"
+        if self._remaining() < self._line * 2:
+            pdf.add_page()
+        pdf.multi_cell(w=0, h=self._line, text=content, markdown=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def _bullet(self, text: str) -> None:
+        pdf = self._pdf
+        pdf.set_font(self._font, size=self._body)
+        content = self._sanitize(text)
+        width = self._usable - _BULLET_TEXT_INDENT
+        lines = max(1, math.ceil(pdf.get_string_width(content) / width))
+        if lines <= 3 and self._remaining() < lines * self._line:
+            pdf.add_page()
+        y = pdf.get_y()
+        pdf.set_xy(_MARGIN_X + _BULLET_INDENT, y)
+        pdf.cell(w=_BULLET_TEXT_INDENT - _BULLET_INDENT, h=self._line, text=self._sanitize("•"))
+        pdf.set_xy(_MARGIN_X + _BULLET_TEXT_INDENT, y)
+        pdf.multi_cell(w=width, h=self._line, text=content, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def _entry_header(self, primary: str, secondary: str | None, start: str | None, end: str | None) -> None:
+        pdf = self._pdf
+        line = primary.strip()
         if secondary:
-            line = f"{line} - {secondary}"
-        dates = " - ".join(d for d in (start, end) if d)
+            line = f"{line} – {secondary.strip()}"
+        dates = " – ".join(d.strip() for d in (start, end) if d)
         if dates:
-            line = f"{line} | {dates}"
-        pdf.set_font(self._font, style="B", size=_BODY_SIZE)
-        pdf.multi_cell(w=0, h=5, text=self._sanitize(line), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            line = f"{line}  |  {dates}"
+        if self._remaining() < self._line * 3:
+            pdf.add_page()
+        pdf.set_font(self._font, style="B", size=self._body)
+        pdf.multi_cell(w=0, h=self._line + 0.3, text=self._sanitize(line), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    def _experience_entry(self, pdf: FPDF, entry: dict) -> None:
-        self._entry_header(pdf, entry.get("title") or "", entry.get("company"), entry.get("start_date"), entry.get("end_date"))
+    def _experience_entry(self, entry: dict) -> None:
+        self._entry_header(entry.get("title") or "", entry.get("company"), entry.get("start_date"), entry.get("end_date"))
+        for bullet in split_bullets(entry.get("description")):
+            self._bullet(bullet)
+        self._pdf.ln(1.8)
+
+    def _education_entry(self, entry: dict) -> None:
+        self._entry_header(entry.get("degree") or "", entry.get("institution"), entry.get("start_date"), entry.get("end_date"))
         description = entry.get("description")
         if description:
-            pdf.set_font(self._font, size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=self._sanitize(description), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.ln(2)
+            self._paragraph(description, bold_terms=True)
+        self._pdf.ln(1.0)
 
-    def _education_entry(self, pdf: FPDF, entry: dict) -> None:
-        self._entry_header(pdf, entry.get("degree") or "", entry.get("institution"), entry.get("start_date"), entry.get("end_date"))
-        pdf.ln(2)
+    def _project_entry(self, project: str) -> None:
+        title, bullets = split_project(project)
+        if not title and not bullets:
+            return
+        pdf = self._pdf
+        if self._remaining() < self._line * 3:
+            pdf.add_page()
+        if title:
+            pdf.set_font(self._font, style="B", size=self._body)
+            pdf.multi_cell(w=0, h=self._line + 0.3, text=self._sanitize(title), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        for bullet in bullets:
+            self._bullet(bullet)
+        pdf.ln(1.8)
 
-    def _project_entry(self, pdf: FPDF, project: str) -> None:
-        title, _, rest = project.partition("\n")
-        pdf.set_font(self._font, style="B", size=_BODY_SIZE)
-        pdf.multi_cell(w=0, h=5, text=self._sanitize(title), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        if rest:
-            pdf.set_font(self._font, size=_BODY_SIZE)
-            pdf.multi_cell(w=0, h=5, text=self._sanitize(rest), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.ln(2)
+    def _skill_lines(self, skills: dict) -> list[str]:
+        lines: list[str] = []
+        ordered = [c for c in _SKILL_CATEGORY_ORDER if c in skills] + [c for c in skills if c not in _SKILL_CATEGORY_ORDER]
+        for category in ordered:
+            values = [s for s in (skills.get(category) or []) if s]
+            if not values:
+                continue
+            label = SKILL_CATEGORY_LABELS.get(category, category.replace("_", " ").title())
+            lines.append(f"{label}: {', '.join(values)}")
+        return lines
 
 
 TEMPLATES: dict[str, ResumeTemplate] = {"original_style": OriginalStyleTemplate()}

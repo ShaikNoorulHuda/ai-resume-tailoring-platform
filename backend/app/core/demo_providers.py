@@ -360,38 +360,38 @@ def _overlap_score(text: str | None, keywords: set[str]) -> int:
 
 
 def _tailor_response_text(user_prompt: str) -> str:
-    """Real, input-driven reordering (never invents text): experience and
-    project entries are ranked by how many of the JD's own extracted
-    keywords/skills appear in that entry's existing description -- most
-    relevant work surfaces first, same fabrication-safety guarantee as
-    fake_providers.py's identity-mapped tailor (every field still traces
-    back to what tailoring.py's _build_user_prompt actually sent), but the
-    ORDER genuinely responds to the JD instead of staying input order."""
+    """Real, input-driven reordering (never invents text): project entries
+    are ranked by how many of the JD's own extracted keywords/skills appear
+    in that project's existing bullets, and skills are reordered so the
+    JD-relevant ones come first. Every bullet echoes back verbatim, so
+    tailoring.py's evidence guard trivially passes -- same fabrication-
+    safety guarantee as fake_providers.py's identity-mapped tailor."""
     original = json.loads(user_prompt)
-    jd_analysis = original.get("job_description_analysis") or {}
+    jd_analysis = original.get("job") or original.get("job_description_analysis") or {}
     keyword_pool: set[str] = set()
     for key in ("required_skills", "preferred_skills", "technologies", "keywords"):
         keyword_pool.update(str(k) for k in (jd_analysis.get(key) or []))
 
-    experience = original.get("experience") or []
-    ranked_experience = sorted(
-        experience, key=lambda e: -_overlap_score(e.get("description"), keyword_pool)
-    )
-    experience_order = [e["index"] for e in ranked_experience]
+    bullets = original.get("bullets") or []
+    projects = [e for e in (original.get("entries") or []) if e.get("type") == "project"]
+    for project in projects:
+        project["_text"] = str(project.get("heading") or "") + " " + " ".join(
+            b["text"] for b in bullets if b.get("entry") == project["id"]
+        )
+    ranked_projects = sorted(projects, key=lambda p: -_overlap_score(p["_text"], keyword_pool))
 
-    projects = original.get("projects") or []
-    ranked_projects = sorted(projects, key=lambda p: -_overlap_score(p.get("text"), keyword_pool))
-    projects_order = [p["index"] for p in ranked_projects]
+    skills = original.get("skills") or {}
+    reordered_skills = {
+        category: sorted(values or [], key=lambda s: -_overlap_score(s, keyword_pool))
+        for category, values in skills.items()
+    }
 
     return json.dumps(
         {
             "summary": original.get("summary"),
-            "experience_order": experience_order,
-            "experience_descriptions": {},
-            "education_order": list(range(original.get("education_count") or 0)),
-            "projects_order": projects_order,
-            "projects_descriptions": {},
-            "skills": original.get("skills") or {},
+            "bullets": [{"id": b["id"], "text": b["text"]} for b in bullets],
+            "projects_order": [int(p["id"][1:]) for p in ranked_projects],
+            "skills": reordered_skills,
         }
     )
 
@@ -402,7 +402,7 @@ class DemoLLMProvider(LLMProvider):
     uses (LLMProvider.complete()'s interface has no other way to tell
     jd_analysis.py's caller apart from tailoring.py's)."""
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         if "resume tailoring assistant" in system.lower():
             return _tailor_response_text(user)
         return json.dumps(analyze_job_description_text(user))

@@ -5,6 +5,8 @@ class PersonalInformation(BaseModel):
     name: str | None = None
     email: str | None = None
     phone: str | None = None
+    location: str | None = None
+    links: list[str] = []
 
 
 class ExperienceEntry(BaseModel):
@@ -20,6 +22,7 @@ class EducationEntry(BaseModel):
     institution: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    description: str | None = None
 
 
 class Skills(BaseModel):
@@ -32,6 +35,12 @@ class Skills(BaseModel):
 
 
 class ResumeProfile(BaseModel):
+    """The editable profile shape. Every field the parser can populate is
+    declared here — a field missing from this schema would be silently
+    dropped by `model_dump()` the first time the user saved the editor,
+    destroying parsed data they never touched (this bit soft_skills,
+    location and links before they were added)."""
+
     personal_information: PersonalInformation = PersonalInformation()
     summary: str | None = None
     education: list[EducationEntry] = []
@@ -41,6 +50,7 @@ class ResumeProfile(BaseModel):
     certifications: list[str] = []
     languages: list[str] = []
     achievements: list[str] = []
+    soft_skills: list[str] = []
 
 
 class ResumeUpdate(BaseModel):

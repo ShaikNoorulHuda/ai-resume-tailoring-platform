@@ -17,7 +17,7 @@ class ClassicAtsTemplate(ResumeTemplate):
     the one exception, not a raster graphic) — ATS-safe per master-prompt
     §13."""
 
-    def render(self, profile: dict) -> bytes:
+    def render(self, profile: dict, **options) -> bytes:
         pdf = FPDF()
         pdf.set_margins(_MARGIN, _MARGIN, _MARGIN)
         pdf.set_auto_page_break(auto=True, margin=_MARGIN)

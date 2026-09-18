@@ -1,0 +1,98 @@
+from io import BytesIO
+
+from pypdf import PdfReader
+
+from app.pdf.original_style import OriginalStyleTemplate, _bold_phrases
+
+PROFILE = {
+    "personal_information": {
+        "name": "Jane Doe", "email": "jane@example.com", "phone": "555-1234",
+        "location": "Edinburgh, UK", "links": ["LinkedIn"],
+    },
+    "summary": "Backend engineer building Python APIs — reliable, scalable systems for “analytics” teams.",
+    "education": [
+        {"degree": "BS Computer Science", "institution": "State University", "start_date": "2016", "end_date": "2020",
+         "description": "Focused on distributed systems and databases."},
+    ],
+    "experience": [
+        {"title": "Senior Engineer", "company": "Acme Corp", "start_date": "2020", "end_date": "Present",
+         "description": "• Led migration of 12 services to Kubernetes.\n• Built internal tooling adopted by 30 engineers."},
+    ],
+    "projects": ["CLI tool | 2019\nBuilt an internal CLI tool used by 30 engineers."],
+    "skills": {"programming": ["Python", "Go"], "data": [], "cloud": ["AWS"], "ai_ml": [], "databases": ["PostgreSQL"], "tools": ["Git"]},
+    "certifications": ["AWS Certified Developer"],
+    "languages": ["English"],
+    "achievements": ["Employee of the month"],
+    "soft_skills": ["Communication: Presents findings clearly to stakeholders."],
+}
+
+EMPTY = {
+    "personal_information": {"name": None, "email": None, "phone": None},
+    "summary": None, "education": [], "experience": [], "projects": [],
+    "skills": {"programming": [], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+    "certifications": [], "languages": [], "achievements": [],
+}
+
+
+def _text(pdf_bytes: bytes) -> str:
+    reader = PdfReader(BytesIO(pdf_bytes))
+    return "\n".join(page.extract_text() for page in reader.pages)
+
+
+def test_render_full_profile_contains_every_section_and_no_raw_bullet_glyphs_in_source_text():
+    pdf_bytes = OriginalStyleTemplate().render(PROFILE, highlight_terms=["Python APIs"])
+    assert pdf_bytes.startswith(b"%PDF")
+    text = _text(pdf_bytes)
+    for needle in (
+        "Jane Doe", "Edinburgh, UK", "jane@example.com", "PROFESSIONAL SUMMARY", "WORK EXPERIENCE",
+        "Senior Engineer", "Acme Corp", "Led migration of 12 services to Kubernetes.", "EDUCATION",
+        "State University", "Focused on distributed systems", "PROJECTS", "CLI tool | 2019",
+        "TECHNICAL SKILLS", "Programming:", "Python, Go", "Databases:", "PostgreSQL", "CERTIFICATIONS",
+        "SOFT SKILLS", "Communication:", "LANGUAGES", "English", "ACHIEVEMENTS",
+    ):
+        assert needle in text, needle
+    # markdown control sequences never leak into the rendered text
+    assert "**" not in text
+
+
+def test_render_stays_within_two_pages_by_stepping_body_size_down():
+    long_bullets = "\n".join(
+        f"• Delivered feature number {i} across several product teams with measurable results for customers."
+        for i in range(22)
+    )
+    profile = {
+        **PROFILE,
+        "experience": [{**PROFILE["experience"][0], "description": long_bullets} for _ in range(3)],
+    }
+    template = OriginalStyleTemplate()
+    assert template._build(profile, [], 11.0).page == 3  # overflows at the default size
+    reader = PdfReader(BytesIO(template.render(profile)))
+    assert len(reader.pages) == 2  # render() stepped the body size down instead
+    # nothing was cut
+    assert "Delivered feature number 21" in "\n".join(p.extract_text() for p in reader.pages)
+
+
+def test_render_never_cuts_content_that_cannot_fit_two_pages():
+    huge = "\n".join(f"• Delivered feature number {i} across several product teams with measurable results." for i in range(60))
+    profile = {**PROFILE, "experience": [{**PROFILE["experience"][0], "description": huge} for _ in range(3)]}
+    reader = PdfReader(BytesIO(OriginalStyleTemplate().render(profile)))
+    assert len(reader.pages) >= 3
+    assert "Delivered feature number 59" in "\n".join(p.extract_text() for p in reader.pages)
+
+
+def test_render_empty_profile_does_not_crash():
+    reader = PdfReader(BytesIO(OriginalStyleTemplate().render(EMPTY)))
+    assert len(reader.pages) == 1
+    assert "Resume" in reader.pages[0].extract_text()
+
+
+def test_render_survives_emoji_and_non_latin_text():
+    profile = {**EMPTY, "personal_information": {"name": "José Müller 🚀", "email": None, "phone": None}, "summary": "日本語 text — fine."}
+    pdf_bytes = OriginalStyleTemplate().render(profile)
+    assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_bold_phrases_wraps_longest_phrase_once_and_escapes_markdown():
+    out = _bold_phrases("Uses Natural Language Processing (NLP) and NLP daily ** really", ["NLP", "Natural Language Processing (NLP)"])
+    assert out.startswith("Uses **Natural Language Processing (NLP)** and **NLP** daily")
+    assert "** really" not in out  # the literal asterisks were escaped

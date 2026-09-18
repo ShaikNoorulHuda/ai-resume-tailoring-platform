@@ -1,17 +1,25 @@
 import re
 from typing import Literal
 
+from app.core.resume_text import join_bullets, split_bullets, strip_bullet
+
 Provenance = Literal["explicit", "inferred", "missing"]
 
 _SECTION_HEADERS: dict[str, list[str]] = {
-    "experience": ["EXPERIENCE", "WORK EXPERIENCE", "EMPLOYMENT", "EMPLOYMENT HISTORY"],
-    "education": ["EDUCATION"],
-    "skills": ["SKILLS", "TECHNICAL SKILLS"],
-    "projects": ["PROJECTS"],
-    "certifications": ["CERTIFICATIONS", "CERTIFICATES"],
-    "summary": ["SUMMARY", "PROFILE", "OBJECTIVE"],
+    "experience": [
+        "EXPERIENCE", "WORK EXPERIENCE", "PROFESSIONAL EXPERIENCE", "EMPLOYMENT", "EMPLOYMENT HISTORY",
+        "WORK HISTORY", "CAREER HISTORY", "RELEVANT EXPERIENCE",
+    ],
+    "education": ["EDUCATION", "ACADEMIC BACKGROUND", "EDUCATION & QUALIFICATIONS", "QUALIFICATIONS", "ACADEMICS"],
+    "skills": ["SKILLS", "TECHNICAL SKILLS", "CORE SKILLS", "KEY SKILLS", "CORE COMPETENCIES", "TECHNOLOGIES", "TECHNICAL PROFICIENCIES"],
+    "projects": ["PROJECTS", "KEY PROJECTS", "PERSONAL PROJECTS", "ACADEMIC PROJECTS", "SELECTED PROJECTS"],
+    "certifications": ["CERTIFICATIONS", "CERTIFICATES", "CERTIFICATIONS & TRAINING", "LICENSES & CERTIFICATIONS"],
+    "summary": [
+        "SUMMARY", "PROFILE", "OBJECTIVE", "CAREER OBJECTIVE", "PROFESSIONAL SUMMARY", "CAREER SUMMARY",
+        "PROFESSIONAL PROFILE", "EXECUTIVE SUMMARY", "ABOUT ME", "ABOUT", "PERSONAL STATEMENT", "CAREER PROFILE",
+    ],
     "languages": ["LANGUAGES"],
-    "achievements": ["ACHIEVEMENTS", "AWARDS"],
+    "achievements": ["ACHIEVEMENTS", "AWARDS", "HONOURS", "HONORS", "AWARDS & ACHIEVEMENTS", "ACHIEVEMENTS & AWARDS"],
     # Boundary-only: closes off a preceding SKILLS block so a trailing soft-skills
     # paragraph doesn't get shredded by extract_skills' comma/bullet splitting.
     # Its own block is never read back out of `sections`.
@@ -27,6 +35,15 @@ _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE_RE = re.compile(r"(\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4})")
 
 
+def _normalize_header(line: str) -> str:
+    """A header line may carry a trailing colon, a leading bullet/space, or
+    decorative underscores/dashes; none of that makes it a different
+    header."""
+    cleaned = line.strip().strip("_-=—–|:• 	").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.upper()
+
+
 def find_sections(raw_text: str) -> dict[str, str]:
     """Splits raw_text into named blocks by locating known section headers.
     A "header line" is a standalone line (after stripping) that matches one
@@ -36,7 +53,7 @@ def find_sections(raw_text: str) -> dict[str, str]:
     lines = raw_text.splitlines()
     header_line_to_key: dict[int, str] = {}
     for i, line in enumerate(lines):
-        stripped = line.strip().upper()
+        stripped = _normalize_header(line)
         for key, keywords in _SECTION_HEADERS.items():
             if stripped in keywords:
                 header_line_to_key[i] = key
@@ -89,11 +106,58 @@ def extract_personal_information(raw_text: str, sections: dict[str, str]) -> tup
 def extract_summary(sections: dict[str, str]) -> tuple[str | None, Provenance]:
     block = sections.get("summary")
     if block:
-        return block, "explicit"
+        paragraph = re.sub(r"\s+", " ", block).strip()
+        return paragraph, "explicit"
     return None, "missing"
 
 
 _SKILL_COMMA_RE = re.compile(r",(?![^(]*\))")  # never splits a comma inside "(...)"
+_SKILL_LABEL_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z&/ ,-]{2,50}):\s*(.*)$")
+
+SKILL_CATEGORY_KEYS = ("programming", "data", "cloud", "ai_ml", "databases", "tools")
+
+# Heading words -> category. Checked in order; first hit wins.
+_HEADING_CATEGORY_RULES: list[tuple[tuple[str, ...], str]] = [
+    (("database", "sql", "storage", "warehouse"), "databases"),
+    (("cloud", "platform", "infra", "devops", "deployment"), "cloud"),
+    (("machine learning", "deep learning", "ai", "ml", "nlp", "framework", "librar", "model"), "ai_ml"),
+    (("data", "pipeline", "analytics", "etl", "engineering"), "data"),
+    (("program", "language", "coding", "development"), "programming"),
+    (("tool", "visual", "report", "other", "soft", "misc", "version"), "tools"),
+]
+
+# Item words -> category, consulted before the heading so a "Programming
+# & AI Development" block still files TensorFlow under ai_ml.
+_ITEM_CATEGORY_RULES: list[tuple[tuple[str, ...], str]] = [
+    (("azure", "aws", "amazon web", "gcp", "google cloud", "databricks", "kubernetes", "docker", "terraform", "devops", "ci/cd", "mlops", "sagemaker", "vertex"), "cloud"),
+    (("sql server", "postgres", "mysql", "mongodb", "snowflake", "bigquery", "redshift", "oracle", "sqlite", "nosql", "dynamodb", "cassandra", "redis", "elasticsearch", "database"), "databases"),
+    (("machine learning", "deep learning", "neural", "nlp", "natural language", "generative", "llm", "rag", "transformer", "tensorflow", "pytorch", "keras", "scikit", "sklearn", "xgboost", "lightgbm", "hugging", "langchain", "opencv", "computer vision", "mlflow", "model evaluation", "hyperparameter", "bert", "gpt", "reinforcement"), "ai_ml"),
+    (("pandas", "numpy", "spark", "pyspark", "airflow", "kafka", "hadoop", "dbt", "etl", "pipeline", "feature engineering", "data prep", "data cleaning", "data wrangling", "data engineering", "data modelling", "data modeling", "data quality", "data warehous"), "data"),
+    (("python", "java", "scala", "c++", "c#", "javascript", "typescript", "golang", "rust", "matlab", "bash", "shell", "r and", " r,", "r,", "sql", "html", "css", "react", "node", "fastapi", "django", "flask"), "programming"),
+    (("power bi", "tableau", "matplotlib", "seaborn", "plotly", "excel", "looker", "git", "jira", "confluence", "linux", "jupyter", "vs code", "postman", "streamlit", "dash"), "tools"),
+]
+
+
+def _category_for_heading(heading: str | None) -> str | None:
+    if not heading:
+        return None
+    lowered = heading.lower()
+    for needles, category in _HEADING_CATEGORY_RULES:
+        if any(n in lowered for n in needles):
+            return category
+    return None
+
+
+def _category_for_item(item: str) -> str | None:
+    lowered = f" {item.lower()} "
+    for needles, category in _ITEM_CATEGORY_RULES:
+        if any(n in lowered for n in needles):
+            return category
+    return None
+
+
+def classify_skill(item: str, heading: str | None = None) -> str:
+    return _category_for_item(item) or _category_for_heading(heading) or "tools"
 
 
 def _split_skill_line(content: str) -> list[str]:
@@ -101,44 +165,60 @@ def _split_skill_line(content: str) -> list[str]:
     for piece in _SKILL_COMMA_RE.split(content):
         # `\s{2,}` also splits on a run of 2+ spaces -- a two-column/table-style
         # PDF layout can lose a real line break during text extraction, leaving
-        # exactly that (no comma, no \n) between one skill and the next
+        # exactly that (no comma, no newline) between one skill and the next
         # section's own sub-heading. Every genuine multi-word skill seen in
         # practice uses a single space, so this never splits a real skill name.
         pieces.extend(re.split(r"\s{2,}", piece))
     return [p.strip(" \t") for p in pieces if p.strip(" \t")]
 
 
+def _empty_skills() -> dict[str, list[str]]:
+    return {key: [] for key in SKILL_CATEGORY_KEYS}
+
+
 def extract_skills(sections: dict[str, str]) -> tuple[dict, Provenance]:
-    empty = {"programming": [], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []}
+    """Reads a skills block laid out as any mix of:
+      - "Heading" line followed by bulleted items
+      - "Heading: a, b, c" label lines
+      - flat "a, b, c" comma lists
+    and files each skill under one of the six fixed categories, using the
+    item's own name first and its heading second."""
+    skills = _empty_skills()
     block = sections.get("skills")
     if not block:
-        return empty, "missing"
+        return skills, "missing"
 
-    lines = block.splitlines()
+    lines = [l for l in block.splitlines() if l.strip()]
     has_bullets = any(line.strip().startswith(tuple(_BULLET_CHARS)) for line in lines)
+    seen: set[str] = set()
 
-    if not has_bullets:
-        # No structural signal to tell a sub-heading line apart from a skill
-        # line (e.g. a flat "Python, SQL, Docker, AWS" list) -- fall back to
-        # the original whole-block split, unchanged.
-        items = [item.strip(" \t-•*") for item in re.split(r"[,\n•]|\s{2,}", block)]
-        empty["tools"] = [item for item in items if item]
-        return empty, "inferred"
+    def add(item: str, heading: str | None) -> None:
+        cleaned = item.strip(" 	-•*:")
+        if not cleaned or cleaned.lower() in seen:
+            return
+        seen.add(cleaned.lower())
+        skills[classify_skill(cleaned, heading)].append(cleaned)
 
-    # Bulleted layout: a bare line with no leading bullet is a category
-    # sub-heading (e.g. "Cloud & Platforms") introducing the bullets below
-    # it, not a skill itself -- drop it instead of stuffing it into the
-    # flat skill list as a bogus entry.
-    items = []
+    heading: str | None = None
     for line in lines:
         stripped = line.strip()
-        if not stripped or not stripped.startswith(tuple(_BULLET_CHARS)):
+        is_bullet = stripped.startswith(tuple(_BULLET_CHARS))
+        content = stripped.lstrip(_BULLET_CHARS + " 	")
+        label_match = _SKILL_LABEL_LINE_RE.match(content)
+        if label_match and not is_bullet:
+            # "Programming: Python, SQL" -- label is the heading, rest are items.
+            heading = label_match.group(1).strip()
+            for item in _split_skill_line(label_match.group(2)):
+                add(item, heading)
             continue
-        content = stripped.lstrip(_BULLET_CHARS + " \t")
-        items.extend(_split_skill_line(content))
+        if has_bullets and not is_bullet:
+            # Bulleted layout: a bare line is a category sub-heading, not a skill.
+            heading = content.rstrip(":").strip()
+            continue
+        for item in _split_skill_line(content):
+            add(item, heading)
 
-    empty["tools"] = items
-    return empty, "inferred"
+    return skills, "inferred"
 
 
 # Known limitation, accepted rather than fixed here: this pattern's
@@ -265,7 +345,7 @@ def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance
                 "company": company,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
-                "description": "\n".join(description_lines) if description_lines else None,
+                "description": join_bullets(split_bullets("\n".join(description_lines))) if description_lines else None,
             }
         )
     return entries, "explicit"
@@ -289,6 +369,16 @@ def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]
                     break
         degree = lines[0] if lines else entry_text
         institution = None
+        # Everything after the header/institution lines is a free-text
+        # description (modules, thesis, focus areas) -- a real part of the
+        # resume that was previously thrown away.
+        if date_line_index == 0:
+            description_lines = lines[1:]
+        elif date_line_index is not None:
+            description_lines = lines[date_line_index + 1 :]
+        else:
+            description_lines = lines[2:]
+        description = re.sub(r"\s+", " ", " ".join(strip_bullet(l) for l in description_lines)).strip() or None
         if date_line_index == 0 and date_match:
             # Degree, institution and dates all on one line (e.g. "MSc Data
             # Science, University of Aberdeen | 2024 - 2025") -- lines[1] is
@@ -310,6 +400,7 @@ def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]
                 "institution": institution,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
+                "description": description,
             }
         )
     return entries, "explicit"
@@ -363,6 +454,7 @@ def extract_simple_list_section(sections: dict[str, str], key: str) -> tuple[lis
 
 
 _SENTENCE_END = (".", "!", "?")
+_SOFT_SKILL_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z][A-Za-z&/ -]{1,40}:\s)")
 
 
 def extract_soft_skills(sections: dict[str, str]) -> tuple[list[str], Provenance]:
@@ -379,15 +471,21 @@ def extract_soft_skills(sections: dict[str, str]) -> tuple[list[str], Provenance
         return [], "missing"
 
     lines = [line.strip(" \t-•*") for line in block.splitlines() if line.strip(" \t-•*")]
-    items: list[str] = []
+    joined: list[str] = []
     buffer = ""
     for line in lines:
         buffer = f"{buffer} {line}".strip() if buffer else line
         if buffer.endswith(_SENTENCE_END):
-            items.append(buffer)
+            joined.append(buffer)
             buffer = ""
     if buffer:
-        items.append(buffer)
+        joined.append(buffer)
+    # A PDF line-wrap can glue two labelled items onto one extracted line
+    # ("Collaboration: ... solutions. Stakeholder Management: ..."); a
+    # capitalised "Label:" right after a sentence end starts a new item.
+    items: list[str] = []
+    for item in joined:
+        items.extend(p.strip() for p in _SOFT_SKILL_SPLIT_RE.split(item) if p.strip())
     return items, "explicit"
 
 

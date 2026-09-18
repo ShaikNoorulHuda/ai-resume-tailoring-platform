@@ -1,0 +1,87 @@
+"""Shared plain-text helpers for structured_profile content.
+
+Experience/project descriptions are stored as newline-separated bullet
+lines. Older rows (and freshly parsed PDFs) may still carry a leading
+bullet glyph on each line and hard-wrapped continuation lines, so every
+consumer (parser, tailoring, PDF templates, ATS scoring) goes through
+`split_bullets` instead of splitting on "\\n" itself.
+"""
+
+import re
+
+BULLET_CHARS = "•◦▪‣●○■-*–—"
+
+_LEADING_BULLET_RE = re.compile(rf"^[{re.escape(BULLET_CHARS)}]+\s*")
+_SENTENCE_END = (".", "!", "?", ":", ";")
+
+
+def strip_bullet(line: str) -> str:
+    return _LEADING_BULLET_RE.sub("", line.strip()).strip()
+
+
+def split_bullets(description: str | None) -> list[str]:
+    """Turns a description block into a clean list of bullet strings.
+
+    A line that starts with a bullet glyph always starts a new bullet. A
+    line that doesn't is a hard-wrapped continuation of the previous
+    bullet ONLY when the previous line didn't end a sentence — otherwise
+    it is its own bullet (plain one-sentence-per-line descriptions, the
+    shape the resume editor produces, must not be glued together)."""
+    if not description:
+        return []
+    bullets: list[str] = []
+    for raw in description.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        starts_new = bool(_LEADING_BULLET_RE.match(line))
+        text = strip_bullet(line)
+        if not text:
+            continue
+        if bullets and not starts_new and not bullets[-1].endswith(_SENTENCE_END):
+            bullets[-1] = f"{bullets[-1]} {text}"
+        else:
+            bullets.append(text)
+    return bullets
+
+
+def join_bullets(bullets: list[str]) -> str | None:
+    cleaned = [b.strip() for b in bullets if b and b.strip()]
+    return "\n".join(cleaned) if cleaned else None
+
+
+def split_project(project: str) -> tuple[str, list[str]]:
+    """A project string is "<title line>\\n<bullet>\\n<bullet>..." — the title
+    is whatever comes before the first newline, un-bulleted. A project
+    stored as a single bullet-less line is a title with no bullets."""
+    title, _, rest = (project or "").partition("\n")
+    return strip_bullet(title), split_bullets(rest)
+
+
+def join_project(title: str, bullets: list[str]) -> str:
+    body = join_bullets(bullets)
+    return f"{title}\n{body}" if body else title
+
+
+def profile_full_text(profile: dict) -> str:
+    """Every human-written string in a profile, space-joined — the
+    evidence pool a tailored resume must trace back to."""
+    parts: list[str] = [profile.get("summary") or ""]
+    personal = profile.get("personal_information") or {}
+    parts.extend(str(v) for v in personal.values() if isinstance(v, str))
+    for entry in profile.get("experience") or []:
+        parts.extend(str(entry.get(k) or "") for k in ("title", "company", "description"))
+    for entry in profile.get("education") or []:
+        parts.extend(str(entry.get(k) or "") for k in ("degree", "institution", "description"))
+    parts.extend(profile.get("projects") or [])
+    for values in (profile.get("skills") or {}).values():
+        parts.extend(values or [])
+    for key in ("certifications", "languages", "achievements", "soft_skills"):
+        parts.extend(profile.get(key) or [])
+    return " ".join(p for p in parts if p)
+
+
+def uses_british_spelling(text: str) -> bool:
+    british = len(re.findall(r"\b\w+is(?:e|ed|es|ing|ation|ations)\b", text, re.IGNORECASE))
+    american = len(re.findall(r"\b\w+iz(?:e|ed|es|ing|ation|ations)\b", text, re.IGNORECASE))
+    return british > american

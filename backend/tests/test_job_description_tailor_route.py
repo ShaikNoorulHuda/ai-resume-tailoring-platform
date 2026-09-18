@@ -19,9 +19,8 @@ CSRF = {"X-Requested-With": "career-intel-frontend"}
 
 VALID_TAILOR_JSON = """{
   "summary": "Backend engineer focused on Python APIs.",
-  "experience_order": [0],
-  "experience_descriptions": {"0": "Led API development in Python."},
-  "education_order": [0],
+  "experience": [{"index": 0, "bullets": ["Worked on Python API stuff."]}],
+  "projects": [],
   "projects_order": [],
   "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []}
 }"""
@@ -36,7 +35,7 @@ PROFILE = {
     "personal_information": {"name": "Jane", "email": "jane@example.com", "phone": "555-1234"},
     "summary": "Backend engineer.",
     "education": [{"degree": "BS CS", "institution": "State U", "start_date": "2016", "end_date": "2020"}],
-    "experience": [{"title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present", "description": "Worked on stuff."}],
+    "experience": [{"title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present", "description": "Worked on Python API stuff."}],
     "projects": [], "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
     "certifications": [], "languages": [], "achievements": [],
 }
@@ -48,7 +47,7 @@ class FakeLLMProvider(LLMProvider):
         self.analysis_response = analysis_response
         self.call_count = 0
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         self.call_count += 1
         # jd_analysis system prompt starts differently from tailoring's — route on that
         if "job description analyzer" in system:
@@ -111,7 +110,7 @@ def test_tailor_creates_version_with_scores_and_pdf(app_client):
     versions = db_session.query(ResumeVersion).all()
     assert len(versions) == 1
     assert storage.read(versions[0].pdf_storage_path)  # PDF bytes were actually written
-    assert fake_llm.call_count == 2  # one analyze call + one tailor call
+    assert fake_llm.call_count == 3  # one analyze call + tailor's summary call + one bullet call (1 job, 0 projects)
 
 
 def test_tailor_reuses_cached_analysis_without_reanalyzing(app_client):
@@ -122,7 +121,7 @@ def test_tailor_reuses_cached_analysis_without_reanalyzing(app_client):
 
     resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
     assert resp.status_code == 200
-    assert fake_llm.call_count == 2  # cached analyze (0 more calls) + 1 tailor call
+    assert fake_llm.call_count == 3  # cached analyze (0 more calls) + 2 tailor calls (summary + 1 job)
 
 
 def test_tailor_increments_version_number_on_regenerate(app_client):
@@ -178,13 +177,28 @@ def test_tailor_requires_csrf(app_client):
     assert resp.status_code == 403
 
 
-def test_tailor_returns_502_and_creates_no_version_on_fabrication(app_client):
+def test_tailor_drops_an_invented_skill_and_still_creates_a_version(app_client):
     client, user, other, jd, fake_llm, storage, db_session = app_client
     fake_llm.tailor_response = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
     client.cookies.set("access_token", create_access_token(user.id))
     resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
-    assert resp.status_code == 502
-    assert db_session.query(ResumeVersion).count() == 0
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert "Rust" not in str(body["structured_profile"]["skills"])
+    assert body["tailoring_report"]["skills_dropped_as_invented"] == ["Rust"]
+    assert db_session.query(ResumeVersion).count() == 1
+
+
+def test_tailor_falls_back_to_source_resume_when_llm_returns_garbage(app_client):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    fake_llm.tailor_response = "this is not json"
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert "not valid JSON" in body["tailoring_report"]["llm_error"]
+    assert body["structured_profile"]["experience"][0]["company"] == "Acme"
+    assert db_session.query(ResumeVersion).count() == 1
 
 
 def test_tailor_records_llm_request_events_for_both_analyze_and_tailor(app_client):
@@ -206,22 +220,22 @@ def test_tailor_records_only_one_llm_request_event_when_analysis_already_cached(
 
     resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
     assert resp.status_code == 200
-    assert fake_llm.call_count == 2  # 1 (cached analyze, no LLM call) + 1 (tailor)
+    assert fake_llm.call_count == 3  # 1 (cached analyze, no LLM call) + 2 (tailor: summary + 1 job)
 
     assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 2  # +1 for tailor only
 
 
-def test_tailor_records_a_failed_llm_request_event_on_fabrication_error(app_client):
+def test_tailor_records_a_failed_llm_request_event_when_llm_output_was_unusable(app_client):
     client, user, other, jd, fake_llm, storage, db_session = app_client
-    fake_llm.tailor_response = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
+    fake_llm.tailor_response = "garbage"
     client.cookies.set("access_token", create_access_token(user.id))
     resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
-    assert resp.status_code == 502
+    assert resp.status_code == 200  # deterministic fallback still produced a version
 
     succeeded = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=True).all()
     failed = db_session.query(UsageEvent).filter_by(event_type="llm_request", success=False).all()
     assert len(succeeded) == 1  # the conditional analyze succeeded
-    assert len(failed) == 1  # the tailor call fabricated a skill and TailoringError'd
+    assert len(failed) == 1  # the tailor call never produced JSON
 
 
 def test_tailor_conditional_analysis_survives_a_tracking_commit_failure(app_client, monkeypatch):

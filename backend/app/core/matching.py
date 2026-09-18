@@ -1,5 +1,7 @@
 import re
 
+from app.core.evidence import STOPWORDS, content_tokens
+
 SYNONYMS = {
     "js": "javascript",
     "ts": "typescript",
@@ -29,18 +31,36 @@ def _normalize(s: str) -> str:
 
 
 def _tokens(s: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", s.lower()))
+    """Content tokens only: stopwords such as "and"/"with"/"experience"
+    never count as overlap, so "R and SQL" does not weakly match every JD
+    phrase containing "and"."""
+    return {t for t in re.findall(r"[a-z0-9+#]+", s.lower()) if t not in STOPWORDS}
 
 
-def _status(jd_term: str, resume_terms: set[str]) -> str:
+def _status(jd_term: str, resume_terms: set[str], resume_text_tokens: set[str] | None = None) -> str:
+    """strong: the JD term (or its synonym) is a listed skill, or every
+    content token of a short JD phrase is covered by the listed skills'
+    own tokens ("SQL" is covered by "R and SQL", "Python" by "Python 3").
+    weak: at least half its content tokens are covered by the skills list,
+    or by the rest of the resume's prose (`resume_text_tokens`).
+    missing: otherwise."""
     norm = _normalize(jd_term)
     if norm in resume_terms:
         return "strong"
     jd_tokens = _tokens(norm)
+    if not jd_tokens:
+        return "missing"
+    skill_tokens: set[str] = set()
     for resume_term in resume_terms:
-        if norm in resume_term or resume_term in norm:
-            return "weak"
-        if jd_tokens & _tokens(resume_term):
+        skill_tokens |= _tokens(resume_term)
+    covered = jd_tokens & skill_tokens
+    if len(jd_tokens) <= 4 and covered == jd_tokens:
+        return "strong"
+    if len(covered) / len(jd_tokens) >= 0.5:
+        return "weak"
+    if resume_text_tokens:
+        stemmed = content_tokens(norm)
+        if stemmed and len(stemmed & resume_text_tokens) / len(stemmed) >= 0.5:
             return "weak"
     return "missing"
 
@@ -50,6 +70,7 @@ def _score_terms(
     resume_terms: set[str],
     weight_map: dict[str, float] | None,
     category: str,
+    resume_text_tokens: set[str] | None = None,
 ) -> tuple[float, list[dict]]:
     if not jd_terms:
         return 100.0, []
@@ -60,7 +81,7 @@ def _score_terms(
     for term in jd_terms:
         weight = (weight_map or {}).get(term, 1.0)
         total_weight += weight
-        status = _status(term, resume_terms)
+        status = _status(term, resume_terms, resume_text_tokens)
         if status == "strong":
             matched_weight += weight
         elif status == "weak":
@@ -175,10 +196,10 @@ def _score_education(jd_reqs: list[str], resume_education: list[dict]) -> tuple[
 def _score_prose_overlap(jd_phrases: list[str], text: str) -> float:
     if not jd_phrases:
         return 100.0
-    text_tokens = _tokens(text)
+    text_tokens = content_tokens(text)
     hits = 0
     for phrase in jd_phrases:
-        phrase_tokens = _tokens(phrase)
+        phrase_tokens = content_tokens(phrase)
         if not phrase_tokens:
             continue
         overlap_fraction = len(phrase_tokens & text_tokens) / len(phrase_tokens)
@@ -213,6 +234,7 @@ def _full_resume_text(profile: dict) -> str:
         parts.append(entry.get("description") or "")
     for entry in profile.get("education") or []:
         parts.append(entry.get("degree") or "")
+        parts.append(entry.get("description") or "")
     for category_list in (profile.get("skills") or {}).values():
         parts.extend(category_list)
     parts.extend(profile.get("projects") or [])
@@ -224,16 +246,19 @@ def _full_resume_text(profile: dict) -> str:
 
 def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
     resume_terms = _flatten_skills(resume_profile)
+    resume_text_tokens = content_tokens(_full_resume_text(resume_profile))
 
     skills_weight_map: dict[str, float] = {s: 2.0 for s in jd_analysis.get("required_skills", [])}
     for s in jd_analysis.get("preferred_skills", []):
         skills_weight_map.setdefault(s, 1.0)
     skills_score, skills_reqs = _score_terms(
-        list(skills_weight_map.keys()), resume_terms, skills_weight_map, category="skills"
+        list(skills_weight_map.keys()), resume_terms, skills_weight_map, category="skills",
+        resume_text_tokens=resume_text_tokens,
     )
 
     tech_score, tech_reqs = _score_terms(
-        jd_analysis.get("technologies", []), resume_terms, None, category="technology"
+        jd_analysis.get("technologies", []), resume_terms, None, category="technology",
+        resume_text_tokens=resume_text_tokens,
     )
 
     exp_score, exp_reqs = _score_experience(

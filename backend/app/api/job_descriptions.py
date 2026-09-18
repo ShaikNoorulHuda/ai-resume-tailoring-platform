@@ -287,7 +287,9 @@ async def _tailor_for_job_description(
 
     tailor_start = time.monotonic()
     try:
-        tailored_profile = await generate_tailored_profile(llm, resume.structured_profile or {}, jd.analysis)
+        tailored_profile, tailoring_report = await generate_tailored_profile(
+            llm, resume.structured_profile or {}, jd.analysis
+        )
     except TailoringError as exc:
         try:
             record_event(
@@ -300,20 +302,24 @@ async def _tailor_for_job_description(
             logger.warning("usage_tracking.record_event failed for a failed resume tailoring", exc_info=True)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
+    llm_error = tailoring_report.get("llm_error")
     try:
         record_event(
             db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
-            success=True, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": None},
+            success=llm_error is None,
+            meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": (llm_error or None) and llm_error[:500]},
         )
         db.commit()
     except Exception:
         db.rollback()
-        logger.warning("usage_tracking.record_event failed for a successful resume tailoring", exc_info=True)
+        logger.warning("usage_tracking.record_event failed for a resume tailoring", exc_info=True)
 
     ats_score = compute_ats_score(tailored_profile)
     match_result = compute_match(tailored_profile, jd.analysis)
 
-    pdf_bytes = TEMPLATES["original_style"].render(tailored_profile)
+    pdf_bytes = TEMPLATES["original_style"].render(
+        tailored_profile, highlight_terms=tailoring_report.get("evidenced_terms") or []
+    )
     pdf_storage_path = storage.save(pdf_bytes, "pdf")
 
     # Not transactionally atomic against concurrent tailor requests for the
@@ -337,6 +343,7 @@ async def _tailor_for_job_description(
         structured_profile=tailored_profile,
         ats_score=ats_score,
         match_result=match_result,
+        tailoring_report=tailoring_report,
         pdf_storage_path=pdf_storage_path,
     )
     db.add(version)

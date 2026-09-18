@@ -57,27 +57,23 @@ class FakeLLMProvider(LLMProvider):
     tell jd_analysis.py's caller apart from tailoring.py's) to return a
     shape each caller's own parser expects."""
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         if "resume tailoring assistant" in system.lower():
             return self._tailor_response(user)
         return _JD_ANALYSIS_RESPONSE
 
     @staticmethod
     def _tailor_response(user_prompt: str) -> str:
-        # An identity-mapped "tailor": every field echoes back exactly what
-        # tailoring.py's _build_user_prompt sent, so validate_no_fabrication
-        # trivially passes (nothing new is invented) -- this fake proves
-        # the tailor endpoint's plumbing end-to-end without needing a real
-        # LLM to write genuinely-tailored (but still fabrication-free) text.
+        # An identity-mapped "tailor": every bullet echoes back exactly what
+        # tailoring.py's _build_user_prompt sent, so the evidence guard and
+        # validate_no_fabrication trivially pass (nothing new is invented)
+        # -- this fake proves the tailor endpoint's plumbing end-to-end
+        # without needing a real LLM to write genuinely-tailored text.
         original = json.loads(user_prompt)
-        experience = original.get("experience") or []
-        projects = original.get("projects") or []
+        project_ids = [e["id"] for e in original.get("entries") or [] if e.get("type") == "project"]
         return json.dumps({
             "summary": original.get("summary"),
-            "experience_order": [e["index"] for e in experience],
-            "experience_descriptions": {},
-            "education_order": list(range(original.get("education_count") or 0)),
-            "projects_order": [p["index"] for p in projects],
-            "projects_descriptions": {},
+            "bullets": [{"id": b["id"], "text": b["text"]} for b in original.get("bullets") or []],
+            "projects_order": [int(pid[1:]) for pid in project_ids],
             "skills": original.get("skills") or {},
         })

@@ -13,8 +13,13 @@ from app.database import get_db
 
 class LLMProvider(ABC):
     @abstractmethod
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
-        """Returns the model's text response for a single-turn completion."""
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
+        """Returns the model's text response for a single-turn completion.
+
+        `json_mode=True` tells providers with a native structured-output
+        switch (Ollama's `format: "json"`) to constrain the response to a
+        single JSON value; providers without one ignore it and rely on the
+        prompt's own "return only JSON" instruction."""
         raise NotImplementedError
 
 
@@ -43,7 +48,7 @@ class AnthropicProvider(LLMProvider):
         # completing or raising.
         self._retry_count = max(0, retry_count)
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         effective_max_tokens = (
             min(max_tokens, self._max_tokens_cap) if self._max_tokens_cap is not None else max_tokens
         )
@@ -104,7 +109,7 @@ class OllamaProvider(LLMProvider):
         self._max_tokens_cap = max_tokens_cap
         self._retry_count = max(0, retry_count)
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         effective_max_tokens = (
             min(max_tokens, self._max_tokens_cap) if self._max_tokens_cap is not None else max_tokens
         )
@@ -120,6 +125,12 @@ class OllamaProvider(LLMProvider):
             "stream": False,
             "options": options,
         }
+        if json_mode:
+            # Ollama's grammar-constrained JSON output: the model literally
+            # cannot emit prose, code fences or <think> blocks around the
+            # object, which is where small local models most often break
+            # the "return only JSON" instruction.
+            payload["format"] = "json"
 
         # Same "no backoff, no exception narrowing" retry policy as
         # AnthropicProvider.complete() -- see that method's comment.

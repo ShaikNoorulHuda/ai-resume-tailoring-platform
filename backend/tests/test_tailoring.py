@@ -1,254 +1,439 @@
-from app.core.tailoring import _merge, validate_no_fabrication
+import json
+
+import pytest
+
+from app.core.evidence import EvidenceContext, check_grounded, content_tokens
+from app.core.llm_provider import LLMProvider
+from app.core.resume_text import profile_full_text, split_bullets
+from app.core.tailoring import (
+    TailoringError,
+    _merge,
+    _parse_json_object,
+    generate_tailored_profile,
+    validate_no_fabrication,
+)
 
 SOURCE_PROFILE = {
     "personal_information": {"name": "Jane Doe", "email": "jane@example.com", "phone": "555-1234"},
-    "summary": "Backend engineer.",
+    "summary": "Backend engineer building Python APIs and data pipelines for analytics teams.",
     "education": [
         {"degree": "BS Computer Science", "institution": "State University", "start_date": "2016", "end_date": "2020"},
     ],
     "experience": [
-        {"title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present", "description": "Worked on stuff."},
-        {"title": "Junior Engineer", "company": "Beta Corp", "start_date": "2018", "end_date": "2020", "description": "Helped with things."},
+        {
+            "title": "Engineer", "company": "Acme", "start_date": "2020", "end_date": "Present",
+            "description": "Built REST APIs in Python for the billing platform.\nMaintained PostgreSQL schemas and nightly ETL jobs.",
+        },
+        {
+            "title": "Junior Engineer", "company": "Beta Corp", "start_date": "2018", "end_date": "2020",
+            "description": "Wrote unit tests for the checkout service in Go.",
+        },
     ],
-    "projects": ["Built a CLI tool.", "Wrote a blog scraper."],
-    "skills": {"programming": ["Python", "Go"], "cloud": ["AWS"], "data": [], "ai_ml": [], "databases": [], "tools": []},
+    "projects": ["CLI tool | 2019\nBuilt a command line tool in Go for log parsing.", "Blog scraper | 2018\nWrote a Python scraper for blog archives."],
+    "skills": {"programming": ["Python", "Go"], "cloud": ["AWS"], "data": ["ETL"], "ai_ml": [], "databases": ["PostgreSQL"], "tools": []},
     "certifications": ["AWS Certified Developer"],
     "languages": ["English"],
     "achievements": ["Employee of the month"],
 }
 
-
-def test_merge_reorders_and_omits_experience_by_index():
-    llm_output = {
-        "summary": "Backend engineer focused on APIs.",
-        "experience_order": [0],
-        "experience_descriptions": {"0": "Led API development."},
-        "education_order": [0],
-        "projects_order": [],
-        "skills": SOURCE_PROFILE["skills"],
-    }
-    merged = _merge(SOURCE_PROFILE, llm_output)
-    assert len(merged["experience"]) == 1
-    assert merged["experience"][0]["title"] == "Engineer"
-    assert merged["experience"][0]["company"] == "Acme"
-    assert merged["experience"][0]["description"] == "Led API development."
-    assert merged["projects"] == []
+JD = {
+    "required_skills": ["Python", "REST APIs", "Kubernetes"],
+    "preferred_skills": [],
+    "responsibilities": ["Design and build REST APIs"],
+    "qualifications": [],
+    "experience_requirements": [],
+    "education_requirements": [],
+    "technologies": ["Python", "Kubernetes", "Terraform"],
+    "certifications": [],
+    "keywords": ["backend engineering"],
+    "soft_skills": [],
+}
 
 
-def test_merge_reorders_experience_entries():
-    llm_output = {
-        "summary": SOURCE_PROFILE["summary"],
-        "experience_order": [1, 0],
-        "experience_descriptions": {},
-        "education_order": [0],
-        "projects_order": [],
-        "skills": SOURCE_PROFILE["skills"],
-    }
-    merged = _merge(SOURCE_PROFILE, llm_output)
-    assert [e["company"] for e in merged["experience"]] == ["Beta Corp", "Acme"]
-    # descriptions unchanged when not overridden
-    assert merged["experience"][0]["description"] == "Helped with things."
-
-
-def test_merge_rewrites_project_text_by_index():
-    llm_output = {
-        "summary": SOURCE_PROFILE["summary"],
-        "experience_order": [],
-        "experience_descriptions": {},
-        "education_order": [],
+def _llm(**overrides) -> dict:
+    base = {
+        "summary": "Backend engineer who builds Python REST APIs and ETL data pipelines for analytics teams.",
+        "experience": [
+            {"index": 0, "bullets": [
+                "Developed REST APIs in Python powering the billing platform.",
+                "Maintained PostgreSQL schemas and nightly ETL jobs for analytics.",
+            ]},
+            {"index": 1, "bullets": ["Wrote unit tests in Go for the checkout service."]},
+        ],
+        "projects": [
+            {"index": 0, "bullets": ["Built a Go command line tool for log parsing."]},
+            {"index": 1, "bullets": ["Wrote a Python scraper for blog archives."]},
+        ],
         "projects_order": [1, 0],
-        "projects_descriptions": {"1": "Automated data collection with a scraper."},
-        "skills": SOURCE_PROFILE["skills"],
+        "skills": {"programming": ["Python", "Go"], "cloud": ["AWS"], "data": ["ETL"], "ai_ml": [], "databases": ["PostgreSQL"], "tools": []},
     }
-    merged = _merge(SOURCE_PROFILE, llm_output)
-    assert merged["projects"] == ["Automated data collection with a scraper.", "Built a CLI tool."]
+    base.update(overrides)
+    return base
 
 
-def test_merge_locked_fields_always_copied_verbatim_regardless_of_llm_output():
-    llm_output = {
-        "summary": "New summary",
-        "experience_order": [],
-        "experience_descriptions": {},
-        "education_order": [],
-        "projects_order": [],
-        "skills": SOURCE_PROFILE["skills"],
-        # even if a rogue LLM response includes these keys, _merge never reads them
-        "personal_information": {"name": "Someone Else"},
-        "certifications": ["Fake Cert"],
-    }
-    merged = _merge(SOURCE_PROFILE, llm_output)
+# ---------------------------------------------------------------- _merge
+
+
+def test_merge_uses_grounded_rewrites_and_keeps_locked_fields():
+    merged, report = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
+    assert merged["experience"][0]["company"] == "Acme"
+    assert merged["experience"][0]["start_date"] == "2020"
+    assert split_bullets(merged["experience"][0]["description"])[0] == "Developed REST APIs in Python powering the billing platform."
+    assert merged["summary"].startswith("Backend engineer who builds Python REST APIs")
+    assert report["summary"] == "rewritten"
+    assert report["bullets_rewritten"] == 5
+    assert report["bullets_kept_source"] == 0
+    assert report["rejections"] == []
+
+
+def test_merge_never_drops_experience_or_education_even_if_llm_omits_them():
+    merged, _ = _merge(SOURCE_PROFILE, _llm(experience=[]), jd_analysis=JD)
+    assert [e["company"] for e in merged["experience"]] == ["Acme", "Beta Corp"]
+    assert merged["education"] == SOURCE_PROFILE["education"]
+    # bullets fall back to source verbatim
+    assert split_bullets(merged["experience"][0]["description"]) == split_bullets(SOURCE_PROFILE["experience"][0]["description"])
+
+
+def test_merge_keeps_experience_in_source_order_regardless_of_llm():
+    llm = _llm()
+    llm["experience"].reverse()
+    merged, _ = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert [e["company"] for e in merged["experience"]] == ["Acme", "Beta Corp"]
+
+
+def test_merge_rejects_bullet_wired_to_the_wrong_employer():
+    # The Acme bullets show up under Beta Corp: content shares nothing with
+    # Beta Corp's own entry, so the rewrite is refused and source stays.
+    llm = _llm(experience=[
+        {"index": 1, "bullets": ["Developed REST APIs in Python powering the billing platform."]},
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert split_bullets(merged["experience"][1]["description"]) == ["Wrote unit tests for the checkout service in Go."]
+    assert any(r["where"].startswith("experience[1]") for r in report["rejections"])
+
+
+def test_merge_rejects_bullet_that_claims_unevidenced_jd_technology():
+    llm = _llm(experience=[
+        {"index": 0, "bullets": [
+            "Built REST APIs in Python and deployed them on Kubernetes with Terraform.",
+            "Maintained PostgreSQL schemas and nightly ETL jobs.",
+        ]},
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    bullets = split_bullets(merged["experience"][0]["description"])
+    assert bullets[0] == "Built REST APIs in Python for the billing platform."  # source kept
+    assert bullets[1] == "Maintained PostgreSQL schemas and nightly ETL jobs."
+    reasons = " ".join(" ".join(r["reasons"]) for r in report["rejections"])
+    assert "kubernete" in reasons and "terraform" in reasons  # stemmed tokens
+
+
+def test_merge_rejects_technology_borrowed_from_another_part_of_the_resume():
+    # PostgreSQL is a real skill and was used at Acme, but the Beta Corp
+    # entry never mentions it -- claiming PostgreSQL work at Beta Corp is a
+    # new fact, not a rewrite.
+    llm = _llm(experience=[
+        {"index": 1, "bullets": ["Wrote unit tests in Go for the checkout service against PostgreSQL."]},
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert split_bullets(merged["experience"][1]["description"]) == ["Wrote unit tests for the checkout service in Go."]
+    assert any("this entry itself never mentions" in " ".join(r["reasons"]) for r in report["rejections"])
+
+
+def test_check_grounded_allows_technology_named_in_the_entry_heading_or_sibling_bullet():
+    ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), JD)
+    entry = "CLI tool | 2019 Built a command line tool in Go for log parsing."
+    assert check_grounded(ctx, "Developed a Go command line tool for log parsing.", source_entry_text=entry).ok
+
+
+def test_merge_rejects_invented_numbers():
+    llm = _llm(experience=[
+        {"index": 0, "bullets": [
+            "Built REST APIs in Python for the billing platform, cutting latency by 40%.",
+            "Maintained PostgreSQL schemas and nightly ETL jobs.",
+        ]},
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert "40" not in merged["experience"][0]["description"]
+    assert any("numbers" in " ".join(r["reasons"]) for r in report["rejections"])
+
+
+def test_merge_rejects_summary_copied_from_the_jd():
+    llm = _llm(summary="Kubernetes and Terraform expert specialising in backend engineering at scale.")
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert merged["summary"] == SOURCE_PROFILE["summary"]
+    assert report["summary"] == "kept_source"
+
+
+def test_merge_rejects_filler_wording():
+    llm = _llm(summary="Passionate, results-driven backend engineer building Python APIs and data pipelines.")
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert merged["summary"] == SOURCE_PROFILE["summary"]
+    assert any("filler" in " ".join(r["reasons"]) for r in report["rejections"])
+
+
+def test_merge_aligns_bullets_by_content_when_llm_reorders_or_drops_one():
+    llm = _llm(experience=[
+        {"index": 0, "bullets": ["Maintained PostgreSQL schemas and nightly ETL jobs for analytics."]},  # only the 2nd bullet, alone
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    bullets = split_bullets(merged["experience"][0]["description"])
+    assert bullets == [
+        "Built REST APIs in Python for the billing platform.",
+        "Maintained PostgreSQL schemas and nightly ETL jobs for analytics.",
+    ]
+    assert report["bullets_rewritten"] == 3  # this one + the two untouched project bullets
+    assert any(r["where"] == "experience[0].bullet[0]" and r["text"] is None for r in report["rejections"])
+
+
+def test_merge_projects_keep_titles_and_follow_llm_order():
+    merged, _ = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
+    assert merged["projects"][0].startswith("Blog scraper | 2018\n")
+    assert merged["projects"][1].startswith("CLI tool | 2019\n")
+    assert "Built a Go command line tool for log parsing." in merged["projects"][1]
+
+
+def test_merge_projects_order_falls_back_to_source_when_not_a_permutation():
+    merged, _ = _merge(SOURCE_PROFILE, _llm(projects_order=[0, 0, 7]), jd_analysis=JD)
+    assert merged["projects"][0].startswith("CLI tool")
+
+
+def test_merge_skills_drop_invented_and_restore_forgotten():
+    llm = _llm(skills={"programming": ["Python", "Rust"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": ["AWS"]})
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    flat = {s for values in merged["skills"].values() for s in values}
+    assert flat == {"Python", "Go", "AWS", "ETL", "PostgreSQL"}
+    assert merged["skills"]["tools"] == ["AWS"]  # recategorised as the LLM asked
+    assert report["skills_dropped_as_invented"] == ["Rust"]
+    assert set(report["skills_restored"]) == {"Go", "ETL", "PostgreSQL"}
+
+
+def test_merge_with_empty_llm_output_is_the_source_resume():
+    merged, report = _merge(SOURCE_PROFILE, {}, jd_analysis=JD)
+    assert merged["summary"] == SOURCE_PROFILE["summary"]
+    assert [e["company"] for e in merged["experience"]] == ["Acme", "Beta Corp"]
+    assert merged["education"] == SOURCE_PROFILE["education"]
+    assert len(merged["projects"]) == 2
+    assert {s for v in merged["skills"].values() for s in v} == {"Python", "Go", "AWS", "ETL", "PostgreSQL"}
+    assert report["bullets_kept_source"] == report["bullets_total"]
+
+
+def test_merge_locked_fields_ignore_rogue_llm_keys():
+    llm = _llm()
+    llm["personal_information"] = {"name": "Someone Else"}
+    llm["certifications"] = ["Fake Cert"]
+    llm["education"] = [{"degree": "PhD"}]
+    merged, _ = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
     assert merged["personal_information"] == SOURCE_PROFILE["personal_information"]
     assert merged["certifications"] == SOURCE_PROFILE["certifications"]
-    assert merged["languages"] == SOURCE_PROFILE["languages"]
-    assert merged["achievements"] == SOURCE_PROFILE["achievements"]
+    assert merged["education"] == SOURCE_PROFILE["education"]
 
 
-def test_merge_missing_llm_fields_default_to_empty_or_source():
-    merged = _merge(SOURCE_PROFILE, {})
-    assert merged["summary"] == SOURCE_PROFILE["summary"]
-    assert merged["experience"] == []
-    assert merged["education"] == []
-    assert merged["projects"] == []
-    assert merged["skills"] == SOURCE_PROFILE["skills"]
+@pytest.mark.asyncio
+async def test_generate_keeps_good_units_when_one_call_fails():
+    good = _llm()
+    rewritten = {  # source text -> rewritten text, as the per-entry calls would answer
+        "Built REST APIs in Python for the billing platform.": good["experience"][0]["bullets"][0],
+        "Maintained PostgreSQL schemas and nightly ETL jobs.": good["experience"][0]["bullets"][1],
+        "Wrote unit tests for the checkout service in Go.": good["experience"][1]["bullets"][0],
+    }
+
+    class Flaky(LLMProvider):
+        async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
+            payload = json.loads(user)
+            if "entry" in payload:
+                if payload["entry"]["id"] == "e1":
+                    raise RuntimeError("boom")
+                return json.dumps({"bullets": [{"id": b["id"], "text": rewritten.get(b["text"], b["text"])} for b in payload["bullets"]]})
+            return json.dumps({"summary": good["summary"], "skills": good["skills"], "projects_order": good["projects_order"]})
+
+    profile, report = await generate_tailored_profile(Flaky(), SOURCE_PROFILE, JD)
+    assert "llm_error" not in report
+    assert any("e1" in w for w in report["llm_warnings"])
+    assert split_bullets(profile["experience"][0]["description"])[0] == "Developed REST APIs in Python powering the billing platform."
+    assert split_bullets(profile["experience"][1]["description"]) == ["Wrote unit tests for the checkout service in Go."]
+
+
+def test_merge_reads_flat_id_keyed_bullets_the_prompt_asks_for():
+    llm = {
+        "summary": SOURCE_PROFILE["summary"],
+        "bullets": [
+            {"id": "e0.1", "text": "Maintained PostgreSQL schemas and nightly ETL jobs for analytics."},
+            {"id": "e0.0", "text": "Developed REST APIs in Python powering the billing platform."},
+            {"id": "p1.0", "text": "Wrote a Python scraper covering blog archives."},
+            {"id": "zz", "text": "ignored"},
+        ],
+        "projects_order": [0, 1],
+        "skills": SOURCE_PROFILE["skills"],
+    }
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert split_bullets(merged["experience"][0]["description"]) == [
+        "Developed REST APIs in Python powering the billing platform.",
+        "Maintained PostgreSQL schemas and nightly ETL jobs for analytics.",
+    ]
+    assert "Wrote a Python scraper covering blog archives." in merged["projects"][1]
+    assert report["bullets_rewritten"] == 3
+
+
+def test_single_call_prompt_sends_flat_id_keyed_bullets():
+    from app.core.tailoring import _build_user_prompt
+
+    ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), JD)
+    sent = json.loads(_build_user_prompt(SOURCE_PROFILE, JD, ctx))
+    assert [b["id"] for b in sent["bullets"]] == ["e0.0", "e0.1", "e1.0", "p0.0", "p1.0"]
+    assert sent["entries"][0] == {"id": "e0", "type": "experience", "heading": "Engineer – Acme"}
+
+
+# ---------------------------------------------------- validate_no_fabrication
 
 
 def test_validate_no_fabrication_passes_clean_merge():
-    llm_output = {
-        "summary": "Backend engineer focused on APIs.",
-        "experience_order": [0],
-        "experience_descriptions": {"0": "Led API development."},
-        "education_order": [0],
-        "projects_order": [0],
-        "skills": {"programming": ["Python"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": []},
-    }
-    merged = _merge(SOURCE_PROFILE, llm_output)
+    merged, _ = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
     assert validate_no_fabrication(merged, SOURCE_PROFILE) == []
 
 
-def test_validate_no_fabrication_catches_invented_company():
-    tailored = _merge(SOURCE_PROFILE, {"experience_order": [0], "education_order": [], "projects_order": [], "skills": {}})
-    tailored["experience"][0]["company"] = "MegaCorp International"
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("experience entry not found in source" in v for v in violations)
+@pytest.mark.parametrize(
+    "mutate, expected",
+    [
+        (lambda t: t["experience"][0].__setitem__("company", "MegaCorp"), "experience entry not found in source"),
+        (lambda t: t["experience"][0].__setitem__("start_date", "1999"), "experience entry not found in source"),
+        (lambda t: t["education"][0].__setitem__("institution", "Fictional University"), "education entry not found in source"),
+        (lambda t: t["skills"]["programming"].append("Rust"), "skills not present in source"),
+        (lambda t: t["projects"].append("A third project."), "more project entries than source"),
+        (lambda t: t["experience"].append(dict(t["experience"][0])), "more experience entries than source"),
+        (lambda t: t["personal_information"].__setitem__("email", "hacked@example.com"), "personal_information was changed"),
+    ],
+)
+def test_validate_no_fabrication_catches_tampering(mutate, expected):
+    merged, _ = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
+    merged["personal_information"] = dict(merged["personal_information"])
+    mutate(merged)
+    assert any(expected in v for v in validate_no_fabrication(merged, SOURCE_PROFILE))
 
 
-def test_validate_no_fabrication_catches_changed_date():
-    tailored = _merge(SOURCE_PROFILE, {"experience_order": [0], "education_order": [], "projects_order": [], "skills": {}})
-    tailored["experience"][0]["start_date"] = "1999"
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("experience entry not found in source" in v for v in violations)
+# ---------------------------------------------------------- JSON parsing
 
 
-def test_validate_no_fabrication_catches_changed_education_institution():
-    tailored = _merge(SOURCE_PROFILE, {"experience_order": [], "education_order": [0], "projects_order": [], "skills": {}})
-    tailored["education"][0]["institution"] = "Fictional University"
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("education entry not found in source" in v for v in violations)
+def test_parse_json_object_strips_fences_and_think_blocks():
+    assert _parse_json_object("```json\n{\"a\": 1}\n```") == {"a": 1}
+    assert _parse_json_object("<think>hmm</think>\nSure! {\"a\": 2} done") == {"a": 2}
 
 
-def test_validate_no_fabrication_catches_invented_skill():
-    tailored = _merge(SOURCE_PROFILE, {
-        "experience_order": [], "education_order": [], "projects_order": [],
-        "skills": {"programming": ["Python", "Rust"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": []},
-    })
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("skills not present in source" in v and "Rust" in v for v in violations)
+def test_parse_json_object_rejects_garbage_and_non_objects():
+    with pytest.raises(TailoringError, match="not valid JSON"):
+        _parse_json_object("not json at all")
+    with pytest.raises(TailoringError, match="not a JSON object"):
+        _parse_json_object("[1, 2]")
 
 
-def test_validate_no_fabrication_allows_skill_recategorization():
-    # "AWS" moves from cloud to tools — still a source string, just a different category
-    tailored = _merge(SOURCE_PROFILE, {
-        "experience_order": [], "education_order": [], "projects_order": [],
-        "skills": {"programming": ["Python", "Go"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": ["AWS"]},
-    })
-    assert validate_no_fabrication(tailored, SOURCE_PROFILE) == []
-
-
-def test_validate_no_fabrication_catches_more_projects_than_source():
-    tailored = _merge(SOURCE_PROFILE, {"experience_order": [], "education_order": [], "projects_order": [0, 1], "skills": {}})
-    tailored["projects"].append("A third project that was never in the source.")
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("more project entries than source" in v for v in violations)
-
-
-def test_validate_no_fabrication_catches_duplicate_experience_indices():
-    # experience_order repeats index 0 three times — each entry individually
-    # traces back to a real source entry, but the count guard must still catch
-    # the amplification (more experience entries than source ever had).
-    tailored = _merge(
-        SOURCE_PROFILE,
-        {"experience_order": [0, 0, 0], "education_order": [], "projects_order": [], "skills": {}},
-    )
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("more experience entries than source" in v for v in violations)
-
-
-def test_validate_no_fabrication_catches_duplicate_education_indices():
-    # education_order repeats index 0 twice — source only has one education entry.
-    tailored = _merge(
-        SOURCE_PROFILE,
-        {"experience_order": [], "education_order": [0, 0], "projects_order": [], "skills": {}},
-    )
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("more education entries than source" in v for v in violations)
-
-
-def test_validate_no_fabrication_catches_changed_personal_information():
-    tailored = _merge(SOURCE_PROFILE, {"experience_order": [], "education_order": [], "projects_order": [], "skills": {}})
-    tailored["personal_information"] = {**tailored["personal_information"], "email": "hacked@example.com"}
-    violations = validate_no_fabrication(tailored, SOURCE_PROFILE)
-    assert any("personal_information was changed" in v for v in violations)
-
-
-import pytest
-
-from app.core.llm_provider import LLMProvider
-from app.core.tailoring import TailoringError, generate_tailored_profile
-
-VALID_TAILOR_JSON = """{
-  "summary": "Backend engineer focused on APIs.",
-  "experience_order": [0],
-  "experience_descriptions": {"0": "Led API development."},
-  "education_order": [0],
-  "projects_order": [0],
-  "skills": {"programming": ["Python"], "cloud": [], "data": [], "ai_ml": [], "databases": [], "tools": []}
-}"""
+# ------------------------------------------------ generate_tailored_profile
 
 
 class FakeLLMProvider(LLMProvider):
-    def __init__(self, response: str = VALID_TAILOR_JSON):
-        self.response = response
+    def __init__(self, responses: list[str]):
+        self.responses = list(responses)
         self.call_count = 0
+        self.prompts: list[str] = []
 
-    async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
         self.call_count += 1
-        return self.response
+        self.prompts.append(user)
+        return self.responses[min(self.call_count - 1, len(self.responses) - 1)]
 
 
 @pytest.mark.asyncio
-async def test_generate_tailored_profile_returns_clean_merged_profile():
-    llm = FakeLLMProvider()
-    result = await generate_tailored_profile(llm, SOURCE_PROFILE, {"required_skills": ["Python"]})
-    assert result["summary"] == "Backend engineer focused on APIs."
-    assert result["experience"][0]["description"] == "Led API development."
-    assert result["experience"][0]["company"] == "Acme"  # locked field preserved
-    assert llm.call_count == 1
+async def test_generate_returns_profile_and_report_in_one_call_when_clean():
+    llm = FakeLLMProvider([json.dumps(_llm())])
+    profile, report = await generate_tailored_profile(llm, SOURCE_PROFILE, JD)
+    assert profile["experience"][0]["company"] == "Acme"
+    assert report["attempts"] == 1
+    assert llm.call_count == 5  # summary + 2 jobs + 2 projects
+    assert report["llm_calls"] == 5
+    assert report["bullets_rewritten"] == 5
+    assert "llm_error" not in report
 
 
 @pytest.mark.asyncio
-async def test_generate_tailored_profile_strips_markdown_fences():
-    llm = FakeLLMProvider(response=f"```json\n{VALID_TAILOR_JSON}\n```")
-    result = await generate_tailored_profile(llm, SOURCE_PROFILE, {})
-    assert result["summary"] == "Backend engineer focused on APIs."
+async def test_generate_prompt_tells_model_which_terms_it_may_and_may_not_use():
+    llm = FakeLLMProvider([json.dumps(_llm())])
+    await generate_tailored_profile(llm, SOURCE_PROFILE, JD)
+    prompts = [json.loads(p) for p in llm.prompts]
+    assert all("Python" in p["terms_you_may_use"] for p in prompts)
+    assert all("Kubernetes" in p["terms_you_must_not_claim"] for p in prompts)
+    e0 = next(p for p in prompts if p.get("entry", {}).get("id") == "e0")
+    assert [b["text"] for b in e0["bullets"]] == split_bullets(SOURCE_PROFILE["experience"][0]["description"])
+    assert [b["id"] for b in e0["bullets"]] == ["e0.0", "e0.1"]
+    summary_prompt = next(p for p in prompts if "skills" in p)
+    assert summary_prompt["summary"] == SOURCE_PROFILE["summary"]
+    assert [e["id"] for e in summary_prompt["entries"]] == ["e0", "e1", "p0", "p1"]
 
 
 @pytest.mark.asyncio
-async def test_generate_tailored_profile_raises_on_invalid_json():
-    llm = FakeLLMProvider(response="not valid json")
-    with pytest.raises(TailoringError, match="not valid JSON"):
-        await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+async def test_generate_retries_with_feedback_when_most_rewrites_are_rejected():
+    bad = _llm(
+        summary="Kubernetes guru.",
+        experience=[
+            {"index": 0, "bullets": ["Ran Kubernetes clusters.", "Wrote Terraform modules."]},
+            {"index": 1, "bullets": ["Scaled Kubernetes to 500 nodes."]},
+        ],
+    )
+    # first pass (5 calls) all bad, every retry call good
+    llm = FakeLLMProvider([json.dumps(bad)] * 5 + [json.dumps(_llm())])
+    profile, report = await generate_tailored_profile(llm, SOURCE_PROFILE, JD)
+    assert llm.call_count > 5
+    assert any("previous_attempt_problems" in json.loads(p) for p in llm.prompts[5:])
+    assert report["attempts"] == 2
+    assert report["bullets_rewritten"] == 5
+    assert report["summary"] == "rewritten"
 
 
 @pytest.mark.asyncio
-async def test_generate_tailored_profile_wraps_llm_call_failure_as_tailoring_error():
+async def test_generate_falls_back_to_deterministic_resume_when_llm_never_returns_json():
+    llm = FakeLLMProvider(["not json"])
+    profile, report = await generate_tailored_profile(llm, SOURCE_PROFILE, JD)
+    assert llm.call_count == 5
+    assert "not valid JSON" in report["llm_error"]
+    assert profile["summary"] == SOURCE_PROFILE["summary"]
+    assert [e["company"] for e in profile["experience"]] == ["Acme", "Beta Corp"]
+    assert validate_no_fabrication(profile, SOURCE_PROFILE) == []
+
+
+@pytest.mark.asyncio
+async def test_generate_falls_back_when_llm_call_itself_fails():
     class BrokenLLMProvider(LLMProvider):
-        async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+        async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
             raise RuntimeError("connection refused")
 
-    with pytest.raises(TailoringError):
-        await generate_tailored_profile(BrokenLLMProvider(), SOURCE_PROFILE, {})
+    profile, report = await generate_tailored_profile(BrokenLLMProvider(), SOURCE_PROFILE, JD)
+    assert "connection refused" in report["llm_error"]
+    assert validate_no_fabrication(profile, SOURCE_PROFILE) == []
 
 
 @pytest.mark.asyncio
-async def test_generate_tailored_profile_raises_on_non_object_json():
-    llm = FakeLLMProvider(response="[1, 2, 3]")
-    with pytest.raises(TailoringError, match="not a JSON object"):
-        await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+async def test_generate_works_with_a_provider_that_lacks_json_mode_kwarg():
+    class OldStyle(LLMProvider):
+        async def complete(self, *, system: str, user: str, max_tokens: int = 1024) -> str:
+            return json.dumps(_llm())
+
+    profile, report = await generate_tailored_profile(OldStyle(), SOURCE_PROFILE, JD)
+    assert report["bullets_rewritten"] == 5
 
 
-@pytest.mark.asyncio
-async def test_generate_tailored_profile_raises_on_fabricated_skill():
-    fabricated_json = VALID_TAILOR_JSON.replace('"Python"', '"Python", "Rust"')
-    llm = FakeLLMProvider(response=fabricated_json)
-    with pytest.raises(TailoringError, match="fabrication check"):
-        await generate_tailored_profile(llm, SOURCE_PROFILE, {})
+# ------------------------------------------------------------- evidence
+
+
+def test_evidence_context_splits_jd_terms_into_evidenced_and_unevidenced():
+    ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), JD)
+    assert "Python" in ctx.evidenced_terms
+    assert "REST APIs" in ctx.evidenced_terms
+    assert "Kubernetes" in ctx.unevidenced_terms
+    assert "kubernete" in ctx.forbidden_tokens or "kubernetes" in ctx.forbidden_tokens
+
+
+def test_check_grounded_accepts_british_american_and_hyphen_variants():
+    ctx = EvidenceContext.build("Optimised LLM-based models and analysed pipelines.", {"technologies": ["LLMs", "optimization"]})
+    assert ctx.forbidden_tokens == set()
+    assert check_grounded(ctx, "Optimized LLM models; analyzed pipelines.").ok
+
+
+def test_content_tokens_drop_stopwords_and_generic_resume_words():
+    assert content_tokens("strong experience with Python and SQL") == {"python", "sql"}
