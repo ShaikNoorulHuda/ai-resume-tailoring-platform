@@ -145,6 +145,41 @@ def test_check_grounded_allows_technology_named_in_the_entry_heading_or_sibling_
     assert check_grounded(ctx, "Developed a Go command line tool for log parsing.", source_entry_text=entry).ok
 
 
+def test_evidence_map_lets_an_attested_skill_appear_in_that_entry_only():
+    # The user confirms PostgreSQL was used at Beta Corp -> allowed there,
+    # still rejected at a project that has no such attestation.
+    profile = {**SOURCE_PROFILE, "skill_evidence": {"e1": {"skills": ["PostgreSQL"], "notes": []}}}
+    llm = _llm(
+        experience=[{"index": 1, "bullets": ["Wrote unit tests in Go for the checkout service against PostgreSQL."]}],
+        projects=[{"index": 0, "bullets": ["Built a Go command line tool for PostgreSQL log parsing."]}],
+    )
+    merged, report = _merge(profile, llm, jd_analysis=JD)
+    assert split_bullets(merged["experience"][1]["description"]) == [
+        "Wrote unit tests in Go for the checkout service against PostgreSQL."
+    ]
+    assert "PostgreSQL" not in merged["projects"][1]  # CLI tool project (order [1, 0] puts it second)
+    assert any(r["where"].startswith("projects[0]") for r in report["rejections"])
+    assert merged["skill_evidence"] == profile["skill_evidence"]
+
+
+def test_evidence_notes_become_source_bullets_and_reach_the_prompt():
+    profile = {
+        **SOURCE_PROFILE,
+        "skill_evidence": {"e0": {"skills": ["AWS"], "notes": ["Deployed the billing API to AWS Lambda behind an API gateway."]}},
+    }
+    ctx = EvidenceContext.build(profile_full_text(profile), JD)
+    from app.core.tailoring import _units
+
+    e0 = next(u for u in _units(profile) if u["entry"]["id"] == "e0")
+    assert e0["entry"]["skills_used_here"] == ["AWS"]
+    assert [b["id"] for b in e0["bullets"]] == ["e0.0", "e0.1", "e0.2"]
+    assert e0["bullets"][2]["text"].startswith("Deployed the billing API to AWS Lambda")
+    # with no LLM output at all, the note still lands in the tailored resume verbatim
+    merged, _ = _merge(profile, {}, ctx)
+    assert split_bullets(merged["experience"][0]["description"])[2].startswith("Deployed the billing API")
+    assert validate_no_fabrication(merged, profile) == []
+
+
 def test_merge_rejects_invented_numbers():
     llm = _llm(experience=[
         {"index": 0, "bullets": [
@@ -280,7 +315,7 @@ def test_single_call_prompt_sends_flat_id_keyed_bullets():
     ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), JD)
     sent = json.loads(_build_user_prompt(SOURCE_PROFILE, JD, ctx))
     assert [b["id"] for b in sent["bullets"]] == ["e0.0", "e0.1", "e1.0", "p0.0", "p1.0"]
-    assert sent["entries"][0] == {"id": "e0", "type": "experience", "heading": "Engineer – Acme"}
+    assert sent["entries"][0] == {"id": "e0", "type": "experience", "heading": "Engineer – Acme", "skills_used_here": []}
 
 
 # ---------------------------------------------------- validate_no_fabrication

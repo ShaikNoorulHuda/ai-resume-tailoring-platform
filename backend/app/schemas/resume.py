@@ -34,6 +34,16 @@ class Skills(BaseModel):
     tools: list[str] = []
 
 
+class SkillEvidence(BaseModel):
+    """The user's attestation for one job/project: which listed skills they
+    genuinely used there, plus bullets they never wrote down. Keyed in
+    ResumeProfile.skill_evidence by entry id ("e0" = experience[0],
+    "p1" = projects[1]) — the same ids the tailoring prompt uses."""
+
+    skills: list[str] = []
+    notes: list[str] = []
+
+
 class ResumeProfile(BaseModel):
     """The editable profile shape. Every field the parser can populate is
     declared here — a field missing from this schema would be silently
@@ -51,6 +61,7 @@ class ResumeProfile(BaseModel):
     languages: list[str] = []
     achievements: list[str] = []
     soft_skills: list[str] = []
+    skill_evidence: dict[str, SkillEvidence] = {}
 
 
 class ResumeUpdate(BaseModel):

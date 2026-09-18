@@ -63,10 +63,49 @@ def join_project(title: str, bullets: list[str]) -> str:
     return f"{title}\n{body}" if body else title
 
 
+def entry_evidence(profile: dict, entry_id: str) -> tuple[list[str], list[str]]:
+    """The user's own attestation for one job/project (`skill_evidence`
+    in structured_profile, keyed "e{i}" / "p{i}"): which listed skills
+    were genuinely used there, plus extra bullets they never wrote down.
+    Both are user-entered facts, so they count as source text."""
+    evidence = (profile.get("skill_evidence") or {}).get(entry_id) or {}
+    skills = [s.strip() for s in evidence.get("skills") or [] if isinstance(s, str) and s.strip()]
+    notes = split_bullets("\n".join(n for n in evidence.get("notes") or [] if isinstance(n, str)))
+    return skills, notes
+
+
+def experience_bullets(profile: dict, index: int) -> list[str]:
+    """Source bullets for experience[index]: the description's bullets
+    followed by any evidence notes the user added for that job."""
+    entry = (profile.get("experience") or [])[index]
+    _, notes = entry_evidence(profile, f"e{index}")
+    return split_bullets(entry.get("description")) + notes
+
+
+def project_parts(profile: dict, index: int) -> tuple[str, list[str]]:
+    """(title, bullets) for projects[index], evidence notes appended."""
+    title, bullets = split_project((profile.get("projects") or [])[index])
+    _, notes = entry_evidence(profile, f"p{index}")
+    return title, bullets + notes
+
+
+def entry_context(heading: str, bullets: list[str], skills_used: list[str]) -> str:
+    """Everything a rewrite of this entry may draw on: heading, its own
+    bullets, and the skills the user attested were used here."""
+    parts = [heading, *bullets]
+    if skills_used:
+        parts.append("Skills used: " + ", ".join(skills_used))
+    return " ".join(p for p in parts if p)
+
+
 def profile_full_text(profile: dict) -> str:
     """Every human-written string in a profile, space-joined — the
     evidence pool a tailored resume must trace back to."""
     parts: list[str] = [profile.get("summary") or ""]
+    for evidence in (profile.get("skill_evidence") or {}).values():
+        if isinstance(evidence, dict):
+            parts.extend(str(x) for x in (evidence.get("skills") or []) if isinstance(x, str))
+            parts.extend(str(x) for x in (evidence.get("notes") or []) if isinstance(x, str))
     personal = profile.get("personal_information") or {}
     parts.extend(str(v) for v in personal.values() if isinstance(v, str))
     for entry in profile.get("experience") or []:

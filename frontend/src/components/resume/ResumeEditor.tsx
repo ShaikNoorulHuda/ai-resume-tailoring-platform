@@ -4,6 +4,7 @@ import { CheckCircle2, Circle, HelpCircle, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { SkillEvidenceEditor } from "@/components/resume/SkillEvidenceEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -337,6 +338,18 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
             </div>
           ))}
         </div>
+      </section>
+
+      <section className="flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-medium">Skill evidence</h2>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Tick the skills you genuinely used in each role and project, and add facts you never wrote down. Tailored
+          resumes may only name a technology in a role where you confirmed it here or where the role already mentions
+          it — this is what lets a tailored version show job-description skills as evidence without inventing anything.
+        </p>
+        <SkillEvidenceEditor profile={profile} onChange={(updater) => setProfile(updater)} />
       </section>
 
       {(

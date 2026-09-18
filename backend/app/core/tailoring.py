@@ -27,9 +27,13 @@ import re
 from app.core.evidence import EvidenceContext, check_grounded, overlap_ratio
 from app.core.llm_provider import LLMProvider
 from app.core.resume_text import (
+    entry_context,
+    entry_evidence,
+    experience_bullets,
     join_bullets,
     join_project,
     profile_full_text,
+    project_parts,
     split_bullets,
     split_project,
     uses_british_spelling,
@@ -69,14 +73,14 @@ Shared input fields:
 
 SYSTEM_PROMPT_BULLETS = _PROMPT_HEADER + """
 Task: rewrite the bullets of ONE resume entry.
-- entry: the job or project these bullets belong to (id, type, heading). The heading is fixed context, never rewrite it.
+- entry: the job or project these bullets belong to (id, type, heading, skills_used_here). The heading is fixed context, never rewrite it. skills_used_here are technologies the candidate confirmed they used in this entry: work each one into at least one bullet whose activity it truthfully fits (a modelling bullet names the ML framework, a pipeline bullet names the data platform), so the entry itself evidences them.
 - bullets: each has an id and its current text.
 
 Rules (hard requirements):
 1. Return one object per input id with the same id and the rewritten text. Never drop, merge, split or add ids.
 2. Each rewrite must describe the same activity as its source bullet — same scope, same seniority. Only rephrase.
 3. Start each bullet with a strong action verb (Developed, Analysed, Built, Automated, Delivered, Evaluated, Designed, Led, Collaborated...). Pattern: action + what + technology/method + purpose/outcome. 14–30 words.
-4. Use the job's exact terminology from terms_you_may_use where the source bullet genuinely supports it. Name a technology only if the source bullet, another bullet of the same entry, or the heading already mentions it.
+4. Use the job's exact terminology from terms_you_may_use where the source bullet genuinely supports it. Name a technology only if the source bullet, another bullet of the same entry, the heading, or skills_used_here already mentions it.
 5. Never introduce a number, percentage, team size, or timeframe that is not in the source text.
 6. Never write filler: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
 
@@ -134,20 +138,22 @@ def _units(resume_profile: dict) -> list[dict]:
     bullet-rewrite call for that entry receives."""
     units: list[dict] = []
     for i, e in enumerate(resume_profile.get("experience") or []):
-        bullets = split_bullets(e.get("description"))
+        bullets = experience_bullets(resume_profile, i)
         if not bullets:
             continue
         heading = " – ".join(x for x in (e.get("title"), e.get("company")) if x)
+        skills_used, _ = entry_evidence(resume_profile, f"e{i}")
         units.append({
-            "entry": {"id": f"e{i}", "type": "experience", "heading": heading},
+            "entry": {"id": f"e{i}", "type": "experience", "heading": heading, "skills_used_here": skills_used},
             "bullets": [{"id": _bullet_id("experience", i, j), "text": t} for j, t in enumerate(bullets)],
         })
-    for i, p in enumerate(resume_profile.get("projects") or []):
-        title, bullets = split_project(p)
+    for i in range(len(resume_profile.get("projects") or [])):
+        title, bullets = project_parts(resume_profile, i)
         if not bullets:
             continue
+        skills_used, _ = entry_evidence(resume_profile, f"p{i}")
         units.append({
-            "entry": {"id": f"p{i}", "type": "project", "heading": title},
+            "entry": {"id": f"p{i}", "type": "project", "heading": title, "skills_used_here": skills_used},
             "bullets": [{"id": _bullet_id("project", i, j), "text": t} for j, t in enumerate(bullets)],
         })
     return units
@@ -161,12 +167,14 @@ def _build_bullets_prompt(unit: dict, jd_analysis: dict, ctx: EvidenceContext, f
 def _build_summary_prompt(resume_profile: dict, jd_analysis: dict, ctx: EvidenceContext, feedback: str | None = None) -> str:
     entries = []
     for i, e in enumerate(resume_profile.get("experience") or []):
-        bullets = split_bullets(e.get("description"))
+        bullets = experience_bullets(resume_profile, i)
         heading = " – ".join(x for x in (e.get("title"), e.get("company")) if x)
-        entries.append({"id": f"e{i}", "type": "experience", "heading": heading, "first_bullet": bullets[0] if bullets else None})
-    for i, p in enumerate(resume_profile.get("projects") or []):
-        title, bullets = split_project(p)
-        entries.append({"id": f"p{i}", "type": "project", "heading": title, "first_bullet": bullets[0] if bullets else None})
+        skills_used, _ = entry_evidence(resume_profile, f"e{i}")
+        entries.append({"id": f"e{i}", "type": "experience", "heading": heading, "first_bullet": bullets[0] if bullets else None, "skills_used_here": skills_used})
+    for i in range(len(resume_profile.get("projects") or [])):
+        title, bullets = project_parts(resume_profile, i)
+        skills_used, _ = entry_evidence(resume_profile, f"p{i}")
+        entries.append({"id": f"p{i}", "type": "project", "heading": title, "first_bullet": bullets[0] if bullets else None, "skills_used_here": skills_used})
     payload = {
         **_shared_fields(jd_analysis, ctx, feedback),
         "summary": resume_profile.get("summary"),
@@ -364,8 +372,9 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
     experience: list[dict] = []
     for i, src in enumerate(source.get("experience") or []):
         entry = dict(src)
-        source_bullets = split_bullets(src.get("description"))
-        entry_text = " ".join([src.get("title") or "", src.get("company") or "", *source_bullets])
+        source_bullets = experience_bullets(source, i)
+        skills_used, _ = entry_evidence(source, f"e{i}")
+        entry_text = entry_context(" ".join([src.get("title") or "", src.get("company") or ""]), source_bullets, skills_used)
         if source_bullets:
             bullets = _align_bullets(source_bullets, llm_experience.get(i, []), ctx, entry_text, f"experience[{i}]", report)
             entry["description"] = join_bullets(bullets)
@@ -382,9 +391,12 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
         order = list(range(len(source_projects)))
     projects: list[str] = []
     for i in order:
-        title, source_bullets = split_project(source_projects[i])
+        title, source_bullets = project_parts(source, i)
+        skills_used, _ = entry_evidence(source, f"p{i}")
         if source_bullets:
-            bullets = _align_bullets(source_bullets, llm_projects.get(i, []), ctx, f"{title} " + " ".join(source_bullets), f"projects[{i}]", report)
+            bullets = _align_bullets(
+                source_bullets, llm_projects.get(i, []), ctx, entry_context(title, source_bullets, skills_used), f"projects[{i}]", report
+            )
             projects.append(join_project(title, bullets))
         else:
             projects.append(source_projects[i])
@@ -418,6 +430,7 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
         "languages": source.get("languages") or [],
         "achievements": source.get("achievements") or [],
         "soft_skills": source.get("soft_skills") or [],
+        "skill_evidence": source.get("skill_evidence") or {},
     }
     return merged, report
 
@@ -441,6 +454,8 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
     for field in ("certifications", "languages", "achievements", "soft_skills"):
         if (tailored.get(field) or []) != (source.get(field) or []):
             violations.append(f"{field} was changed")
+    if (tailored.get("skill_evidence") or {}) != (source.get("skill_evidence") or {}):
+        violations.append("skill_evidence was changed")
 
     source_experience = source.get("experience") or []
     for entry in tailored.get("experience") or []:
@@ -689,12 +704,12 @@ def _deterministic_llm_output(resume_profile: dict, jd_analysis: dict) -> dict:
     for key in ("required_skills", "preferred_skills", "technologies", "keywords"):
         jd_terms.update(str(t) for t in jd_analysis.get(key) or [])
     experience = [
-        {"index": i, "bullets": split_bullets(e.get("description"))}
-        for i, e in enumerate(resume_profile.get("experience") or [])
+        {"index": i, "bullets": experience_bullets(resume_profile, i)}
+        for i in range(len(resume_profile.get("experience") or []))
     ]
     projects = []
-    for i, p in enumerate(resume_profile.get("projects") or []):
-        title, bullets = split_project(p)
+    for i in range(len(resume_profile.get("projects") or [])):
+        title, bullets = project_parts(resume_profile, i)
         projects.append({"index": i, "bullets": bullets, "_score": _relevance(f"{title} {' '.join(bullets)}", jd_terms)})
     order = [p["index"] for p in sorted(projects, key=lambda p: -p["_score"])]
     skills = {

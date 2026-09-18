@@ -69,6 +69,12 @@ export type ResumeProfile = {
   languages: string[];
   achievements: string[];
   soft_skills?: string[];
+  skill_evidence?: Record<string, SkillEvidence>;
+};
+
+export type SkillEvidence = {
+  skills: string[];
+  notes: string[];
 };
 
 export type FieldProvenance = Record<string, "explicit" | "inferred" | "missing"> | null;
