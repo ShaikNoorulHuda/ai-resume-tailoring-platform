@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { KeywordMatchCard } from "@/components/job-descriptions/KeywordMatchCard";
 import { Button } from "@/components/ui/button";
 import type { MatchResult } from "@/lib/types";
 
@@ -103,6 +104,8 @@ export function MatchPanel({
       {result && grouped && (
         <div className="flex flex-col gap-6">
           <p className="text-3xl font-semibold">{result.overall_score}% Match</p>
+
+          {result.keyword_match && <KeywordMatchCard match={result.keyword_match} />}
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Object.entries(result.categories).map(([key, value]) => (

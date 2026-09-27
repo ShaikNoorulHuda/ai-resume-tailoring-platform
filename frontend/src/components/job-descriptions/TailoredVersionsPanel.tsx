@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { KeywordMatchCard } from "@/components/job-descriptions/KeywordMatchCard";
 import { TailoringReportCard } from "@/components/job-descriptions/TailoringReportCard";
 import type { ResumeVersionDetail, ResumeVersionSummary } from "@/lib/types";
 
@@ -88,6 +89,8 @@ export function TailoredVersionsPanel({
 
       {!hasResume && <p className="text-sm text-muted-foreground">Upload a resume first to tailor it for this job.</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
+
+      {latest?.match_result?.keyword_match && <KeywordMatchCard match={latest.match_result.keyword_match} />}
 
       {latest?.tailoring_report && (
         <TailoringReportCard report={latest.tailoring_report} versionNumber={latest.version_number} />

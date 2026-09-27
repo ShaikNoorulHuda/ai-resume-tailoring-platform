@@ -1,6 +1,7 @@
 import re
 
-from app.core.evidence import STOPWORDS, content_tokens
+from app.core.evidence import STOPWORDS, content_tokens, stem
+from app.core.keywords import _fragments, cv_segments, job_keywords, keyword_coverage
 
 SYNONYMS = {
     "js": "javascript",
@@ -33,8 +34,8 @@ def _normalize(s: str) -> str:
 def _tokens(s: str) -> set[str]:
     """Content tokens only: stopwords such as "and"/"with"/"experience"
     never count as overlap, so "R and SQL" does not weakly match every JD
-    phrase containing "and"."""
-    return {t for t in re.findall(r"[a-z0-9+#]+", s.lower()) if t not in STOPWORDS}
+    phrase containing "and". Stemmed, so "LLMs" matches "LLM-based"."""
+    return {stem(t) for t in re.findall(r"[a-z0-9+#]+", s.lower()) if t not in STOPWORDS}
 
 
 def _status(jd_term: str, resume_terms: set[str], resume_text_tokens: set[str] | None = None) -> str:
@@ -228,6 +229,7 @@ def _experience_text(profile: dict) -> str:
 
 def _full_resume_text(profile: dict) -> str:
     parts = [profile.get("summary") or ""]
+    parts.extend(profile.get("key_skills") or [])
     for entry in profile.get("experience") or []:
         parts.append(entry.get("title") or "")
         parts.append(entry.get("company") or "")
@@ -248,9 +250,13 @@ def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
     resume_terms = _flatten_skills(resume_profile)
     resume_text_tokens = content_tokens(_full_resume_text(resume_profile))
 
-    skills_weight_map: dict[str, float] = {s: 2.0 for s in jd_analysis.get("required_skills", [])}
-    for s in jd_analysis.get("preferred_skills", []):
-        skills_weight_map.setdefault(s, 1.0)
+    # A skill written as a whole sentence ("hands-on experience with vLLM,
+    # SGLang or TGI") can never be matched as one term; score its keywords.
+    skills_weight_map: dict[str, float] = {}
+    for key, weight in (("required_skills", 2.0), ("preferred_skills", 1.0)):
+        for s in jd_analysis.get(key, []):
+            for term in _atomic(s):
+                skills_weight_map.setdefault(term, weight)
     skills_score, skills_reqs = _score_terms(
         list(skills_weight_map.keys()), resume_terms, skills_weight_map, category="skills",
         resume_text_tokens=resume_text_tokens,
@@ -270,7 +276,8 @@ def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
     )
 
     resp_score = _score_prose_overlap(jd_analysis.get("responsibilities", []), _experience_text(resume_profile))
-    keywords_score = _score_prose_overlap(jd_analysis.get("keywords", []), _full_resume_text(resume_profile))
+    keyword_match = keyword_coverage(cv_segments(resume_profile), job_keywords(jd_analysis))
+    keywords_score = float(keyword_match["score"])
     ats_score = round((skills_score + keywords_score) / 2, 10)
 
     categories = {
@@ -285,4 +292,16 @@ def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
     overall_score = round(sum(categories[c] * WEIGHTS[c] for c in WEIGHTS))
     requirements = skills_reqs + tech_reqs + exp_reqs + edu_reqs
 
-    return {"overall_score": overall_score, "categories": categories, "requirements": requirements}
+    return {
+        "overall_score": overall_score,
+        "categories": categories,
+        "requirements": requirements,
+        "keyword_match": keyword_match,
+    }
+
+
+def _atomic(term: str) -> list[str]:
+    """Short skills stay as written; sentence-length ones become keywords."""
+    if len(term.split()) <= 4:
+        return [term]
+    return _fragments(term, curated=False) or [term]

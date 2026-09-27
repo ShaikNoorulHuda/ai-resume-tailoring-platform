@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { KeywordMatchCard } from "@/components/job-descriptions/KeywordMatchCard";
 import type { MatchResult } from "@/lib/types";
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -66,6 +67,8 @@ export function JobMatchPanel({ jobId }: { jobId: string }) {
   return (
     <div className="mt-8 flex flex-col gap-6 rounded-xl border border-border/60 p-6">
       <p className="text-3xl font-semibold">{result.overall_score}% Match</p>
+
+      {result.keyword_match && <KeywordMatchCard match={result.keyword_match} />}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {Object.entries(result.categories).map(([key, value]) => (

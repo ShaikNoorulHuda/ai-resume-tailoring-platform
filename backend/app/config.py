@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # one itself.
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:7b"
+    # Ollama's own default (0.8) is tuned for chat, not for rule-following
+    # JSON output: at 0.8 a 7B model dropped 6-13 skills per tailoring run
+    # and wrote banned job-description words far more often than at 0.2.
+    OLLAMA_TEMPERATURE: float = 0.2
     ADZUNA_APP_ID: str | None = None
     ADZUNA_APP_KEY: str | None = None
     # Off by default, never set outside an explicit E2E run (Playwright's

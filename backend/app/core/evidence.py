@@ -45,6 +45,8 @@ large small scale modern latest ensure ensuring ensures design designing designe
 developing approach approaches adapt adapting evolve evolving influence equivalent evidence measurement
 efficient efficiency reliable reliability quality range stack solution solutions long-term short-term
 maintain maintaining support supporting deliver delivering improve improving building build built
+led long term versus evolves ecosystem behaviour behavior variants technique techniques reference software
+bachelor bachelors master masters phd degree
 """.split()
 )
 
@@ -127,8 +129,23 @@ class EvidenceContext:
     source_numbers: set[str] = field(default_factory=set)
     source_tech_tokens: set[str] = field(default_factory=set)
     forbidden_tokens: set[str] = field(default_factory=set)
+    # The job-description words behind forbidden_tokens, as the JD spells
+    # them ("benchmarking", "GPU"), so the prompt can name exactly what the
+    # referee will reject instead of leaving the model to guess.
+    forbidden_words: list[str] = field(default_factory=list)
     evidenced_terms: list[str] = field(default_factory=list)
     unevidenced_terms: list[str] = field(default_factory=list)
+    # Content stems of every JD term, used to rank the candidate's own
+    # skills by relevance without trusting the model's ordering.
+    jd_tokens: set[str] = field(default_factory=set)
+    # Job keywords (job's own wording) this resume evidences; filled by the
+    # tailoring module, which owns keyword extraction.
+    key_skills: list[str] = field(default_factory=list)
+    # One-word skill names from the resume's own skills list ("python",
+    # "pandas", "snowflake"). Plain capitalised words don't look technical
+    # to tech_like_tokens, so without this "using Python" could be wired
+    # into a job that never used Python.
+    skill_words: set[str] = field(default_factory=set)
 
     @classmethod
     def build(cls, source_profile_text: str, jd_analysis: dict) -> "EvidenceContext":
@@ -140,6 +157,7 @@ class EvidenceContext:
         } | tech_like_tokens(source_profile_text)
 
         seen: set[str] = set()
+        words: list[str] = []
         for key in _JD_TERM_KEYS:
             for term in jd_analysis.get(key) or []:
                 if not isinstance(term, str) or term.strip() in seen:
@@ -148,8 +166,13 @@ class EvidenceContext:
                 toks = content_tokens(term)
                 if not toks:
                     continue
+                ctx.jd_tokens |= toks
                 missing = toks - ctx.source_tokens
                 ctx.forbidden_tokens |= missing
+                for tok in raw_tokens(term):
+                    for piece in _expand_hyphenated(tok.lower().strip(".")):
+                        if stem(piece) in missing and piece not in words:
+                            words.append(piece)
                 # Long responsibility sentences are rarely "evidenced" wholesale;
                 # only short skill/technology/keyword phrases make the allow-list.
                 if key != "responsibilities" and key != "qualifications" and len(toks) <= 6:
@@ -157,6 +180,7 @@ class EvidenceContext:
                         ctx.evidenced_terms.append(term.strip())
                     else:
                         ctx.unevidenced_terms.append(term.strip())
+        ctx.forbidden_words = sorted(words)
         return ctx
 
 
@@ -207,14 +231,49 @@ def check_grounded(
             piece for t in raw_tokens(source_entry_text) for piece in _expand_hyphenated(t.lower().strip("."))
         } | tech_like_tokens(source_entry_text)
         entry_stems = entry_tokens
+        named = tech_like_tokens(text) | {t.lower().strip(".") for t in raw_tokens(text) if t.lower().strip(".") in ctx.skill_words}
         misplaced = sorted(
-            t for t in tech_like_tokens(text)
+            t for t in named
             if t not in entry_tech and stem(t) not in entry_stems and (t in ctx.source_tech_tokens or stem(t) in ctx.source_tokens)
         )
         if misplaced:
             reasons.append(f"names technologies this entry itself never mentions (they appear elsewhere in the resume): {misplaced}")
+        # Job keywords go where the source puts them. A keyword the candidate
+        # has, bolted onto an entry that never involved it ("gesture
+        # recognition ... ensuring reliable Natural Language Processing"),
+        # is both a false claim about that entry and unreadable English.
+        # The Key Skills section is where keywords are listed.
+        stuffed = []
+        for term in dict.fromkeys([*ctx.key_skills, *ctx.evidenced_terms]):
+            for part in re.split(r"[()]", term):
+                part_stems = content_tokens(part)
+                if part_stems and part_stems <= out_tokens and not part_stems <= entry_tokens:
+                    stuffed.append(part.strip())
+        if stuffed:
+            reasons.append(f"adds job keywords this entry never mentions: {sorted(set(stuffed))}")
 
     return Verdict(ok=not reasons, reasons=reasons)
+
+
+def technologies_outside_entry(source_text: str, entry_text: str) -> list[str]:
+    """Technology names the resume mentions somewhere but this entry never
+    does — exactly what check_grounded's "names technologies this entry
+    itself never mentions" rule rejects, listed up front so the prompt can
+    tell the model not to write them for this entry."""
+    entry_tech = {
+        piece for t in raw_tokens(entry_text) for piece in _expand_hyphenated(t.lower().strip("."))
+    } | tech_like_tokens(entry_text)
+    entry_stems = content_tokens(entry_text)
+    found: dict[str, str] = {}
+    for tok in raw_tokens(source_text):
+        cleaned = tok.strip(".")
+        if cleaned in _TECH_LIKE_ALLOWLIST or not _TECH_LIKE_RE.match(cleaned):
+            continue
+        low = cleaned.lower()
+        if low in entry_tech or stem(low) in entry_stems:
+            continue
+        found.setdefault(low, cleaned)
+    return sorted(found.values(), key=str.lower)
 
 
 def overlap_ratio(text: str, reference: str) -> float:

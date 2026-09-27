@@ -17,7 +17,13 @@ export function TailoringReportCard({ report, versionNumber }: { report: Tailori
   const rewritten = report.bullets_rewritten;
   const total = report.bullets_total;
   const summaryLabel =
-    report.summary === "rewritten" ? "rewritten for this job" : report.summary === "omitted" ? "not present" : "kept from your resume";
+    report.summary === "rewritten"
+      ? "rewritten for this job"
+      : report.summary === "rewritten_partial"
+        ? "rewritten for this job (sentences your resume doesn't support were removed)"
+        : report.summary === "omitted"
+          ? "not present"
+          : "kept from your resume";
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 px-4 py-3 text-sm">

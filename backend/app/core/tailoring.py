@@ -24,7 +24,8 @@ import json
 import logging
 import re
 
-from app.core.evidence import EvidenceContext, check_grounded, overlap_ratio
+from app.core.evidence import EvidenceContext, check_grounded, content_tokens, overlap_ratio, technologies_outside_entry
+from app.core.keywords import cv_segments, job_keywords, keyword_present
 from app.core.llm_provider import LLMProvider
 from app.core.resume_text import (
     entry_context,
@@ -51,6 +52,32 @@ _BANNED_FILLER = re.compile(
 )
 
 
+_MAX_KEY_SKILLS = 16
+
+
+def key_skills_for(resume_profile: dict, jd_analysis: dict) -> list[str]:
+    """The job's keywords this resume already evidences (including skills
+    the user attested per job/project), in the job's exact wording and
+    order. Listing them costs nothing in honesty — every one is traceable
+    to the candidate's own text — and it is what an ATS keyword scan reads."""
+    segments = cv_segments({**resume_profile, "key_skills": []})
+    return [k for k in job_keywords(jd_analysis) if keyword_present(k, segments)][:_MAX_KEY_SKILLS]
+
+
+def build_context(resume_profile: dict, jd_analysis: dict) -> EvidenceContext:
+    ctx = EvidenceContext.build(profile_full_text(resume_profile), jd_analysis)
+    ctx.key_skills = key_skills_for(resume_profile, jd_analysis)
+    single_word_skills = [
+        s for values in (resume_profile.get("skills") or {}).values() for s in values or []
+        if isinstance(s, str) and len(s.split()) == 1
+    ]
+    for evidence in (resume_profile.get("skill_evidence") or {}).values():
+        if isinstance(evidence, dict):
+            single_word_skills += [s for s in evidence.get("skills") or [] if isinstance(s, str) and len(s.split()) == 1]
+    ctx.skill_words = {s.lower().strip(".") for s in single_word_skills if len(s) > 1}
+    return ctx
+
+
 class TailoringError(Exception):
     """Raised when no usable LLM response could be obtained at all (request
     failure or unparseable JSON on every attempt). Quality problems in a
@@ -67,20 +94,21 @@ Shared input fields:
 - job: the job description's structured analysis.
 - terms_you_may_use: job-description terminology the resume already evidences. Use this exact wording wherever it truthfully fits.
 - terms_you_must_not_claim: job-description skills/technologies the resume does NOT evidence. Never write these words anywhere. Do not imply the candidate has them.
+- words_you_must_not_use: single words from the job description that the resume never uses. An automatic checker rejects any sentence containing one of them (or another form of it, e.g. "benchmark" also bans "benchmarking"), and a rejected sentence is thrown away. Never write them.
 - spelling: "british" or "american" — keep it.
 - previous_attempt_problems (optional): what was wrong with your last answer. Fix exactly those problems.
 """
 
 SYSTEM_PROMPT_BULLETS = _PROMPT_HEADER + """
 Task: rewrite the bullets of ONE resume entry.
-- entry: the job or project these bullets belong to (id, type, heading, skills_used_here). The heading is fixed context, never rewrite it. skills_used_here are technologies the candidate confirmed they used in this entry: work each one into at least one bullet whose activity it truthfully fits (a modelling bullet names the ML framework, a pipeline bullet names the data platform), so the entry itself evidences them.
+- entry: the job or project these bullets belong to (id, type, heading, skills_used_here, technologies_not_used_here). The heading is fixed context, never rewrite it. technologies_not_used_here appear elsewhere in the resume but NOT in this job or project: never name them in these bullets, even if the job description asks for them. skills_used_here are technologies the candidate confirmed they used in this entry: work each one into at least one bullet whose activity it truthfully fits (a modelling bullet names the ML framework, a pipeline bullet names the data platform), so the entry itself evidences them.
 - bullets: each has an id and its current text.
 
 Rules (hard requirements):
 1. Return one object per input id with the same id and the rewritten text. Never drop, merge, split or add ids.
 2. Each rewrite must describe the same activity as its source bullet — same scope, same seniority. Only rephrase.
-3. Start each bullet with a strong action verb (Developed, Analysed, Built, Automated, Delivered, Evaluated, Designed, Led, Collaborated...). Pattern: action + what + technology/method + purpose/outcome. 14–30 words.
-4. Use the job's exact terminology from terms_you_may_use where the source bullet genuinely supports it. Name a technology only if the source bullet, another bullet of the same entry, the heading, or skills_used_here already mentions it.
+3. Start each bullet with a strong action verb (Developed, Analysed, Built, Automated, Delivered, Evaluated, Designed, Led, Collaborated...). Pattern: action + what + technology/method + purpose/outcome. 20–35 words: give the full context the source bullet implies (the method, the tools named in this entry, who it served and why it mattered) in clear, professional British/American English matching `spelling` — never by adding new facts.
+4. Use the job's exact terminology from terms_you_may_use only where this entry's own bullets or heading already describe that thing (e.g. write "Natural Language Processing (NLP)" in a bullet that already says NLP). Never attach a keyword to a bullet about something else just to include it — the resume lists keywords separately, and a bolted-on keyword reads as nonsense to a recruiter. Name a technology only if the source bullet, another bullet of the same entry, the heading, or skills_used_here already mentions it.
 5. Never introduce a number, percentage, team size, or timeframe that is not in the source text.
 6. Never write filler: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
 
@@ -94,7 +122,7 @@ Task: write the professional summary and order the skills and projects.
 - skills: the candidate's skills grouped by category.
 
 Rules (hard requirements):
-1. summary: 3–4 sentences (60–100 words), third person without pronouns: role identity, years of experience only if the source states them, core strengths evidenced by the resume, and the target role named in the job. Use terms_you_may_use, never terms_you_must_not_claim. Never invent a number. If the source summary is null, base it only on the entries and skills provided.
+1. summary: 4–5 sentences (80–120 words), third person without pronouns: role identity, years of experience only if the source states them, core strengths evidenced by the resume, and the target role named in the job. Work in as many terms_you_may_use as read naturally, spelled exactly as given; never terms_you_must_not_claim or words_you_must_not_use. Never invent a number. If the source summary is null, base it only on the entries and skills provided.
 2. Never write filler: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
 3. skills: return the same category keys. Reorder so job-relevant skills come first and move a skill to a better-fitting category if needed. Use only skill strings exactly as given — never add, rename, or drop a skill.
 4. projects_order: every project index (the number in its id, e.g. "p2" -> 2) exactly once, most job-relevant first.
@@ -124,8 +152,9 @@ def _job_for_prompt(jd_analysis: dict) -> dict:
 def _shared_fields(jd_analysis: dict, ctx: EvidenceContext, feedback: str | None) -> dict:
     fields = {
         "job": _job_for_prompt(jd_analysis),
-        "terms_you_may_use": ctx.evidenced_terms,
+        "terms_you_may_use": list(dict.fromkeys([*ctx.evidenced_terms, *ctx.key_skills])),
         "terms_you_must_not_claim": ctx.unevidenced_terms,
+        "words_you_must_not_use": ctx.forbidden_words,
         "spelling": "british" if uses_british_spelling(ctx.source_text) else "american",
     }
     if feedback:
@@ -137,14 +166,21 @@ def _units(resume_profile: dict) -> list[dict]:
     """One unit per experience entry / project that has bullets: what the
     bullet-rewrite call for that entry receives."""
     units: list[dict] = []
+    full_text = profile_full_text(resume_profile)
     for i, e in enumerate(resume_profile.get("experience") or []):
         bullets = experience_bullets(resume_profile, i)
         if not bullets:
             continue
         heading = " – ".join(x for x in (e.get("title"), e.get("company")) if x)
         skills_used, _ = entry_evidence(resume_profile, f"e{i}")
+        # Same entry text `_merge` checks rewrites against, so the list the
+        # model is warned about is exactly what the referee would reject.
+        merge_text = entry_context(" ".join([e.get("title") or "", e.get("company") or ""]), bullets, skills_used)
         units.append({
-            "entry": {"id": f"e{i}", "type": "experience", "heading": heading, "skills_used_here": skills_used},
+            "entry": {
+                "id": f"e{i}", "type": "experience", "heading": heading, "skills_used_here": skills_used,
+                "technologies_not_used_here": technologies_outside_entry(full_text, merge_text),
+            },
             "bullets": [{"id": _bullet_id("experience", i, j), "text": t} for j, t in enumerate(bullets)],
         })
     for i in range(len(resume_profile.get("projects") or [])):
@@ -153,7 +189,10 @@ def _units(resume_profile: dict) -> list[dict]:
             continue
         skills_used, _ = entry_evidence(resume_profile, f"p{i}")
         units.append({
-            "entry": {"id": f"p{i}", "type": "project", "heading": title, "skills_used_here": skills_used},
+            "entry": {
+                "id": f"p{i}", "type": "project", "heading": title, "skills_used_here": skills_used,
+                "technologies_not_used_here": technologies_outside_entry(full_text, entry_context(title, bullets, skills_used)),
+            },
             "bullets": [{"id": _bullet_id("project", i, j), "text": t} for j, t in enumerate(bullets)],
         })
     return units
@@ -304,7 +343,7 @@ def _llm_bullets(llm_output: dict, kind: str) -> dict[int, list]:
     return _llm_entries_by_index(llm_output.get("experience" if kind == "experience" else "projects"))
 
 
-def _merge_skills(source_skills: dict, llm_skills: object, report: dict) -> dict:
+def _merge_skills(source_skills: dict, llm_skills: object, report: dict, jd_tokens: set[str] | None = None) -> dict:
     """Every source skill string is kept exactly once. The LLM only decides
     order and category; anything it invented is dropped and logged, anything
     it forgot is appended to its original category."""
@@ -338,7 +377,29 @@ def _merge_skills(source_skills: dict, llm_skills: object, report: dict) -> dict
         if key not in placed:
             merged[category].append(original)
             report["skills_restored"].append(original)
+    if jd_tokens:
+        # Deterministic final say on order: skills the job asks for lead
+        # their category even when the model forgot them (restored skills
+        # are appended last above). Stable sort keeps the model's order
+        # among equally relevant skills.
+        for category in merged:
+            merged[category].sort(key=lambda s: -len(content_tokens(s) & jd_tokens))
     return merged
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+
+def _salvage_summary(candidate: str, ctx: EvidenceContext) -> str | None:
+    """A rejected summary is usually one bad sentence (a copied JD claim)
+    among good ones. Keep the sentences that pass the guard on their own;
+    use them only if at least two survive and the result still passes as a
+    whole. Nothing is rewritten here, so nothing new can be invented."""
+    kept = [s for s in _SENTENCE_SPLIT_RE.split(candidate) if s.strip() and check_grounded(ctx, s).ok]
+    if len(kept) < 2:
+        return None
+    joined = " ".join(s.strip() for s in kept)
+    return joined if check_grounded(ctx, joined, source_entry_text=ctx.source_text, min_overlap=0.5).ok else None
 
 
 def _new_report() -> dict:
@@ -362,10 +423,11 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
     llm_output after the evidence guard; every locked field is copied from
     source and llm_output is never even read for those keys."""
     if ctx is None:
-        ctx = EvidenceContext.build(profile_full_text(source), jd_analysis or {})
+        ctx = build_context(source, jd_analysis or {})
     report = _new_report()
     report["evidenced_terms"] = list(ctx.evidenced_terms)
     report["unevidenced_terms"] = list(ctx.unevidenced_terms)
+    report["key_skills"] = list(ctx.key_skills)
 
     # Experience: source order, every entry, bullets rewritten per entry.
     llm_experience = _llm_bullets(llm_output, "experience")
@@ -414,14 +476,20 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
                 report["summary"] = "rewritten"
             else:
                 report["rejections"].append({"where": "summary", "text": candidate, "reasons": verdict.reasons})
+                salvaged = _salvage_summary(candidate, ctx)
+                # never trade the candidate's summary for a noticeably shorter one
+                if salvaged and len(salvaged.split()) >= 0.8 * len((source.get("summary") or "").split()):
+                    summary = salvaged
+                    report["summary"] = "rewritten_partial"
     if summary is None:
         report["summary"] = "omitted"
 
-    skills = _merge_skills(source.get("skills") or {}, llm_output.get("skills"), report)
+    skills = _merge_skills(source.get("skills") or {}, llm_output.get("skills"), report, ctx.jd_tokens)
 
     merged = {
         "personal_information": source.get("personal_information") or {},
         "summary": summary,
+        "key_skills": list(ctx.key_skills),
         "education": education,
         "experience": experience,
         "projects": projects,
@@ -477,6 +545,11 @@ def validate_no_fabrication(tailored: dict, source: dict) -> list[str]:
     invented = _flatten_skill_strings(tailored.get("skills") or {}) - _flatten_skill_strings(source.get("skills") or {})
     if invented:
         violations.append(f"skills not present in source: {sorted(invented)}")
+
+    source_segments = cv_segments({**source, "key_skills": []})
+    unbacked = [k for k in tailored.get("key_skills") or [] if not keyword_present(k, source_segments)]
+    if unbacked:
+        violations.append(f"key skills the source resume does not evidence: {unbacked}")
 
     return violations
 
@@ -590,11 +663,20 @@ def _combine(summary_out: dict | None, unit_outs: dict[str, dict | None]) -> dic
     bullets: list = []
     nested_experience: dict[int, dict] = {}
     nested_projects: dict[int, dict] = {}
-    for out in unit_outs.values():
+    for entry_id, out in unit_outs.items():
         if not out:
             continue
         if isinstance(out.get("bullets"), list):
-            bullets.extend(out["bullets"])
+            # Each unit call rewrites exactly one entry, so a bullet whose id
+            # is missing or malformed (small models do this) still belongs to
+            # this entry: give it this entry's id by position instead of
+            # silently discarding a rewrite the model did produce.
+            for k, item in enumerate(out["bullets"]):
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    match = _BULLET_ID_RE.match(str(item.get("id", "")).strip())
+                    if not match or f"{match.group(1)}{match.group(2)}" != entry_id:
+                        item = {**item, "id": f"{entry_id}.{k}"}
+                bullets.append(item)
         # A provider answering in the single-call nested shape (fakes, older
         # responses) is folded in too; `_llm_bullets` falls back to it when
         # the flat list is empty.
@@ -623,7 +705,7 @@ async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_a
     quality problems; if every call fails outright, a deterministic
     fallback still produces a correct, job-ordered resume and the report
     says so in `llm_error`."""
-    ctx = EvidenceContext.build(profile_full_text(resume_profile), jd_analysis)
+    ctx = build_context(resume_profile, jd_analysis)
     units = _units(resume_profile)
     calls = _Calls(llm)
 

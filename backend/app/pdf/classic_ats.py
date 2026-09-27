@@ -38,6 +38,12 @@ class ClassicAtsTemplate(ResumeTemplate):
             pdf.set_font("Helvetica", size=_BODY_SIZE)
             pdf.multi_cell(w=0, h=5, text=_sanitize(summary), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
+        key_skills = [k for k in profile.get("key_skills") or [] if isinstance(k, str) and k.strip()]
+        if key_skills:
+            self._section(pdf, "Key Skills")
+            pdf.set_font("Helvetica", size=_BODY_SIZE)
+            pdf.multi_cell(w=0, h=5, text=_sanitize(" | ".join(key_skills)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
         experience = profile.get("experience") or []
         if experience:
             self._section(pdf, "Experience")

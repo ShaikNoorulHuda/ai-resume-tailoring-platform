@@ -70,6 +70,8 @@ export type ResumeProfile = {
   achievements: string[];
   soft_skills?: string[];
   skill_evidence?: Record<string, SkillEvidence>;
+  // tailored versions only: job keywords the CV evidences, in the job's wording
+  key_skills?: string[];
 };
 
 export type SkillEvidence = {
@@ -117,10 +119,19 @@ export type MatchRequirement = {
   status: JdRequirementStatus;
 };
 
+export type KeywordMatch = {
+  score: number;
+  total: number;
+  matched: string[];
+  missing: string[];
+};
+
 export type MatchResult = {
   overall_score: number;
   categories: Record<string, number>;
   requirements: MatchRequirement[];
+  // absent on match results stored before keyword scoring existed
+  keyword_match?: KeywordMatch;
 };
 
 export type AtsIssue = {
@@ -186,7 +197,7 @@ export type TailoringRejection = {
 };
 
 export type TailoringReport = {
-  summary: "rewritten" | "kept_source" | "omitted";
+  summary: "rewritten" | "rewritten_partial" | "kept_source" | "omitted";
   bullets_total: number;
   bullets_rewritten: number;
   bullets_kept_source: number;
@@ -195,6 +206,7 @@ export type TailoringReport = {
   skills_restored: string[];
   evidenced_terms: string[];
   unevidenced_terms: string[];
+  key_skills?: string[];
   attempts: number;
   llm_error?: string;
 };

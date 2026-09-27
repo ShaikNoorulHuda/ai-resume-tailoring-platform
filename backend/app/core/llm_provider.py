@@ -212,7 +212,7 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
 
         return DemoLLMProvider()
     if settings.AI_PROVIDER == "ollama":
-        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL)
+        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL, temperature=settings.OLLAMA_TEMPERATURE)
     row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
 
     global _provider, _provider_config_updated_at
@@ -251,7 +251,7 @@ def get_llm_provider_for_background(db: Session | None = None) -> LLMProvider:
 
         return DemoLLMProvider()
     if settings.AI_PROVIDER == "ollama":
-        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL)
+        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL, temperature=settings.OLLAMA_TEMPERATURE)
     if db is not None:
         require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
     return _build_anthropic_provider({})

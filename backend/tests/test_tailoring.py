@@ -315,7 +315,10 @@ def test_single_call_prompt_sends_flat_id_keyed_bullets():
     ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), JD)
     sent = json.loads(_build_user_prompt(SOURCE_PROFILE, JD, ctx))
     assert [b["id"] for b in sent["bullets"]] == ["e0.0", "e0.1", "e1.0", "p0.0", "p1.0"]
-    assert sent["entries"][0] == {"id": "e0", "type": "experience", "heading": "Engineer – Acme", "skills_used_here": []}
+    entry = dict(sent["entries"][0])
+    not_here = entry.pop("technologies_not_used_here")
+    assert entry == {"id": "e0", "type": "experience", "heading": "Engineer – Acme", "skills_used_here": []}
+    assert "Python" not in not_here  # used in this entry, so allowed here
 
 
 # ---------------------------------------------------- validate_no_fabrication
@@ -472,3 +475,116 @@ def test_check_grounded_accepts_british_american_and_hyphen_variants():
 
 def test_content_tokens_drop_stopwords_and_generic_resume_words():
     assert content_tokens("strong experience with Python and SQL") == {"python", "sql"}
+
+
+# ------------------------------------------------ 2026-09-27 tailoring fixes
+
+
+def test_forbidden_words_name_the_jd_words_the_referee_rejects():
+    jd = {**JD, "responsibilities": ["Benchmark GPU inference workloads in an evidence-led way"]}
+    ctx = EvidenceContext.build(profile_full_text(SOURCE_PROFILE), jd)
+    assert {"benchmark", "gpu", "inference", "workloads"} <= set(ctx.forbidden_words)
+    # generic words must not be banned: the prompt itself asks for "Led ..." bullets
+    assert "led" not in ctx.forbidden_words
+    assert check_grounded(ctx, "Led the Python REST API work for the billing platform.").ok
+
+
+def test_technologies_outside_entry_lists_tech_from_other_entries():
+    from app.core.evidence import technologies_outside_entry
+
+    names = technologies_outside_entry(profile_full_text(SOURCE_PROFILE), "Engineer Acme Built REST APIs in Python")
+    assert "ETL" not in names  # allowlisted acronym
+    assert "Python" not in names  # used in this entry
+    assert "AWS" in names  # only in skills/certifications, never in this job
+
+
+def test_bullet_without_id_is_kept_by_position_not_dropped():
+    from app.core.tailoring import _combine
+
+    outs = {"e0": {"bullets": [
+        {"id": "e0.0", "text": "Developed REST APIs in Python powering the billing platform."},
+        {"text": "Maintained PostgreSQL schemas and nightly ETL jobs for analytics."},
+    ]}}
+    combined = _combine(None, outs)
+    assert [b["id"] for b in combined["bullets"]] == ["e0.0", "e0.1"]
+    merged, report = _merge(SOURCE_PROFILE, combined, jd_analysis=JD)
+    assert "Maintained PostgreSQL schemas and nightly ETL jobs for analytics." in merged["experience"][0]["description"]
+    assert not any("no rewrite returned" in r["reasons"][0] for r in report["rejections"] if r["where"].startswith("experience[0]"))
+
+
+def test_skills_are_ordered_by_jd_relevance_even_when_model_drops_them():
+    profile = {**SOURCE_PROFILE, "skills": {**SOURCE_PROFILE["skills"], "programming": ["Go", "Bash", "Python"]}}
+    # model forgets Python entirely: it gets restored, and must still lead the category
+    llm = _llm(skills={"programming": ["Go", "Bash"]})
+    merged, report = _merge(profile, llm, jd_analysis=JD)
+    assert "Python" in report["skills_restored"]
+    assert merged["skills"]["programming"][0] == "Python"
+
+
+def test_summary_keeps_supported_sentences_when_one_copies_a_jd_claim():
+    bad = (
+        "Backend engineer who builds Python REST APIs for the billing platform. "
+        "Maintains PostgreSQL schemas and nightly ETL jobs for analytics teams. "
+        "Runs Kubernetes clusters in production."
+    )
+    merged, report = _merge(SOURCE_PROFILE, _llm(summary=bad), jd_analysis=JD)
+    assert report["summary"] == "rewritten_partial"
+    assert "Kubernetes" not in merged["summary"]
+    assert merged["summary"].startswith("Backend engineer who builds Python REST APIs")
+
+
+def test_summary_with_only_one_supported_sentence_falls_back_to_source():
+    bad = "Backend engineer who builds Python REST APIs. Runs Kubernetes clusters. Writes Terraform modules."
+    merged, report = _merge(SOURCE_PROFILE, _llm(summary=bad), jd_analysis=JD)
+    assert report["summary"] == "kept_source"
+    assert merged["summary"] == SOURCE_PROFILE["summary"]
+
+
+def test_one_word_skill_cannot_be_moved_into_a_job_that_never_used_it():
+    from app.core.tailoring import build_context
+
+    # Go appears only in the Beta Corp job and a project; Acme never used it.
+    ctx = build_context(SOURCE_PROFILE, JD)
+    acme = "Engineer Acme Built REST APIs in Python for the billing platform. Maintained PostgreSQL schemas and nightly ETL jobs."
+    bad = check_grounded(ctx, "Built REST APIs in Python and Go for the billing platform.", source_entry_text=acme)
+    assert not bad.ok and any("go" in r for r in bad.reasons)
+    good = check_grounded(ctx, "Built REST APIs in Python for the billing platform.", source_entry_text=acme)
+    assert good.ok
+
+
+def test_key_skills_use_job_wording_and_only_evidenced_terms():
+    from app.core.tailoring import key_skills_for
+
+    ks = key_skills_for(SOURCE_PROFILE, JD)
+    assert "Python" in ks and "REST APIs" in ks
+    assert "Kubernetes" not in ks and "Terraform" not in ks
+    merged, _ = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
+    assert merged["key_skills"] == ks
+    assert validate_no_fabrication(merged, SOURCE_PROFILE) == []
+    assert validate_no_fabrication({**merged, "key_skills": ["Kubernetes"]}, SOURCE_PROFILE)
+
+
+def test_attested_skill_becomes_a_key_skill():
+    from app.core.tailoring import key_skills_for
+
+    profile = {**SOURCE_PROFILE, "skill_evidence": {"e0": {"skills": ["Kubernetes"], "notes": []}}}
+    assert "Kubernetes" in key_skills_for(profile, JD)
+
+
+def test_keyword_bolted_onto_an_unrelated_entry_is_rejected():
+    from app.core.tailoring import build_context
+
+    ctx = build_context(SOURCE_PROFILE, JD)
+    scraper = "Blog scraper Wrote a Python scraper for blog archives."
+    stuffed = check_grounded(ctx, "Wrote a Python scraper for blog archives using REST APIs.", source_entry_text=scraper)
+    assert not stuffed.ok and any("adds job keywords" in r for r in stuffed.reasons)
+    natural = check_grounded(ctx, "Wrote a Python scraper that collects blog archives.", source_entry_text=scraper)
+    assert natural.ok
+
+
+def test_multiword_keyword_needs_its_words_together():
+    from app.core.keywords import cv_segments, keyword_present
+
+    profile = {**SOURCE_PROFILE, "skills": {"data": ["Performance Monitoring", "Feature Engineering"]}}
+    assert not keyword_present("performance engineering", cv_segments(profile))
+    assert keyword_present("feature engineering", cv_segments(profile))

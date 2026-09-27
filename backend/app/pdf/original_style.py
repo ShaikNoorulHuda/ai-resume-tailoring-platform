@@ -115,8 +115,11 @@ class OriginalStyleTemplate(ResumeTemplate):
     def render(self, profile: dict, **options) -> bytes:
         highlight_terms: list[str] = list(options.get("highlight_terms") or [])
         pdf: FPDF | None = None
-        for body_size in (11.0, 10.5, 10.0):
-            pdf = self._build(profile, highlight_terms, body_size)
+        # Largest comfortable setting that still fits two pages: a short
+        # resume is set a little larger and airier instead of leaving most of
+        # page two blank; a long one steps down to 10pt. Nothing is ever cut.
+        for body_size, leading in ((11.5, 0.52), (11.0, 0.5), (11.0, 0.47), (10.5, 0.47), (10.0, 0.47)):
+            pdf = self._build(profile, highlight_terms, body_size, leading)
             if pdf.page <= 2:
                 break
         assert pdf is not None
@@ -124,13 +127,13 @@ class OriginalStyleTemplate(ResumeTemplate):
 
     # ------------------------------------------------------------------ build
 
-    def _build(self, profile: dict, highlight_terms: list[str], body_size: float) -> FPDF:
+    def _build(self, profile: dict, highlight_terms: list[str], body_size: float, leading: float = 0.47) -> FPDF:
         pdf = FPDF(format="A4")
         font = _register_font(pdf)
         self._pdf = pdf
         self._font = font
         self._body = body_size
-        self._line = round(body_size * 0.47, 2)  # ~1.33 line height in mm
+        self._line = round(body_size * leading, 2)  # 0.47 ~ 1.33 line height in mm
         self._sanitize = _light_sanitize if font == "Calibri" else sanitize_text
         self._highlight = highlight_terms
         self._usable = pdf.w - 2 * _MARGIN_X
@@ -147,6 +150,11 @@ class OriginalStyleTemplate(ResumeTemplate):
         if summary:
             self._section("Professional Summary", keep_with=self._paragraph_height(summary))
             self._paragraph(summary, bold_terms=True)
+
+        key_skills = [k for k in profile.get("key_skills") or [] if isinstance(k, str) and k.strip()]
+        if key_skills:
+            self._section("Key Skills", keep_with=((len(key_skills) + 2) // 3) * self._line)
+            self._key_skills_grid(key_skills)
 
         experience = profile.get("experience") or []
         if experience:
@@ -310,6 +318,25 @@ class OriginalStyleTemplate(ResumeTemplate):
         pdf.cell(w=_BULLET_TEXT_INDENT - _BULLET_INDENT, h=self._line, text=self._sanitize("•"))
         pdf.set_xy(_MARGIN_X + _BULLET_TEXT_INDENT, y)
         pdf.multi_cell(w=width, h=self._line, text=content, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def _key_skills_grid(self, items: list[str]) -> None:
+        """Three columns of bulleted keywords, read left to right."""
+        pdf = self._pdf
+        pdf.set_font(self._font, size=self._body)
+        col = self._usable / 3
+        for start in range(0, len(items), 3):
+            y = pdf.get_y()
+            for i, item in enumerate(items[start : start + 3]):
+                x = _MARGIN_X + i * col
+                pdf.set_xy(x + _BULLET_INDENT, y)
+                pdf.cell(w=_BULLET_TEXT_INDENT - _BULLET_INDENT, h=self._line, text=self._sanitize("•"))
+                pdf.set_xy(x + _BULLET_TEXT_INDENT, y)
+                text = self._sanitize(item[:1].upper() + item[1:])
+                while pdf.get_string_width(text) > col - _BULLET_TEXT_INDENT - 1 and len(text) > 4:
+                    text = text[:-2].rstrip() + "…"
+                pdf.cell(w=col - _BULLET_TEXT_INDENT, h=self._line, text=text)
+            pdf.set_xy(_MARGIN_X, y + self._line)
+        pdf.ln(1)
 
     def _entry_header(self, primary: str, secondary: str | None, start: str | None, end: str | None) -> None:
         pdf = self._pdf
