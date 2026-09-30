@@ -196,6 +196,28 @@ export type TailoringRejection = {
   reasons: string[];
 };
 
+export type OmittedKind =
+  | "project" | "experience" | "experience_bullet" | "project_bullet"
+  | "skill" | "certification" | "achievement" | "key_skill";
+
+export type OmittedItem = {
+  id: string;
+  kind: OmittedKind;
+  title: string;
+  content: string;
+  score: number;
+  reason: "low_match" | "budget" | "fit" | "removed_by_you";
+  detail: string;
+  parent?: { kind: "experience" | "project"; title: string };
+  category?: string;
+  entry?: ExperienceEntry;
+  source_index?: number;
+};
+
+export type SelectionReport = { kept: { kind: string; title: string; score: number }[]; omitted: OmittedItem[]; fit_failed: boolean };
+
+export type EditWarning = { where: string; term: string; kind: "term" | "number" };
+
 export type TailoringReport = {
   summary: "rewritten" | "rewritten_partial" | "kept_source" | "omitted";
   bullets_total: number;
@@ -209,6 +231,7 @@ export type TailoringReport = {
   key_skills?: string[];
   attempts: number;
   llm_error?: string;
+  selection?: SelectionReport;
 };
 
 export type ResumeVersionDetail = ResumeVersionSummary & {
@@ -216,6 +239,10 @@ export type ResumeVersionDetail = ResumeVersionSummary & {
   match_result: MatchResult;
   ats_result: AtsScoreResult;
   tailoring_report?: TailoringReport | null;
+  page_count: number | null;
+  edited_at: string | null;
+  is_edited: boolean;
+  warnings?: EditWarning[];
 };
 
 export type VersionComparison = {
