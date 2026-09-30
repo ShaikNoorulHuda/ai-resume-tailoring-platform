@@ -588,3 +588,47 @@ def test_multiword_keyword_needs_its_words_together():
     profile = {**SOURCE_PROFILE, "skills": {"data": ["Performance Monitoring", "Feature Engineering"]}}
     assert not keyword_present("performance engineering", cv_segments(profile))
     assert keyword_present("feature engineering", cv_segments(profile))
+
+
+class _FakeLLMEcho(LLMProvider):
+    """Answers every call with an empty-but-valid object, so _merge falls
+    back to source text everywhere — isolates selection from rewriting."""
+
+    async def complete(self, *, system: str, user: str, max_tokens: int = 1024, json_mode: bool = False) -> str:
+        return json.dumps({"bullets": [], "summary": None})
+
+
+@pytest.mark.asyncio
+async def test_generate_attaches_selection_and_skips_low_match_projects():
+    profile = {
+        **SOURCE_PROFILE,
+        "projects": SOURCE_PROFILE["projects"] + [
+            "Painting | 2017\nPainted landscapes in oil.",
+            "Python API | 2021\nBuilt REST APIs in Python.",
+            "Knitting | 2016\nKnitted scarves.",
+            "Python ETL | 2022\nWrote Python ETL jobs.",
+            "Go service | 2020\nBuilt a Go service.",
+        ],
+    }
+    tailored, report = await generate_tailored_profile(_FakeLLMEcho(), profile, JD)
+    assert "selection" in report
+    omitted_titles = {o["title"] for o in report["selection"]["omitted"] if o["kind"] == "project"}
+    assert {"Painting | 2017", "Knitting | 2016"} <= omitted_titles
+    assert len(tailored["projects"]) <= 4
+    assert not any("Painted landscapes" in p for p in tailored["projects"])
+
+
+@pytest.mark.asyncio
+async def test_generate_keeps_attested_skills_for_a_reindexed_project():
+    # "API" scores 2 (attested Python); the zero-score "Painting" fills the
+    # two-project minimum; "Knitting" is left out. Selected order is source
+    # order, so source p2 (API) becomes selected p1.
+    profile = {
+        **SOURCE_PROFILE,
+        "projects": ["Painting | 2017\nPainted landscapes.", "Knitting | 2016\nKnitted scarves.", "API | 2021\nBuilt services."],
+        "skill_evidence": {"p2": {"skills": ["Python"], "notes": []}},
+    }
+    tailored, report = await generate_tailored_profile(_FakeLLMEcho(), profile, JD)
+    assert [p.split("\n")[0] for p in tailored["projects"]] == ["Painting | 2017", "API | 2021"]
+    assert tailored["skill_evidence"] == {"p1": {"skills": ["Python"], "notes": []}}
+    assert [o["title"] for o in report["selection"]["omitted"] if o["kind"] == "project"] == ["Knitting | 2016"]

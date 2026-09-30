@@ -316,3 +316,40 @@ def test_tailor_final_success_survives_a_tracking_commit_failure(app_client, mon
     # The pre-cache analyze's event is untouched; the tailor call's own
     # tracking insert failed and recorded nothing.
     assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1
+
+
+def test_tailor_fits_a_master_resume_into_two_pages(app_client):
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    long_bullet = (
+        "Designed and maintained Python backend APIs for internal analytics teams, covering request "
+        "validation, error handling, automated tests and deployment documentation for each service."
+    )
+    master = {
+        "personal_information": {"name": "Jane Doe", "email": "jane@example.com", "phone": None},
+        "summary": "Backend engineer focused on Python APIs.",
+        "education": [{"degree": "BSc Computer Science", "institution": "Uni", "start_date": "2014", "end_date": "2017"}],
+        "experience": [
+            {"title": f"Engineer {n}", "company": f"Company {n}", "start_date": str(2023 - n), "end_date": str(2024 - n),
+             "description": "\n".join(f"{long_bullet} ({n}.{k})." for k in range(6))}
+            for n in range(8)
+        ],
+        "projects": [f"Project {n}\nBuilt a Python API for project {n}.\nWrote its tests." for n in range(8)],
+        "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+        "certifications": [], "languages": [], "achievements": [],
+    }
+    resume = db_session.query(Resume).filter_by(user_id=user.id).one()
+    resume.structured_profile = master
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()["data"]
+    selection = body["tailoring_report"]["selection"]
+    assert selection["fit_failed"] is False
+    assert any(o["kind"] == "project" for o in selection["omitted"])
+    version = db_session.get(ResumeVersion, body["id"])
+    assert len(PdfReader(BytesIO(storage.read(version.pdf_storage_path))).pages) <= 2
