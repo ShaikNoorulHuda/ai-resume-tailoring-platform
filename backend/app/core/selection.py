@@ -10,7 +10,10 @@ recorded (with its full text) so the review page can add it back.
 
 from __future__ import annotations
 
+import copy
 import uuid
+from dataclasses import dataclass, field
+from typing import Callable
 
 from app.core.keywords import _segment_stems, job_keywords, keyword_present
 from app.core.resume_text import (
@@ -20,6 +23,8 @@ from app.core.resume_text import (
     join_bullets,
     join_project,
     project_parts,
+    split_bullets,
+    split_project,
 )
 
 MAX_PROJECTS = 4
@@ -221,3 +226,86 @@ def select(profile: dict, jd_analysis: dict) -> tuple[dict, dict]:
         "skill_evidence": evidence,
     }
     return selected, {"kept": kept, "omitted": omitted, "fit_failed": False}
+
+
+@dataclass
+class FitResult:
+    profile: dict
+    pdf: bytes
+    pages: int
+    dropped: list[dict] = field(default_factory=list)
+    fit_failed: bool = False
+
+
+_PROJECT_KEEP_BULLETS = 2
+_IRRELEVANT_JOB_KEEP_BULLETS = 1
+_RELEVANT_JOB_KEEP_BULLETS = 3
+
+
+def _fit_candidates(profile: dict, weights: dict[str, float]) -> list[tuple[int, float, str, int, int]]:
+    """Every droppable item as (priority, score, kind, i, j); lower priority
+    drops first, then lower score, then later position."""
+    out: list[tuple[int, float, str, int, int]] = []
+    projects = profile.get("projects") or []
+    for i, project in enumerate(projects):
+        title, bullets = split_project(project)
+        for j in range(_PROJECT_KEEP_BULLETS, len(bullets)):
+            out.append((1, match_text(bullets[j], weights)[0], "project_bullet", i, j))
+        if len(projects) > MIN_PROJECTS:
+            out.append((2, match_text(project, weights)[0], "project", i, -1))
+    for i, entry in enumerate(profile.get("experience") or []):
+        bullets = split_bullets(entry.get("description"))
+        score = match_text(" ".join([_heading(entry), *bullets]), weights)[0] + _RECENCY_BONUS.get(i, 0.0)
+        relevant = score >= RELEVANT_JOB_MIN_SCORE
+        keep = _RELEVANT_JOB_KEEP_BULLETS if relevant else _IRRELEVANT_JOB_KEEP_BULLETS
+        for j in range(keep, len(bullets)):
+            out.append((4 if relevant else 3, match_text(bullets[j], weights)[0], "experience_bullet", i, j))
+    for c, (category, values) in enumerate((profile.get("skills") or {}).items()):
+        for j, skill in enumerate(values or []):
+            if match_text(skill, weights)[0] == 0:
+                out.append((5, 0.0, "skill", c, j))
+    return out
+
+
+def _drop(profile: dict, kind: str, i: int, j: int) -> dict:
+    """Removes one item in place and returns its omitted record."""
+    detail = "dropped to fit 2 pages"
+    if kind == "project_bullet":
+        title, bullets = split_project(profile["projects"][i])
+        text = bullets.pop(j)
+        profile["projects"][i] = join_project(title, bullets)
+        return omitted_item(kind, title=text[:80], content=text, score=0.0, reason="fit", detail=detail,
+                            parent={"kind": "project", "title": title})
+    if kind == "project":
+        text = profile["projects"].pop(i)
+        return omitted_item(kind, title=split_project(text)[0], content=text, score=0.0, reason="fit", detail=detail)
+    if kind == "experience_bullet":
+        entry = profile["experience"][i]
+        bullets = split_bullets(entry.get("description"))
+        text = bullets.pop(j)
+        entry["description"] = join_bullets(bullets)
+        return omitted_item(kind, title=text[:80], content=text, score=0.0, reason="fit", detail=detail,
+                            parent={"kind": "experience", "title": _heading(entry)})
+    category = list(profile["skills"].keys())[i]
+    skill = profile["skills"][category].pop(j)
+    return omitted_item("skill", title=skill, content=skill, score=0.0, reason="fit", detail=detail, category=category)
+
+
+def fit_to_two_pages(profile: dict, jd_analysis: dict, render: Callable[[dict], tuple[bytes, int]]) -> FitResult:
+    """Renders; while over two pages, drops the least valuable droppable
+    item and renders again. Never removes a job, education, the summary or
+    a project below MIN_PROJECTS."""
+    weights = weighted_keywords(jd_analysis)
+    current = copy.deepcopy(profile)
+    pdf, pages = render(current)
+    dropped: list[dict] = []
+    renders = 1
+    while pages > 2 and renders < MAX_FIT_RENDERS:
+        candidates = _fit_candidates(current, weights)
+        if not candidates:
+            break
+        _, _, kind, i, j = min(candidates, key=lambda c: (c[0], c[1], -c[3], -c[4]))
+        dropped.append(_drop(current, kind, i, j))
+        pdf, pages = render(current)
+        renders += 1
+    return FitResult(profile=current, pdf=pdf, pages=pages, dropped=dropped, fit_failed=pages > 2)

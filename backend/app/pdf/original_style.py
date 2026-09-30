@@ -112,18 +112,29 @@ def _bold_phrases(text: str, phrases: list[str], limit: int = 8) -> str:
 
 
 class OriginalStyleTemplate(ResumeTemplate):
+    _LADDER = ((11.5, 0.52), (11.0, 0.5), (11.0, 0.47), (10.5, 0.47), (10.0, 0.47))
+
     def render(self, profile: dict, **options) -> bytes:
-        highlight_terms: list[str] = list(options.get("highlight_terms") or [])
+        return self.render_with_pages(profile, highlight_terms=options.get("highlight_terms"))[0]
+
+    def render_with_pages(
+        self, profile: dict, *, highlight_terms: list[str] | None = None, min_body_size: float = 10.0
+    ) -> tuple[bytes, int]:
+        """(pdf bytes, page count). Largest comfortable setting that still
+        fits two pages: a short resume is set a little larger and airier
+        instead of leaving most of page two blank; a long one steps down, but
+        never below `min_body_size`. Nothing is ever cut here — trimming to
+        fit is `app.core.selection.fit_to_two_pages`' job."""
+        terms = list(highlight_terms or [])
         pdf: FPDF | None = None
-        # Largest comfortable setting that still fits two pages: a short
-        # resume is set a little larger and airier instead of leaving most of
-        # page two blank; a long one steps down to 10pt. Nothing is ever cut.
-        for body_size, leading in ((11.5, 0.52), (11.0, 0.5), (11.0, 0.47), (10.5, 0.47), (10.0, 0.47)):
-            pdf = self._build(profile, highlight_terms, body_size, leading)
+        for body_size, leading in self._LADDER:
+            if body_size < min_body_size:
+                break
+            pdf = self._build(profile, terms, body_size, leading)
             if pdf.page <= 2:
                 break
         assert pdf is not None
-        return bytes(pdf.output())
+        return bytes(pdf.output()), pdf.page
 
     # ------------------------------------------------------------------ build
 

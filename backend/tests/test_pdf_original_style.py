@@ -96,3 +96,19 @@ def test_bold_phrases_wraps_longest_phrase_once_and_escapes_markdown():
     out = _bold_phrases("Uses Natural Language Processing (NLP) and NLP daily ** really", ["NLP", "Natural Language Processing (NLP)"])
     assert out.startswith("Uses **Natural Language Processing (NLP)** and **NLP** daily")
     assert "** really" not in out  # the literal asterisks were escaped
+
+
+def test_render_with_pages_reports_page_count_and_matches_render():
+    template = OriginalStyleTemplate()
+    pdf, pages = template.render_with_pages(PROFILE)
+    assert pages == 1
+    assert len(PdfReader(BytesIO(pdf)).pages) == 1
+    assert _text(pdf) == _text(template.render(PROFILE))
+
+
+def test_render_with_pages_min_body_size_stops_ladder_early():
+    long_profile = {**PROFILE, "experience": PROFILE["experience"] * 14}
+    template = OriginalStyleTemplate()
+    _, pages_full_ladder = template.render_with_pages(long_profile, min_body_size=10.0)
+    _, pages_short_ladder = template.render_with_pages(long_profile, min_body_size=10.5)
+    assert pages_short_ladder >= pages_full_ladder >= 2

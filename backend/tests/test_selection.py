@@ -172,3 +172,69 @@ def test_small_resume_is_unchanged():
     assert selected["certifications"] == small["certifications"]
     assert selected["achievements"] == small["achievements"]
     assert selection["omitted"] == []
+
+
+from app.core.resume_text import split_project as _split_project
+from app.core.selection import MIN_PROJECTS, fit_to_two_pages
+
+
+def _fake_render(max_units: int):
+    """Pretend renderer: pages grow with the number of bullets + projects +
+    skills, so the loop's drop order can be asserted exactly."""
+    def render(profile: dict) -> tuple[bytes, int]:
+        units = sum(len(split_bullets(e.get("description"))) for e in profile["experience"])
+        units += sum(1 + len(_split_project(p)[1]) for p in profile["projects"])
+        units += sum(len(v) for v in profile["skills"].values())
+        return b"%PDF", 1 if units <= max_units else 3
+    return render
+
+
+def _tailored() -> dict:
+    return {
+        "experience": [
+            {"title": "ML Engineer", "company": "Acme", "description": "Trained PyTorch models.\nUsed Python.\nWrote docs.\nRan standups."},
+            {"title": "Barista", "company": "Cafe", "description": "Served coffee.\nHandled cash."},
+        ],
+        "projects": [
+            _project("NLP chatbot", "Built NLP chatbot in PyTorch.", "Added Python API.", "Wrote a blog post."),
+            _project("Docker lab", "Containerised apps with Docker.", "Wrote notes."),
+            _project("Recipe site", "Made a recipe website."),
+        ],
+        "skills": {"programming": ["Python", "Java"], "tools": ["Docker", "Excel"]},
+        "key_skills": [],
+    }
+
+
+def test_fit_returns_untouched_profile_when_it_already_fits():
+    result = fit_to_two_pages(_tailored(), JD, _fake_render(100))
+    assert result.dropped == []
+    assert result.fit_failed is False
+    assert result.pages == 1
+    assert result.profile == _tailored()
+
+
+def test_fit_drops_extra_project_bullets_first():
+    # 19 units initially (6 job bullets + 9 project units + 4 skills); allow 18 -> exactly one drop
+    result = fit_to_two_pages(_tailored(), JD, _fake_render(18))
+    assert [d["kind"] for d in result.dropped] == ["project_bullet"]
+    assert result.dropped[0]["content"] == "Wrote a blog post."
+    assert result.dropped[0]["reason"] == "fit"
+    assert result.dropped[0]["parent"] == {"kind": "project", "title": "NLP chatbot"}
+
+
+def test_fit_then_drops_lowest_scoring_project_but_keeps_minimum():
+    # 18 after the bullet drop; Recipe site (score 0, 2 units) goes next -> 16
+    result = fit_to_two_pages(_tailored(), JD, _fake_render(17))
+    kinds = [d["kind"] for d in result.dropped]
+    assert kinds == ["project_bullet", "project"]
+    assert result.dropped[1]["title"] == "Recipe site"
+    assert len(result.profile["projects"]) == MIN_PROJECTS
+
+
+def test_fit_marks_failure_when_nothing_left_to_drop():
+    result = fit_to_two_pages(_tailored(), JD, _fake_render(0))
+    assert result.fit_failed is True
+    assert result.pages == 3
+    assert len(result.profile["projects"]) == MIN_PROJECTS
+    # jobs are never removed and keep at least one bullet
+    assert all(split_bullets(e["description"]) for e in result.profile["experience"])
