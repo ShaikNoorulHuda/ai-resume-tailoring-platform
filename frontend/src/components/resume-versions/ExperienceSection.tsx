@@ -54,7 +54,7 @@ export function ExperienceSection({
                   onClick={() => onChange(moveItem(experience, i, 1))}>
                   <ArrowDown className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button variant="ghost" size="sm" className="ml-auto text-destructive" aria-label={`Remove ${name}`}
+                <Button variant="ghost" size="sm" className="ml-auto text-destructive" aria-label={`Remove job ${entry.title.trim() || i + 1}`}
                   onClick={() => {
                     onChange(removeItem(experience, i));
                     focus();

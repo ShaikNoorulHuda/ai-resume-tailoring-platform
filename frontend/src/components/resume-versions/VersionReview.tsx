@@ -36,10 +36,12 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
   const [confirmLeave, setConfirmLeave] = useState<string | null>(null);
   const [downloadHint, setDownloadHint] = useState(false);
   const [tab, setTab] = useState<"edit" | "preview">("edit");
+  // `omitted` only changes on save, so hide items already added back / swapped in until then.
+  const [restoredIds, setRestoredIds] = useState<string[]>([]);
   const cancelResetRef = useRef<HTMLButtonElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
   const [skillsRef, focusSkills] = useHeadingFocus();
-  const [omittedRef] = useHeadingFocus();
+  const [omittedRef, focusOmitted] = useHeadingFocus();
   const [summaryRef] = useHeadingFocus();
 
   const cleaned = useMemo(() => cleanProfile(profile), [profile]);
@@ -47,7 +49,7 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
     () => JSON.stringify(cleaned) !== JSON.stringify(cleanProfile(version.structured_profile)),
     [cleaned, version],
   );
-  const omitted: OmittedItem[] = version.tailoring_report?.selection?.omitted ?? [];
+  const omitted: OmittedItem[] = (version.tailoring_report?.selection?.omitted ?? []).filter((item) => !restoredIds.includes(item.id));
   const stamp = version.edited_at ?? version.created_at;
   const busy = status === "saving" || status === "resetting";
   const backHref = `/job-descriptions/${version.job_description_id}`;
@@ -77,6 +79,7 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
     setVersion(next);
     setProfile(cleanProfile(next.structured_profile));
     setWarnings(next.warnings ?? []);
+    setRestoredIds([]);
     setStatus("idle");
     setDownloadHint(false);
     setConfirmLeave(null);
@@ -169,7 +172,7 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
             {confirmReset && (
               <div role="group" aria-label="Confirm reset" className="flex flex-wrap items-center gap-2 text-sm">
                 <span>Undo all your edits?</span>
-                <Button variant="destructive" size="sm" onClick={reset}>Yes, reset</Button>
+                <Button variant="destructive" size="sm" disabled={busy} onClick={reset}>Yes, reset</Button>
                 <Button ref={cancelResetRef} variant="ghost" size="sm" onClick={() => setConfirmReset(false)}>Cancel</Button>
               </div>
             )}
@@ -198,6 +201,8 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
                   </Button>
                 )}
               </div>
+              {/* Lives beside Save (always on screen: fixed bar below lg, sticky header from lg), not in the editor pane, which is hidden on the Preview tab. */}
+              {error && <p role="alert" className="max-w-sm text-sm text-destructive lg:text-right">{error}</p>}
               <p aria-live="polite" className="text-xs text-muted-foreground">
                 {dirty && downloadHint ? "Save first so the download includes your edits" : !dirty && notice ? notice : ""}
               </p>
@@ -216,8 +221,8 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
       </div>
 
       <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className={cn("flex min-w-0 flex-col gap-6", tab !== "edit" && "hidden lg:flex")}>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {/* disabled while saving/resetting so keystrokes aren't silently replaced by accept() */}
+        <fieldset disabled={busy} aria-busy={busy} className={cn("m-0 flex min-w-0 flex-col gap-6 border-0 p-0", tab !== "edit" && "hidden lg:flex")}>
           <WarningsList warnings={warnings} />
 
           <ReviewSection title="Summary" headingRef={summaryRef}>
@@ -265,11 +270,19 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
             <OmittedItemsPanel
               items={omitted}
               projectTitles={profile.projects.map((p) => splitProject(p).title)}
-              onAddBack={(item) => edit((p) => addBack(p, item))}
-              onSwap={(i, item) => edit((p) => swapProject(p, i, item))}
+              onAddBack={(item) => {
+                setRestoredIds((ids) => [...ids, item.id]);
+                edit((p) => addBack(p, item));
+                focusOmitted();
+              }}
+              onSwap={(i, item) => {
+                setRestoredIds((ids) => [...ids, item.id]);
+                edit((p) => swapProject(p, i, item));
+                focusOmitted();
+              }}
             />
           </ReviewSection>
-        </div>
+        </fieldset>
 
         <div className={cn("flex min-w-0 flex-col gap-2 lg:sticky lg:top-40 lg:self-start", tab !== "preview" && "hidden lg:flex")}>
           <h2 className="sr-only">PDF preview</h2>

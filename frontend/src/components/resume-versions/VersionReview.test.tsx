@@ -155,9 +155,68 @@ describe("VersionReview", () => {
 
   it("moves focus to the section heading after removing a job", () => {
     render(<VersionReview initial={makeVersion()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Remove Engineer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove job Engineer" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Work experience" }));
     expect(screen.getByLabelText("Unsaved changes")).toBeTruthy();
+  });
+
+  it("shows a failed save's error outside the editor pane, even on the Preview tab", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({ data: null, error: { message: "Nope" } }) }));
+    render(<VersionReview initial={makeVersion()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Changed." } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Nope");
+    // the editor pane is display:none (`hidden`) below lg while Preview is active
+    expect(alert.closest(".hidden")).toBeNull();
+  });
+
+  it("adds a left-out item back exactly once and drops it from the panel", async () => {
+    const recipe = {
+      id: "p9", kind: "project" as const, title: "Recipe site", content: "Recipe site\nMade a site.", score: 0,
+      reason: "low_match" as const, detail: "matches 0 of 3 job keywords",
+    };
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: makeVersion(), error: null }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VersionReview initial={makeVersion({
+      tailoring_report: { selection: { kept: [], omitted: [recipe], fit_failed: false } } as unknown as ResumeVersionDetail["tailoring_report"],
+    })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add back Recipe site" }));
+    expect(screen.queryByRole("button", { name: "Add back Recipe site" })).toBeNull();
+    expect(screen.getByText("Nothing was left out of this version.")).toBeTruthy();
+    expect(screen.getAllByDisplayValue("Recipe site")).toHaveLength(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.structured_profile.projects.filter((p: string) => p.startsWith("Recipe site"))).toHaveLength(1);
+  });
+
+  it("locks the editor and the reset confirm while a request is in flight", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise((r) => { resolve = r; })));
+    render(<VersionReview initial={makeVersion({ is_edited: true, edited_at: "2026-09-30T11:00:00Z" })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Reset to generated/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Changed." } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+    expect(screen.getByRole("textbox", { name: "Summary" }).matches(":disabled")).toBe(true);
+    expect((screen.getByRole("button", { name: "Yes, reset" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      resolve({ ok: true, json: async () => ({ data: makeVersion({ is_edited: true }), error: null }) });
+    });
+    expect(screen.getByRole("textbox", { name: "Summary" }).matches(":disabled")).toBe(false);
+  });
+
+  it("names the remove-job button with its visible text", () => {
+    render(<VersionReview initial={makeVersion()} />);
+    expect(screen.getByRole("button", { name: "Remove job Engineer" })).toBeTruthy();
   });
 
   it("confirms before leaving with unsaved edits", () => {
