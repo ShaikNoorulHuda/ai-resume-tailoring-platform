@@ -113,8 +113,9 @@ In `generate_tailored_profile` (`app/core/tailoring.py`):
 
 ### Page-fit loop
 
-`OriginalStyleTemplate.render()` gains a return of the page count
-(`render(...) -> RenderResult(pdf: bytes, pages: int)`; callers updated).
+`OriginalStyleTemplate` gains `render_with_pages(profile, *, highlight_terms,
+min_body_size) -> tuple[bytes, int]`; `render()` keeps returning bytes (it
+delegates), so `ResumeTemplate` and `classic_ats` are untouched.
 
 New `fit_to_two_pages(profile, units, render) -> (profile, dropped)` in
 `selection.py`:
@@ -148,9 +149,13 @@ Hard cap of 40 re-renders to bound time (a render is ~50 ms).
 ```
 
 - `reason` ∈ `low_match` | `budget` | `fit`.
-- `content` is the **full original source text** of the item (for a bullet:
-  the bullet text plus `parent` = `{kind, source_index, title}`), so the
-  review page can add it back even if the base resume later changes.
+- `content` is the item's full text (for a bullet: the bullet text plus
+  `parent` = `{kind, title}`), so the review page can add it back even if the
+  base resume later changes. Selection-stage items carry the source text and a
+  `source_index`; page-fit drops carry the text as it was in the tailored
+  profile when dropped (no `source_index`).
+- Every omitted item has a unique `id` (`"{kind}-{8 hex}"`) for UI keys.
+- The stored `selection.omitted` list is **never mutated** after tailoring.
 - Omitted kinds recorded: `project`, `experience_bullet`, `project_bullet`,
   `skill` (with `category`), `certification`, `achievement`.
 
@@ -198,31 +203,48 @@ All use `_get_owned_version` (404 if missing or not owned). Writes require
 
 | Method | Path | Behaviour |
 |---|---|---|
-| `PUT` | `/api/resume-versions/{id}` | Body `{"structured_profile": TailoredProfile}`. If `generated_profile` is null, copy the current `structured_profile` into it. Render the PDF **as-is** (font ladder 11.5→10.0, **no** automatic dropping — never undo a user's choice). Save the new PDF, then update the row (`structured_profile`, `ats_score = compute_ats_score`, `match_result = compute_match(profile, jd.analysis)`, `page_count`, `edited_at`, recomputed `tailoring_report.selection.omitted`), commit, then delete the old PDF file. Response: full serialized version + `warnings`. |
-| `POST` | `/api/resume-versions/{id}/reset` | 409 if `generated_profile` is null. Otherwise restore it, clear `generated_profile` and `edited_at`, re-render, recompute scores and omitted list. Returns the serialized version. |
+| `PUT` | `/api/resume-versions/{id}` | Body `{"structured_profile": TailoredProfile}`. If `generated_profile` is null, copy the current `structured_profile` into it. Render the PDF **as-is** (font ladder 11.5→10.0, **no** automatic dropping — never undo a user's choice). Save the new PDF, then update the row (`structured_profile`, `ats_score = compute_ats_score`, `match_result = compute_match(profile, jd.analysis)`, `page_count`, `edited_at`), commit, then delete the old PDF file. Response: full serialized version + `warnings`. |
+| `POST` | `/api/resume-versions/{id}/reset` | 409 if `generated_profile` is null. Otherwise restore it, clear `generated_profile` and `edited_at`, re-render, recompute scores. Returns the serialized version. |
+| `GET` | `/api/resume-versions/{id}` | Unchanged, plus `warnings` (computed only when the version is edited, else `[]`). |
 | `GET` | `/api/resume-versions/{id}/pdf?inline=1` | Same bytes; `Content-Disposition: inline` when `inline=1`, `attachment` otherwise (unchanged default). |
 
 Rate limit `PUT` and `reset` at 30/minute (existing `limiter`).
 
 ### Recomputing `omitted` after an edit
 
-`recompute_omitted(report_selection, profile)`:
-- Drop from `omitted` any item whose content is now present in the profile
-  (project by title match; bullet by normalised text; skill/cert by
-  case-insensitive equality).
+`recompute_omitted(original_omitted, generated, edited)` in
+`app/core/version_edits.py`, called by `_serialize_version` whenever
+`generated_profile` is set (the stored list stays untouched, so Reset simply
+brings the original list back):
+- Drop from the original list any item whose content is now present in the
+  edited profile (project by title; bullet by normalised text;
+  skill / certification / achievement / key skill by case-insensitive
+  equality).
 - Add items that were in the **generated** profile but are no longer in the
   edited one, with `reason: "removed_by_you"` and their content — so a
-  deletion can be undone via Add back.
+  deletion can be undone via Add back. Kinds: `project`,
+  `experience` (whole entry, carried in `entry`), `experience_bullet`,
+  `project_bullet`, `skill`, `certification`, `achievement`, `key_skill`.
 
 ### Soft warnings
 
-`unbacked_terms(edited_profile, base_profile) -> list[Warning]` in a new
-`app/core/edit_warnings.py`, reusing the referee's tokenisation from
+`unbacked_terms(edited_profile, base_profile, jd_analysis) -> list[Warning]`
+in `app/core/version_edits.py`, reusing the referee's tokenisation from
 `app/core/evidence.py`:
 
-- Tech-like tokens in edited text that appear in neither the base resume's
-  full text (`profile_full_text`) nor any `skill_evidence` skills/notes.
-- Numbers / percentages in edited text not present in the base resume text.
+- Tech-like tokens (`evidence._TECH_LIKE_RE`, e.g. "PyTorch", "AWS", "GPT-4")
+  in edited text that do not appear in the base resume's full text
+  (`profile_full_text`, which already includes `skill_evidence`).
+- Job keywords (`job_keywords(jd_analysis)`) present in an edited field but
+  not evidenced anywhere in the base resume (`keyword_present` against
+  `cv_segments(base)`) — this is what catches plain words like "Kubernetes"
+  that the tech-like pattern misses. Skipped when the job has no analysis.
+- Numbers / percentages in edited summary, bullets, achievements and
+  certifications not present in the base resume text (titles and dates are
+  not checked for numbers).
+- Security note: the backend sets `X-Frame-Options: DENY`; the Next.js PDF
+  proxy copies only `Content-Type` and `Content-Disposition`, which is what
+  lets the same-origin preview iframe load. Keep it that way.
 - `Warning = {where: "experience[1].bullets[2]" | "summary" | ..., term: str, kind: "term" | "number"}`.
 - If the user no longer has a base resume, return `[]`.
 - Warnings never block the save and are not persisted (recomputed per save).
