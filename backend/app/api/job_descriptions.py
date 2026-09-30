@@ -355,6 +355,7 @@ async def _tailor_for_job_description(
         ats_score=ats_score,
         match_result=match_result,
         tailoring_report=tailoring_report,
+        page_count=fit.pages,
         pdf_storage_path=pdf_storage_path,
     )
     db.add(version)

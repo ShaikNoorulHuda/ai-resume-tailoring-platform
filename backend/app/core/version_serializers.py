@@ -20,4 +20,7 @@ def _serialize_version(version: ResumeVersion, job_title: str) -> dict:
         "match_result": version.match_result,
         "ats_result": version.ats_score,
         "tailoring_report": version.tailoring_report,
+        "page_count": version.page_count,
+        "edited_at": version.edited_at.isoformat() if version.edited_at else None,
+        "is_edited": version.generated_profile is not None,
     }

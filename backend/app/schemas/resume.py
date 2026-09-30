@@ -66,3 +66,15 @@ class ResumeProfile(BaseModel):
 
 class ResumeUpdate(BaseModel):
     structured_profile: ResumeProfile
+
+
+class TailoredProfile(ResumeProfile):
+    """A tailored version's profile: the resume shape plus the job keywords
+    it lists as Key Skills. Every field a tailored profile carries must be
+    declared here or an edit save silently drops it."""
+
+    key_skills: list[str] = []
+
+
+class TailoredProfileUpdate(BaseModel):
+    structured_profile: TailoredProfile
