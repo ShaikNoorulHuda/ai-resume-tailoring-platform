@@ -1,3 +1,5 @@
+import asyncio
+import copy
 import logging
 import time
 
@@ -11,6 +13,7 @@ from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.matching import compute_match
 from app.core.rate_limit import limiter
+from app.core.selection import fit_to_two_pages
 from app.core.storage import StorageProvider, get_storage
 from app.core.tailoring import TailoringError, generate_tailored_profile
 from app.core.timeutil import utcnow
@@ -22,6 +25,7 @@ from app.models.job_description import JobDescription
 from app.models.resume_version import ResumeVersion
 from app.models.user import User
 from app.pdf.classic_ats import TEMPLATES as CLASSIC_TEMPLATES
+from app.pdf.original_style import TAILORED_MIN_BODY_SIZE
 from app.pdf.original_style import TEMPLATES as ORIGINAL_STYLE_TEMPLATES
 from app.schemas.job_description import JobDescriptionCreate
 
@@ -314,13 +318,32 @@ async def _tailor_for_job_description(
         db.rollback()
         logger.warning("usage_tracking.record_event failed for a resume tailoring", exc_info=True)
 
+    highlight_terms = list(tailoring_report.get("evidenced_terms") or [])
+    template = TEMPLATES["original_style"]
+    # The page fit lays the PDF out several times (CPU-bound, seconds for a
+    # long master resume), so it runs in a worker thread instead of freezing
+    # the event loop. Only plain dicts/lists cross over — no session or ORM
+    # object is touched inside the thread.
+    fit = await asyncio.to_thread(
+        fit_to_two_pages,
+        copy.deepcopy(tailored_profile),  # may share nested dicts with ORM-loaded JSON
+        copy.deepcopy(jd.analysis),
+        lambda profile: template.render_with_pages(
+            profile, highlight_terms=highlight_terms, min_body_size=TAILORED_MIN_BODY_SIZE
+        ),
+        measure=lambda profile: template.measure(
+            profile, highlight_terms=highlight_terms, min_body_size=TAILORED_MIN_BODY_SIZE
+        ),
+    )
+    tailored_profile = fit.profile
+    selection = tailoring_report.setdefault("selection", {"kept": [], "omitted": [], "fit_failed": False})
+    selection["omitted"].extend(fit.dropped)
+    selection["fit_failed"] = fit.fit_failed
+
     ats_score = compute_ats_score(tailored_profile)
     match_result = compute_match(tailored_profile, jd.analysis)
 
-    pdf_bytes = TEMPLATES["original_style"].render(
-        tailored_profile, highlight_terms=tailoring_report.get("evidenced_terms") or []
-    )
-    pdf_storage_path = storage.save(pdf_bytes, "pdf")
+    pdf_storage_path = storage.save(fit.pdf, "pdf")
 
     # Not transactionally atomic against concurrent tailor requests for the
     # same JD (a race could produce a duplicate version_number) — acceptable
@@ -344,6 +367,7 @@ async def _tailor_for_job_description(
         ats_score=ats_score,
         match_result=match_result,
         tailoring_report=tailoring_report,
+        page_count=fit.pages,
         pdf_storage_path=pdf_storage_path,
     )
     db.add(version)

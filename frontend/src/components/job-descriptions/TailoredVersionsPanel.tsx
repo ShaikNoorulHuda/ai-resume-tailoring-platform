@@ -90,9 +90,16 @@ export function TailoredVersionsPanel({
       {!hasResume && <p className="text-sm text-muted-foreground">Upload a resume first to tailor it for this job.</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
 
+      {latest && (
+        <Button size="sm" asChild className="w-fit">
+          <a href={`/resume-versions/${latest.id}`}>Review &amp; edit v{latest.version_number} before downloading</a>
+        </Button>
+      )}
+
       {latest?.match_result?.keyword_match && <KeywordMatchCard match={latest.match_result.keyword_match} />}
 
-      {latest?.tailoring_report && (
+      {/* An edited version tailored before reports existed gets a selection-only view (no stats to show). */}
+      {latest?.tailoring_report && "bullets_total" in latest.tailoring_report && (
         <TailoringReportCard report={latest.tailoring_report} versionNumber={latest.version_number} />
       )}
 
@@ -101,7 +108,7 @@ export function TailoredVersionsPanel({
           {versions.map((version) => (
             <li
               key={version.id}
-              className="flex items-center justify-between gap-4 rounded-lg border border-border/60 px-4 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-border/60 px-4 py-2.5"
             >
               <label className="flex items-center gap-2.5 text-sm">
                 <input
@@ -115,6 +122,9 @@ export function TailoredVersionsPanel({
                 <span className="text-muted-foreground">ATS {version.ats_score}/100</span>
               </label>
               <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" asChild>
+                  <a href={`/resume-versions/${version.id}`}>Review &amp; edit</a>
+                </Button>
                 <Button variant="ghost" size="sm" asChild>
                   <a href={`/api/resume-versions/${version.id}/pdf`}>Download PDF</a>
                 </Button>

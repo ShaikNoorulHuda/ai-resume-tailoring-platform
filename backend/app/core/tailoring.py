@@ -2,8 +2,8 @@
 
 Contract with the model (see SYSTEM_PROMPT): it receives every rewritable
 piece of the resume with a stable index and returns rewritten text for the
-same indices. It is never asked which entries to keep — every job, degree,
-project and skill in the source resume is always kept. Locked facts
+same indices. It is never asked which entries to keep — `app.core.selection`
+decides that deterministically before any call, and every entry it keeps is kept. Locked facts
 (employers, titles, dates, degrees, institutions, contact details,
 certifications, languages, achievements, soft skills) are never sent as
 editable and are copied verbatim from the source by `_merge`.
@@ -27,6 +27,7 @@ import re
 from app.core.evidence import EvidenceContext, check_grounded, content_tokens, overlap_ratio, technologies_outside_entry
 from app.core.keywords import cv_segments, job_keywords, keyword_present
 from app.core.llm_provider import LLMProvider
+from app.core.selection import select
 from app.core.resume_text import (
     entry_context,
     entry_evidence,
@@ -695,6 +696,19 @@ def _combine(summary_out: dict | None, unit_outs: dict[str, dict | None]) -> dic
 
 
 async def generate_tailored_profile(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> tuple[dict, dict]:
+    """Returns (tailored_profile, tailoring_report).
+
+    First `select` keeps only the job-relevant part of the resume (a master
+    resume can hold far more than two pages); everything downstream — LLM
+    calls, referee, fabrication check — then treats that selection as the
+    source. The report's `selection` records what was left out."""
+    selected, selection = select(resume_profile, jd_analysis)
+    tailored, report = await _generate_from_selected(llm, selected, jd_analysis)
+    report["selection"] = selection
+    return tailored, report
+
+
+async def _generate_from_selected(llm: LLMProvider, resume_profile: dict, jd_analysis: dict) -> tuple[dict, dict]:
     """Returns (tailored_profile, tailoring_report).
 
     One small LLM call per job/project (its bullets only) plus one call for

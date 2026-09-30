@@ -17,7 +17,7 @@ import {
 } from "@/lib/validation/resumeEditor";
 import type { EducationEntry, ExperienceEntry, FieldProvenance, Resume, ResumeProfile } from "@/lib/types";
 
-const SKILL_CATEGORIES: { key: string; label: string }[] = [
+export const SKILL_CATEGORIES: { key: string; label: string }[] = [
   { key: "programming", label: "Programming" },
   { key: "data", label: "Data" },
   { key: "cloud", label: "Cloud" },

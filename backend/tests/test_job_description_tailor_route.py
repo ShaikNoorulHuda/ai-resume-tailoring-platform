@@ -316,3 +316,103 @@ def test_tailor_final_success_survives_a_tracking_commit_failure(app_client, mon
     # The pre-cache analyze's event is untouched; the tailor call's own
     # tracking insert failed and recorded nothing.
     assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1
+
+
+def test_tailor_fits_a_master_resume_into_two_pages(app_client):
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    long_bullet = (
+        "Designed and maintained Python backend APIs for internal analytics teams, covering request "
+        "validation, error handling, automated tests and deployment documentation for each service."
+    )
+    master = {
+        "personal_information": {"name": "Jane Doe", "email": "jane@example.com", "phone": None},
+        "summary": "Backend engineer focused on Python APIs.",
+        "education": [{"degree": "BSc Computer Science", "institution": "Uni", "start_date": "2014", "end_date": "2017"}],
+        "experience": [
+            {"title": f"Engineer {n}", "company": f"Company {n}", "start_date": str(2023 - n), "end_date": str(2024 - n),
+             "description": "\n".join(f"{long_bullet} ({n}.{k})." for k in range(6))}
+            for n in range(8)
+        ],
+        "projects": [f"Project {n}\nBuilt a Python API for project {n}.\nWrote its tests." for n in range(8)],
+        "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+        "certifications": [], "languages": [], "achievements": [],
+    }
+    resume = db_session.query(Resume).filter_by(user_id=user.id).one()
+    resume.structured_profile = master
+    db_session.commit()
+
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()["data"]
+    selection = body["tailoring_report"]["selection"]
+    assert selection["fit_failed"] is False
+    assert any(o["kind"] == "project" for o in selection["omitted"])
+    version = db_session.get(ResumeVersion, body["id"])
+    assert len(PdfReader(BytesIO(storage.read(version.pdf_storage_path))).pages) <= 2
+
+
+def test_tailor_runs_the_page_fit_off_the_event_loop(app_client, monkeypatch):
+    import asyncio
+
+    import app.api.job_descriptions as jd_module
+
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    real_fit = jd_module.fit_to_two_pages
+    seen = []
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen.append("event loop")
+        except RuntimeError:
+            seen.append("worker thread")
+        return real_fit(*args, **kwargs)
+
+    monkeypatch.setattr(jd_module, "fit_to_two_pages", spy)
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    assert seen == ["worker thread"]
+
+
+def test_tailor_fits_a_long_master_with_few_pdf_builds(app_client, monkeypatch):
+    import app.pdf.original_style as original_style
+
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    long_bullet = (
+        "Designed and maintained Python backend APIs for internal analytics teams, covering request "
+        "validation, error handling, automated tests and deployment documentation for each service."
+    )
+    master = {
+        "personal_information": {"name": "Jane Doe", "email": "jane@example.com", "phone": None},
+        "summary": "Backend engineer focused on Python APIs.",
+        "education": [{"degree": "BSc Computer Science", "institution": "Uni", "start_date": "2014", "end_date": "2017"}],
+        "experience": [
+            {"title": f"Engineer {n}", "company": f"Company {n}", "start_date": str(2023 - n), "end_date": str(2024 - n),
+             "description": "\n".join(f"• {long_bullet[:-1]} ({n}.{k})." for k in range(8))}
+            for n in range(10)
+        ],
+        "projects": [f"Project {n}\n• Built a Python API for project {n}.\n• Wrote its tests." for n in range(10)],
+        "skills": {"programming": ["Python"], "data": [], "cloud": [], "ai_ml": [], "databases": [], "tools": []},
+        "certifications": [], "languages": [], "achievements": [],
+    }
+    resume = db_session.query(Resume).filter_by(user_id=user.id).one()
+    resume.structured_profile = master
+    db_session.commit()
+
+    builds = []
+    real_build = original_style.OriginalStyleTemplate._build
+    monkeypatch.setattr(original_style.OriginalStyleTemplate, "_build",
+                        lambda self, *a, **k: builds.append(a[2]) or real_build(self, *a, **k))
+    client.cookies.set("access_token", create_access_token(user.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()["data"]
+    assert body["tailoring_report"]["selection"]["fit_failed"] is False
+    assert body["page_count"] <= 2
+    assert min(builds) >= 10.5
+    assert len(builds) <= 12, builds

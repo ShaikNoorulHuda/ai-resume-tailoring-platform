@@ -56,3 +56,42 @@ def test_resume_version_deleted_when_job_description_deleted(db_session):
 
     remaining = db_session.query(ResumeVersion).count()
     assert remaining == 0
+
+
+def _make_user_and_jd(db_session):
+    user = User(id=str(uuid.uuid4()), email=f"{uuid.uuid4().hex[:8]}@example.com", password_hash="x",
+                full_name="Owner", role=UserRole.USER)
+    db_session.add(user)
+    db_session.commit()
+    jd = JobDescription(user_id=user.id, title="Role", source="pasted", raw_text="Build APIs.")
+    db_session.add(jd)
+    db_session.commit()
+    return user, jd
+
+
+def test_resume_version_edit_columns_default_to_none(db_session):
+    user, jd = _make_user_and_jd(db_session)
+    version = ResumeVersion(
+        user_id=user.id, job_description_id=jd.id, version_number=1,
+        structured_profile={}, ats_score={}, match_result={}, pdf_storage_path="x.pdf",
+    )
+    db_session.add(version)
+    db_session.commit()
+    assert version.generated_profile is None
+    assert version.edited_at is None
+    assert version.page_count is None
+
+
+def test_serializer_exposes_edit_fields(db_session):
+    from app.core.version_serializers import _serialize_version
+    user, jd = _make_user_and_jd(db_session)
+    version = ResumeVersion(
+        user_id=user.id, job_description_id=jd.id, version_number=1, structured_profile={"summary": "x"},
+        ats_score={"score": 1}, match_result={"overall_score": 2}, pdf_storage_path="x.pdf", page_count=2,
+    )
+    db_session.add(version)
+    db_session.commit()
+    body = _serialize_version(version, "Role")
+    assert body["page_count"] == 2
+    assert body["is_edited"] is False
+    assert body["edited_at"] is None
