@@ -17,6 +17,7 @@ _SECTION_HEADERS: dict[str, list[str]] = {
     "summary": [
         "SUMMARY", "PROFILE", "OBJECTIVE", "CAREER OBJECTIVE", "PROFESSIONAL SUMMARY", "CAREER SUMMARY",
         "PROFESSIONAL PROFILE", "EXECUTIVE SUMMARY", "ABOUT ME", "ABOUT", "PERSONAL STATEMENT", "CAREER PROFILE",
+        "PERSONAL PROFILE",
     ],
     "languages": ["LANGUAGES"],
     "achievements": ["ACHIEVEMENTS", "AWARDS", "HONOURS", "HONORS", "AWARDS & ACHIEVEMENTS", "ACHIEVEMENTS & AWARDS"],
@@ -231,10 +232,13 @@ def extract_skills(sections: dict[str, str]) -> tuple[dict, Provenance]:
 # text in an editable field (not corrupted structured data or a wrong
 # provenance claim) — a real fix needs multi-line-aware matching, left
 # for a later hardening pass rather than this task.
+# Each date may sit in [brackets] or (parens) — "[Sep 2024] – [Present]" is
+# a common UK Word template — and the brackets are part of the match so
+# _remove_date_range strips them with the dates.
 _DATE_RANGE_RE = re.compile(
-    r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4})"
-    r"\s*(?:-|–|to)\s*"
-    r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4}|Present|Current)",
+    r"[\[(]?\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4})[\])]?"
+    r"\s*(?:-|–|—|to)\s*"
+    r"[\[(]?((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}|\d{1,2}/\d{4}|\d{4}|Present|Current)\b[\])]?",
     re.IGNORECASE,
 )
 
@@ -386,8 +390,13 @@ def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]
             # already the description paragraph, not an institution line.
             # Pull institution out of the header itself: the common
             # "<degree>, <institution>" convention, split on the last comma.
+            # "<degree> – <institution>" is checked first: an institution
+            # name may itself hold a comma ("University of X, London").
             header = _remove_date_range(lines[0], date_match)
-            if "," in header:
+            dash_parts = re.split(r"\s[-–]\s", header, maxsplit=1)
+            if len(dash_parts) == 2:
+                degree, institution = dash_parts[0].strip(), dash_parts[1].strip()
+            elif "," in header:
                 degree, institution = (p.strip() for p in header.rsplit(",", 1))
             else:
                 degree = header or degree
@@ -408,6 +417,36 @@ def extract_education(sections: dict[str, str]) -> tuple[list[dict], Provenance]
 
 
 _YEAR_RE = re.compile(r"(19|20)\d{2}")
+_PROJECT_TITLE_MAX_CHARS = 100
+
+
+def _prose_title_indices(lines: list[str]) -> list[int]:
+    """Project titles with no year, in a block whose bullets are full
+    sentences (a Word export loses the bullet glyphs, so every line is
+    bare). A title is a short, un-bulleted line that starts with a capital,
+    doesn't end a sentence, follows a finished sentence (so the first half
+    of a hard-wrapped bullet never counts) and is followed by a line that
+    starts with a capital or glyph (so the wrap's lower-case continuation
+    rules it out too). Only trusted when the block opens with a title and
+    has at least two; otherwise [] and the caller keeps one item per line."""
+    rows = [(i, line.strip()) for i, line in enumerate(lines) if line.strip()]
+    titles = []
+    for n, (i, text) in enumerate(rows):
+        prev = rows[n - 1][1] if n else None
+        nxt = rows[n + 1][1] if n + 1 < len(rows) else None
+        if (
+            len(text) <= _PROJECT_TITLE_MAX_CHARS
+            and not text.startswith(tuple(_BULLET_CHARS))
+            and (text[0].isupper() or text[0].isdigit())
+            and not text.endswith((".", "!", "?", ":", ";", ","))
+            and (prev is None or prev.endswith(_SENTENCE_END))
+            and nxt is not None
+            and (nxt[0].isupper() or nxt.startswith(tuple(_BULLET_CHARS)))
+        ):
+            titles.append(i)
+    if len(titles) < 2 or titles[0] != rows[0][0]:
+        return []
+    return titles
 
 
 def extract_projects(sections: dict[str, str]) -> tuple[list[str], Provenance]:
@@ -427,7 +466,7 @@ def extract_projects(sections: dict[str, str]) -> tuple[list[str], Provenance]:
         i
         for i, line in enumerate(lines)
         if line.strip() and not line.strip().startswith(tuple(_BULLET_CHARS)) and _YEAR_RE.search(line)
-    ]
+    ] or _prose_title_indices(lines)
     if not header_idx:
         # No detectable per-project headers -- fall back to one non-empty
         # line per item, same as the other simple-list sections.
