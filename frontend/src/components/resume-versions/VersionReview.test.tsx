@@ -82,7 +82,7 @@ describe("VersionReview", () => {
     expect(url).toBe("/api/resume-versions/v1");
     expect(init.method).toBe("PUT");
     const sent = JSON.parse(init.body);
-    expect(sent.structured_profile.experience[0].description).toBe("Ran tests.");
+    expect(sent.structured_profile.experience[0].description).toBe("• Ran tests.");
     expect(sent.structured_profile.summary).toBe("Backend engineer.");
 
     // state now comes from the server: rescored tiles, warnings, clean again, Reset available
@@ -150,7 +150,25 @@ describe("VersionReview", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     });
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(sent.structured_profile.experience[0].description).toBe("Built APIs.\nRan tests.\nShipped v2.");
+    expect(sent.structured_profile.experience[0].description).toBe("• Built APIs.\n• Ran tests.\n• Shipped v2.");
+  });
+
+  it("shows unpunctuated stored bullets one per box and saves them separately", async () => {
+    const stored = makeVersion();
+    stored.structured_profile.experience[0].description = "• Built Python APIs\n• Deployed Docker services";
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: stored, error: null }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VersionReview initial={stored} />);
+    const boxes = screen.getAllByRole("textbox", { name: /^Engineer bullet/ }) as HTMLTextAreaElement[];
+    expect(boxes.map((b) => b.value)).toEqual(["Built Python APIs", "Deployed Docker services"]);
+    expect(screen.queryByLabelText("Unsaved changes")).toBeNull();
+
+    fireEvent.change(boxes[1], { target: { value: "Deployed Docker services on AWS" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.structured_profile.experience[0].description).toBe("• Built Python APIs\n• Deployed Docker services on AWS");
   });
 
   it("moves focus to the section heading after removing a job", () => {

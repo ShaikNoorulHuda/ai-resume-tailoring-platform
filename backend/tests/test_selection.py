@@ -83,7 +83,7 @@ def test_projects_top_four_by_score_zero_scores_dropped():
     assert titles == ["NLP chatbot", "Docker lab", "AWS pipeline", "Python CLI"]
     omitted = {o["title"]: o for o in selection["omitted"] if o["kind"] == "project"}
     assert omitted["Churn model"]["reason"] == "low_match"
-    assert omitted["Churn model"]["content"] == _project("Churn model", "Built a churn model in Excel.")
+    assert split_project(omitted["Churn model"]["content"]) == ("Churn model", ["Built a churn model in Excel."])
     assert omitted["Churn model"]["detail"].startswith("matches 0 of ")
 
 
@@ -167,8 +167,11 @@ def test_small_resume_is_unchanged():
         "certifications": ["AWS Certified Developer"], "languages": [], "achievements": ["Won award"],
     }
     selected, selection = select(small, JD)
-    assert selected["experience"] == small["experience"]
-    assert selected["projects"] == small["projects"]
+    # Same content; descriptions come back in the canonical "• "-marked form.
+    assert [{**e, "description": split_bullets(e["description"])} for e in selected["experience"]] == [
+        {**e, "description": split_bullets(e["description"])} for e in small["experience"]
+    ]
+    assert [split_project(p) for p in selected["projects"]] == [split_project(p) for p in small["projects"]]
     assert selected["certifications"] == small["certifications"]
     assert selected["achievements"] == small["achievements"]
     assert selection["omitted"] == []

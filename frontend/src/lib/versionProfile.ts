@@ -1,20 +1,48 @@
 import type { OmittedItem, ResumeProfile } from "@/lib/types";
 
-// Mirrors backend/app/core/resume_text.py: descriptions and projects are
-// newline-separated; a project's first line is its title.
+// Mirrors backend/app/core/resume_text.py exactly (split_bullets, join_bullets,
+// split_project, join_project) — the review page must read a description the
+// way the backend renders it. Test cases are shared with
+// backend/tests/test_resume_text.py.
 const LEADING_BULLET = /^[•◦▪‣●○■\-*–—]+\s*/;
+// Python's str.splitlines() boundaries.
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
+const SENTENCE_END = [".", "!", "?", ":", ";"];
 
+// Every description this app writes marks each bullet, so a bullet without
+// closing punctuation is never read back as a continuation of the previous one.
+export const BULLET_MARK = "• ";
+
+const stripBullet = (line: string) => line.trim().replace(LEADING_BULLET, "").trim();
+
+/** A line starting with a bullet glyph always starts a new bullet; a glyph-less
+ * line continues the previous bullet only when that one didn't end a sentence
+ * (hard-wrapped PDF text). */
 export function splitBullets(description: string | null | undefined): string[] {
   if (!description) return [];
-  return description
-    .split("\n")
-    .map((line) => line.trim().replace(LEADING_BULLET, "").trim())
-    .filter(Boolean);
+  const bullets: string[] = [];
+  for (const raw of description.split(LINE_BREAK)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const startsNew = LEADING_BULLET.test(line);
+    const text = stripBullet(line);
+    if (!text) continue;
+    const last = bullets.at(-1);
+    if (last !== undefined && !startsNew && !SENTENCE_END.some((end) => last.endsWith(end))) {
+      bullets[bullets.length - 1] = `${last} ${text}`;
+    } else {
+      bullets.push(text);
+    }
+  }
+  return bullets;
 }
 
+const oneLine = (text: string) =>
+  text.split(LINE_BREAK).map((part) => part.trim()).filter(Boolean).join(" ");
+
 export function joinBullets(bullets: string[]): string | null {
-  const cleaned = bullets.map((b) => b.trim()).filter(Boolean);
-  return cleaned.length ? cleaned.join("\n") : null;
+  const cleaned = bullets.map(oneLine).filter(Boolean);
+  return cleaned.length ? cleaned.map((b) => BULLET_MARK + b).join("\n") : null;
 }
 
 export function splitProject(project: string): { title: string; bullets: string[] } {
@@ -42,12 +70,20 @@ export function removeItem<T>(items: T[], index: number): T[] {
 
 const heading = (title: string, company: string | null) => [title, company].filter(Boolean).join(" – ");
 
+// Brought-back text may predate the marked form (older versions), so re-mark it.
+const canonicalProject = (project: string) => {
+  const { title, bullets } = splitProject(project);
+  return joinProject(title, bullets);
+};
+
 export function addBack(profile: ResumeProfile, item: OmittedItem): ResumeProfile {
   switch (item.kind) {
     case "project":
-      return { ...profile, projects: [...profile.projects, item.content] };
+      return { ...profile, projects: [...profile.projects, canonicalProject(item.content)] };
     case "experience":
-      return item.entry ? { ...profile, experience: [...profile.experience, item.entry] } : profile;
+      return item.entry
+        ? { ...profile, experience: [...profile.experience, { ...item.entry, description: joinBullets(splitBullets(item.entry.description)) }] }
+        : profile;
     case "experience_bullet": {
       if (!profile.experience.length) return profile;
       const found = profile.experience.findIndex((e) => heading(e.title, e.company) === item.parent?.title);
@@ -81,7 +117,7 @@ export function addBack(profile: ResumeProfile, item: OmittedItem): ResumeProfil
 }
 
 export function swapProject(profile: ResumeProfile, keptIndex: number, item: OmittedItem): ResumeProfile {
-  return { ...profile, projects: profile.projects.map((p, i) => (i === keptIndex ? item.content : p)) };
+  return { ...profile, projects: profile.projects.map((p, i) => (i === keptIndex ? canonicalProject(item.content) : p)) };
 }
 
 export function fieldDomId(where: string): string {

@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from app.core.resume_text import join_bullets, split_bullets, strip_bullet
+from app.core.resume_text import split_bullets, strip_bullet
 
 Provenance = Literal["explicit", "inferred", "missing"]
 
@@ -345,7 +345,8 @@ def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance
                 "company": company,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
-                "description": join_bullets(split_bullets("\n".join(description_lines))) if description_lines else None,
+                # Unmarked, one bullet per line — the parser's stored form is unchanged.
+                "description": ("\n".join(split_bullets("\n".join(description_lines))) or None) if description_lines else None,
             }
         )
     return entries, "explicit"

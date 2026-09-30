@@ -45,9 +45,24 @@ def split_bullets(description: str | None) -> list[str]:
     return bullets
 
 
+BULLET_MARK = "• "
+
+
+def _one_line(text: str) -> str:
+    return " ".join(part.strip() for part in text.splitlines() if part.strip())
+
+
 def join_bullets(bullets: list[str]) -> str | None:
-    cleaned = [b.strip() for b in bullets if b and b.strip()]
-    return "\n".join(cleaned) if cleaned else None
+    """The canonical form for every description this app writes (selection,
+    tailoring, page fit, edits): one "• "-marked line per bullet. The mark
+    makes the text split-stable — `split_bullets` always starts a new bullet
+    on a glyph, so a bullet without closing punctuation is never read back
+    as the continuation of the one before it. Line breaks inside a bullet
+    are flattened for the same reason. (Raw parsed resume text keeps its
+    own unmarked form; see resume_parser.structure.)"""
+    cleaned = [_one_line(b) for b in bullets if b and b.strip()]
+    cleaned = [b for b in cleaned if b]
+    return "\n".join(BULLET_MARK + b for b in cleaned) if cleaned else None
 
 
 def split_project(project: str) -> tuple[str, list[str]]:
