@@ -1,6 +1,15 @@
 from urllib.parse import quote
 
 
+def _content_disposition(kind: str, filename: str) -> str:
+    ascii_only = filename.encode("ascii", "ignore").decode("ascii")
+    safe_ascii = ascii_only.replace("\\", "\\\\").replace('"', '\\"') or "download"
+    header = f'{kind}; filename="{safe_ascii}"'
+    if ascii_only != filename:
+        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return header
+
+
 def content_disposition_attachment(filename: str) -> str:
     """Builds a `Content-Disposition: attachment` header value safe to hand
     to Starlette's Response(headers=...) -- HTTP header values must be
@@ -16,9 +25,10 @@ def content_disposition_attachment(filename: str) -> str:
     support it -- effectively all of them -- and is only added when the
     filename actually has a non-ASCII character, so a plain ASCII filename's
     header is byte-for-byte unchanged from before this function existed."""
-    ascii_only = filename.encode("ascii", "ignore").decode("ascii")
-    safe_ascii = ascii_only.replace("\\", "\\\\").replace('"', '\\"') or "download"
-    header = f'attachment; filename="{safe_ascii}"'
-    if ascii_only != filename:
-        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
-    return header
+    return _content_disposition("attachment", filename)
+
+
+def content_disposition_inline(filename: str) -> str:
+    """Same encoding rules as the attachment variant, but tells the browser
+    to display the file (the in-app PDF preview iframe) instead of saving it."""
+    return _content_disposition("inline", filename)
