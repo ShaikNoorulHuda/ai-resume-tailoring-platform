@@ -13,7 +13,7 @@ const JD_TITLE = "E2E Senior Python Engineer";
 // that's a product concern for a real LLM, out of scope for a fake one.
 test("upload a resume, analyze a job description, and tailor a version", async ({ page }) => {
   await page.goto("/resume");
-  await page.setInputFiles('input[type="file"]', path.join(__dirname, "fixtures", "resume.txt"));
+  await page.setInputFiles('input[type="file"]', path.join(__dirname, "fixtures", "resume-no-sql.txt"));
   // ResumeUpload calls router.refresh() on success, swapping ResumeUpload
   // for ResumeEditor (rendering the parsed resume) -- wait for that swap
   // rather than a fixed timeout.
@@ -34,6 +34,15 @@ test("upload a resume, analyze a job description, and tailor a version", async (
 
   await page.getByRole("button", { name: "Analyze Match" }).click();
   await expect(page.getByText(/% Match/)).toBeVisible({ timeout: 15_000 });
+
+  // SQL isn't in this fixture resume, so it shows as a missing keyword.
+  // "I have this" loads the resume client-side (GET /api/resume) and saves
+  // the confirmation to skill evidence (PUT /api/resume).
+  await page.getByRole("button", { name: /sql · I have this/i }).click();
+  await expect(page.getByText(/Where did you use/)).toBeVisible();
+  await expect(page.getByText("Couldn't load your resume")).toBeHidden();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText(/confirmed — re-run to count it/i)).toBeVisible();
 
   await page.getByRole("button", { name: "Tailor Resume" }).click();
   await expect(page.getByText(/^v1$/)).toBeVisible({ timeout: 15_000 });
