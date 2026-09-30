@@ -23,11 +23,16 @@ Layout rules that keep it looking designed rather than generated:
 
 from __future__ import annotations
 
+import copy
 import math
 import re
+import threading
+from collections import defaultdict
 from pathlib import Path
 
+from fontTools import ttLib
 from fpdf import FPDF, XPos, YPos
+from fpdf.fonts import SubsetMap, TTFFont
 
 from app.pdf.base import ResumeTemplate, sanitize_text
 from app.core.resume_text import split_bullets, split_project
@@ -39,6 +44,11 @@ _MARGIN_BOTTOM = 14.0
 _NAME_SIZE = 24
 _CONTACT_SIZE = 10.5
 _HEADING_SIZE = 12
+# Body-size floors: a generated (tailored) profile never goes below 10.5pt;
+# a user's own edits render as-is, down the whole ladder.
+TAILORED_MIN_BODY_SIZE = 10.5
+USER_EDIT_MIN_BODY_SIZE = 10.0
+
 _ACCENT_RGB = (31, 56, 100)  # deep navy for section titles / rule
 _LINK_RGB = (17, 85, 204)
 
@@ -72,10 +82,66 @@ def _light_sanitize(text: object) -> str:
     return "".join(c if (ord(c) < 256 or c in _CALIBRI_EXTRA_CHARS) else "?" for c in str(text))
 
 
+# Parsing a Calibri file (cmap + glyph widths) is about a third of a whole
+# build, and the page fit builds many times, so each style is parsed once
+# per process. Every document still gets its own TTFFont (own subset map,
+# font descriptor, width table and a freshly opened font file for output's
+# subsetting, which mutates it) — only the read-only parse results are
+# shared. Prototypes are built under a lock; worker threads render
+# concurrently.
+_FONT_PROTOTYPES: dict[tuple[str, str], TTFFont] = {}
+_FONT_LOCK = threading.Lock()
+
+
+def _font_prototype(style: str, path: Path) -> TTFFont:
+    with _FONT_LOCK:
+        proto = _FONT_PROTOTYPES.get((style, str(path)))
+        if proto is None:
+            scratch = FPDF()
+            scratch.add_font("Calibri", style, str(path))
+            proto = scratch.fonts[f"calibri{style}"]
+            proto.ttfont.close()  # everything later documents read is already parsed out
+            _FONT_PROTOTYPES[(style, str(path))] = proto
+        return proto
+
+
+def _add_cached_font(pdf: FPDF, style: str, path: Path) -> None:
+    """`pdf.add_font("Calibri", style, path)` without re-parsing the file."""
+    proto = _font_prototype(style, path)
+    font = copy.copy(proto)
+    font.i = len(pdf.fonts) + 1
+    font.ttfont = ttLib.TTFont(str(path), recalcTimestamp=False, fontNumber=0, lazy=True)
+    font.cw = defaultdict(proto.cw.default_factory, proto.cw)
+    font.desc = copy.copy(proto.desc)
+    font.missing_glyphs = []
+    font.subset = SubsetMap(font, [ord(c) for c in _subset_identities(pdf)])
+    pdf.fonts[proto.fontkey] = font
+
+
+def _subset_identities(pdf: FPDF) -> str:
+    # Same reserved characters TTFFont.__init__ maps 1:1 into the subset.
+    identities = "\x00 \r\n"
+    if pdf.str_alias_nb_pages:
+        identities += "0123456789" + pdf.str_alias_nb_pages
+    return identities
+
+
+def _discard(pdf: FPDF) -> None:
+    """Closes the font files of a document that will never be output()."""
+    for font in pdf.fonts.values():
+        close = getattr(font, "close", None)
+        if close is not None:
+            close()
+
+
 def _register_font(pdf: FPDF) -> str:
     if all((_CALIBRI_DIR / fname).exists() for fname in _CALIBRI_FILES.values()):
         for style, fname in _CALIBRI_FILES.items():
-            pdf.add_font("Calibri", style, str(_CALIBRI_DIR / fname))
+            try:
+                _add_cached_font(pdf, style, _CALIBRI_DIR / fname)
+            except Exception:  # an fpdf internals change must never break rendering
+                pdf.fonts.pop(f"calibri{style}", None)
+                pdf.add_font("Calibri", style, str(_CALIBRI_DIR / fname))
         return "Calibri"
     return "Helvetica"
 
@@ -127,18 +193,42 @@ class OriginalStyleTemplate(ResumeTemplate):
         fit is `app.core.selection.fit_to_two_pages`' job."""
         terms = list(highlight_terms or [])
         pdf: FPDF | None = None
-        for body_size, leading in self._LADDER:
-            if body_size < min_body_size:
-                break
+        for body_size, leading in self._steps(min_body_size):
+            if pdf is not None:
+                _discard(pdf)
             pdf = self._build(profile, terms, body_size, leading)
             if pdf.page <= 2:
                 break
         assert pdf is not None
         return bytes(pdf.output()), pdf.page
 
+    def measure(
+        self, profile: dict, *, highlight_terms: list[str] | None = None, min_body_size: float = 10.0
+    ) -> tuple[int, float]:
+        """(page count, pages filled) at the smallest allowed setting — the
+        cheapest answer to "can this fit two pages at all?". Lays the
+        document out once and never serialises it (no `output()`). `pages
+        filled` is fractional (1.5 = page two half full) so a caller can
+        estimate how far over it is."""
+        body_size, leading = self._steps(min_body_size)[-1]
+        pdf = self._build(profile, list(highlight_terms or []), body_size, leading)
+        used = (pdf.get_y() - _MARGIN_TOP) / (pdf.page_break_trigger - _MARGIN_TOP)
+        _discard(pdf)
+        return pdf.page, pdf.page - 1 + min(max(used, 0.0), 1.0)
+
+    def _steps(self, min_body_size: float) -> list[tuple[float, float]]:
+        return [step for step in self._LADDER if step[0] >= min_body_size]
+
     # ------------------------------------------------------------------ build
 
     def _build(self, profile: dict, highlight_terms: list[str], body_size: float, leading: float = 0.47) -> FPDF:
+        # All layout state (self._pdf, self._body, ...) lives on a throwaway
+        # copy, never on this instance: TEMPLATES holds one shared instance
+        # and renders run concurrently (threadpool routes, the page fit in a
+        # worker thread).
+        return copy.copy(self)._build_document(profile, highlight_terms, body_size, leading)
+
+    def _build_document(self, profile: dict, highlight_terms: list[str], body_size: float, leading: float) -> FPDF:
         pdf = FPDF(format="A4")
         font = _register_font(pdf)
         self._pdf = pdf

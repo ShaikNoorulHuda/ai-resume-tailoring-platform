@@ -1,3 +1,5 @@
+import asyncio
+import copy
 import logging
 import time
 
@@ -23,6 +25,7 @@ from app.models.job_description import JobDescription
 from app.models.resume_version import ResumeVersion
 from app.models.user import User
 from app.pdf.classic_ats import TEMPLATES as CLASSIC_TEMPLATES
+from app.pdf.original_style import TAILORED_MIN_BODY_SIZE
 from app.pdf.original_style import TEMPLATES as ORIGINAL_STYLE_TEMPLATES
 from app.schemas.job_description import JobDescriptionCreate
 
@@ -315,12 +318,21 @@ async def _tailor_for_job_description(
         db.rollback()
         logger.warning("usage_tracking.record_event failed for a resume tailoring", exc_info=True)
 
-    highlight_terms = tailoring_report.get("evidenced_terms") or []
-    fit = fit_to_two_pages(
-        tailored_profile,
-        jd.analysis,
-        lambda profile: TEMPLATES["original_style"].render_with_pages(
-            profile, highlight_terms=highlight_terms, min_body_size=10.5
+    highlight_terms = list(tailoring_report.get("evidenced_terms") or [])
+    template = TEMPLATES["original_style"]
+    # The page fit lays the PDF out several times (CPU-bound, seconds for a
+    # long master resume), so it runs in a worker thread instead of freezing
+    # the event loop. Only plain dicts/lists cross over — no session or ORM
+    # object is touched inside the thread.
+    fit = await asyncio.to_thread(
+        fit_to_two_pages,
+        copy.deepcopy(tailored_profile),  # may share nested dicts with ORM-loaded JSON
+        copy.deepcopy(jd.analysis),
+        lambda profile: template.render_with_pages(
+            profile, highlight_terms=highlight_terms, min_body_size=TAILORED_MIN_BODY_SIZE
+        ),
+        measure=lambda profile: template.measure(
+            profile, highlight_terms=highlight_terms, min_body_size=TAILORED_MIN_BODY_SIZE
         ),
     )
     tailored_profile = fit.profile
