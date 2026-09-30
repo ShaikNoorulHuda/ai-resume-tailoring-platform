@@ -98,7 +98,8 @@ export function TailoredVersionsPanel({
 
       {latest?.match_result?.keyword_match && <KeywordMatchCard match={latest.match_result.keyword_match} />}
 
-      {latest?.tailoring_report && (
+      {/* An edited version tailored before reports existed gets a selection-only view (no stats to show). */}
+      {latest?.tailoring_report && "bullets_total" in latest.tailoring_report && (
         <TailoringReportCard report={latest.tailoring_report} versionNumber={latest.version_number} />
       )}
 

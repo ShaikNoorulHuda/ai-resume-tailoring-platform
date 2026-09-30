@@ -6,14 +6,18 @@ from app.models.resume_version import ResumeVersion
 
 def _report_view(version: ResumeVersion) -> dict | None:
     """The stored report, with `selection.omitted` recomputed against the
-    user's edits (the stored list itself is never mutated)."""
+    user's edits (the stored report itself is never mutated). A version
+    tailored before selection existed (no `selection`, or no report at all)
+    still gets its "removed by you" items — its original list is just empty."""
     report = version.tailoring_report
-    if not report or version.generated_profile is None or "selection" not in report:
+    if version.generated_profile is None:
         return report
-    view = copy.deepcopy(report)
-    view["selection"]["omitted"] = recompute_omitted(
-        report["selection"].get("omitted") or [], version.generated_profile, version.structured_profile
+    view = copy.deepcopy(report) if report else {}
+    selection = view.get("selection") or {"kept": [], "omitted": [], "fit_failed": False}
+    selection["omitted"] = recompute_omitted(
+        selection.get("omitted") or [], version.generated_profile, version.structured_profile
     )
+    view["selection"] = selection
     return view
 
 

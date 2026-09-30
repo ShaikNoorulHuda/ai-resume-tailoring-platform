@@ -107,3 +107,43 @@ def test_serializer_recomputes_omitted_for_edited_versions():
     body = _serialize_version(version, "Role")
     assert [o["id"] for o in body["tailoring_report"]["selection"]["omitted"]] == ["skill-1"]
     assert [o["id"] for o in version.tailoring_report["selection"]["omitted"]] == ["project-1", "skill-1"]
+
+
+def _version(report, edited=None, generated=GENERATED):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    return SimpleNamespace(
+        id="v", job_description_id="j", version_number=1, match_result={}, ats_score={},
+        created_at=datetime.now(timezone.utc), structured_profile=edited if edited is not None else GENERATED,
+        generated_profile=generated, tailoring_report=report, page_count=2, edited_at=datetime.now(timezone.utc),
+    )
+
+
+def test_serializer_offers_removed_items_for_versions_tailored_before_selection():
+    from app.core.version_serializers import _serialize_version
+
+    edited = {**GENERATED, "certifications": []}
+    report = {"summary": "kept_source", "bullets_total": 2, "evidenced_terms": []}
+    version = _version(report, edited)
+    omitted = _serialize_version(version, "Role")["tailoring_report"]["selection"]["omitted"]
+    assert [(o["kind"], o["content"], o["reason"]) for o in omitted] == [("certification", "AWS Cert", "removed_by_you")]
+    assert _serialize_version(version, "Role")["tailoring_report"]["bullets_total"] == 2
+    assert "selection" not in version.tailoring_report  # the stored report is never written to
+
+
+def test_serializer_offers_removed_items_when_the_report_is_missing():
+    from app.core.version_serializers import _serialize_version
+
+    version = _version(None, {**GENERATED, "certifications": []})
+    view = _serialize_version(version, "Role")["tailoring_report"]
+    assert [o["content"] for o in view["selection"]["omitted"]] == ["AWS Cert"]
+    assert version.tailoring_report is None
+
+
+def test_serializer_leaves_unedited_reports_alone():
+    from app.core.version_serializers import _serialize_version
+
+    assert _serialize_version(_version(None, generated=None), "Role")["tailoring_report"] is None
+    report = {"summary": "kept_source"}
+    assert _serialize_version(_version(report, generated=None), "Role")["tailoring_report"] == report
