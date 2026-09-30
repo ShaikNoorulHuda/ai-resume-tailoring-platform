@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.resume_text import experience_bullets, split_bullets, split_project
 from app.core.selection import (
     MAX_PROJECTS,
@@ -241,3 +243,155 @@ def test_fit_marks_failure_when_nothing_left_to_drop():
     assert len(result.profile["projects"]) == MIN_PROJECTS
     # jobs are never removed and keep at least one bullet
     assert all(split_bullets(e["description"]) for e in result.profile["experience"])
+
+
+# --- batched page fit: same result as dropping one item per render, far fewer renders
+
+import copy as _copy
+import math as _math
+
+from app.core.selection import _drop, _fit_candidates
+
+
+def _big_tailored(jobs: int = 6, bullets: int = 6, projects: int = 4) -> dict:
+    return {
+        "experience": [
+            {"title": f"Engineer {n}", "company": f"Co {n}", "description": "\n".join(
+                f"• Built Python service {n}.{k} with Docker and wrote the runbook for the on-call team." for k in range(bullets)
+            )}
+            for n in range(jobs)
+        ],
+        "projects": [
+            _project(f"Project {n}", *[f"• Shipped PyTorch feature {n}.{k}." for k in range(4)]) for n in range(projects)
+        ],
+        "skills": {"programming": ["Python", "Java", "Go"], "tools": ["Docker", "Excel", "Jira", "Figma"]},
+        "key_skills": [],
+    }
+
+
+def _chars(profile: dict) -> int:
+    total = sum(len(b) + 40 for e in profile["experience"] for b in split_bullets(e["description"]))
+    total += sum(len(p) + 60 for p in profile["projects"])
+    return total + sum(len(s) + 2 for v in profile["skills"].values() for s in v)
+
+
+def _counting_measure(chars_per_page: int):
+    calls = {"measure": 0, "render": 0}
+
+    def measure(profile):
+        calls["measure"] += 1
+        filled = _chars(profile) / chars_per_page
+        return max(1, _math.ceil(filled)), filled
+
+    def render(profile):
+        calls["render"] += 1
+        filled = _chars(profile) / chars_per_page
+        return b"%PDF", max(1, _math.ceil(filled))
+
+    return calls, measure, render
+
+
+def _one_at_a_time(profile: dict, fits) -> tuple[dict, list[tuple[str, str]]]:
+    """Reference: drop the next item, check, repeat — no render budget."""
+    weights = weighted_keywords(JD)
+    current = _copy.deepcopy(profile)
+    dropped = []
+    while not fits(current):
+        candidates = _fit_candidates(current, weights)
+        if not candidates:
+            break
+        _, _, kind, i, j = min(candidates, key=lambda c: (c[0], c[1], -c[3], -c[4]))
+        record = _drop(current, kind, i, j)
+        dropped.append((record["kind"], record["content"]))
+    return current, dropped
+
+
+@pytest.mark.parametrize("fraction", [0.97, 0.9, 0.8, 0.7, 0.6, 0.5])
+def test_batched_fit_matches_dropping_one_at_a_time(fraction):
+    profile = _big_tailored()
+    chars_per_page = int(_chars(profile) * fraction / 2)
+    calls, measure, render = _counting_measure(chars_per_page)
+    result = fit_to_two_pages(profile, JD, render, measure=measure)
+    expected, expected_dropped = _one_at_a_time(profile, lambda p: _chars(p) <= 2 * chars_per_page)
+    assert result.fit_failed is False
+    assert result.pages <= 2
+    assert result.profile == expected
+    assert [(d["kind"], d["content"]) for d in result.dropped] == expected_dropped
+    assert calls["measure"] + calls["render"] <= 14, calls
+
+
+def test_batched_fit_is_not_capped_by_the_render_budget():
+    from app.core.selection import MAX_FIT_RENDERS
+
+    profile = _big_tailored(jobs=10, bullets=6, projects=6)
+    chars_per_page = int(_chars(profile) * 0.5 / 2)
+    calls, measure, render = _counting_measure(chars_per_page)
+    result = fit_to_two_pages(profile, JD, render, measure=measure)
+    _, expected_dropped = _one_at_a_time(profile, lambda p: _chars(p) <= 2 * chars_per_page)
+    assert len(expected_dropped) > MAX_FIT_RENDERS
+    assert result.fit_failed is False
+    assert len(result.dropped) == len(expected_dropped)
+    assert calls["measure"] + calls["render"] < MAX_FIT_RENDERS
+
+
+def test_batched_fit_renders_the_final_pdf_once_with_the_full_ladder():
+    profile = _big_tailored()
+    chars_per_page = int(_chars(profile) * 0.7 / 2)
+    calls, measure, _ = _counting_measure(chars_per_page)
+    rendered = []
+
+    def render(p):
+        rendered.append(_copy.deepcopy(p))
+        return b"%PDF-final", 2
+
+    result = fit_to_two_pages(profile, JD, render, measure=measure)
+    assert rendered == [result.profile]
+    assert result.pdf == b"%PDF-final"
+
+
+def test_batched_fit_heavy_overflow_fits_within_the_render_budget():
+    from app.core.selection import MAX_FIT_RENDERS
+
+    profile = _big_tailored(jobs=20, bullets=6, projects=10)
+    chars_per_page = int(_chars(profile) * 0.5 / 2)
+    calls, measure, render = _counting_measure(chars_per_page)
+    result = fit_to_two_pages(profile, JD, render, measure=measure)
+    expected, expected_dropped = _one_at_a_time(profile, lambda p: _chars(p) <= 2 * chars_per_page)
+    assert len(expected_dropped) > 2 * MAX_FIT_RENDERS
+    assert result.fit_failed is False
+    assert result.profile == expected
+    assert calls["measure"] + calls["render"] <= MAX_FIT_RENDERS
+
+
+def test_batched_fit_with_non_monotonic_pages_returns_a_fitting_state_whose_predecessor_overflows():
+    """If page count is not monotonic in the number of drops, the search
+    still returns a state that fits and whose one-fewer-drop state was
+    measured and overflows (a local minimum of the drop prefix)."""
+    profile = _big_tailored()
+    total = len(_one_at_a_time(profile, lambda p: False)[1])
+    fitting = {total - 3, total - 2, total - 1, total, 5}  # a lone early "fits" at k=5
+    measured: dict[int, int] = {}
+    k_by_chars = {}
+
+    def k_of(p):
+        return k_by_chars[_chars(p)]
+
+    # map each drop-prefix state to its k via its character count (strictly decreasing)
+    state = _copy.deepcopy(profile)
+    weights = weighted_keywords(JD)
+    k_by_chars[_chars(state)] = 0
+    for k in range(1, total + 1):
+        _, _, kind, i, j = min(_fit_candidates(state, weights), key=lambda c: (c[0], c[1], -c[3], -c[4]))
+        _drop(state, kind, i, j)
+        k_by_chars[_chars(state)] = k
+
+    def measure(p):
+        k = k_of(p)
+        measured[k] = 1 if k in fitting else 3
+        return measured[k], float(measured[k])
+
+    result = fit_to_two_pages(profile, JD, lambda p: (b"%PDF", 1 if k_of(p) in fitting else 3), measure=measure)
+    k = len(result.dropped)
+    assert result.fit_failed is False
+    assert k in fitting
+    assert measured.get(k - 1) == 3

@@ -157,3 +157,22 @@ def test_pdf_inline_flag_sets_inline_disposition(setup):
     download = client.get(f"/api/resume-versions/{version.id}/pdf")
     assert inline.headers["content-disposition"].startswith("inline;")
     assert download.headers["content-disposition"].startswith("attachment;")
+
+
+def test_reset_rerenders_the_generated_profile_at_the_tailored_floor(setup, monkeypatch):
+    from app.pdf.original_style import TEMPLATES
+
+    client, user, other, version, *_ = setup
+    template = TEMPLATES["original_style"]
+    real = template.render_with_pages
+    floors: list[float] = []
+
+    def spy(profile, **kwargs):
+        floors.append(kwargs.get("min_body_size", 10.0))
+        return real(profile, **kwargs)
+
+    monkeypatch.setattr(template, "render_with_pages", spy)
+    client.put(f"/api/resume-versions/{version.id}", json={"structured_profile": _edited(summary="Changed.")}, headers=CSRF)
+    client.post(f"/api/resume-versions/{version.id}/reset", headers=CSRF)
+    # user edits render as-is down to 10pt; the generated profile keeps the tailored 10.5pt floor
+    assert floors == [10.0, 10.5]

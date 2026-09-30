@@ -112,3 +112,76 @@ def test_render_with_pages_min_body_size_stops_ladder_early():
     _, pages_full_ladder = template.render_with_pages(long_profile, min_body_size=10.0)
     _, pages_short_ladder = template.render_with_pages(long_profile, min_body_size=10.5)
     assert pages_short_ladder >= pages_full_ladder >= 2
+
+
+def _sized(n_jobs: int) -> dict:
+    return {**PROFILE, "experience": PROFILE["experience"] * n_jobs}
+
+
+def test_measure_reports_floor_pages_and_fraction_of_the_last_page():
+    template = OriginalStyleTemplate()
+    for n in (1, 6, 14):
+        profile = _sized(n)
+        pages, filled = template.measure(profile, min_body_size=10.5)
+        floor = template._build(profile, [], 10.5, 0.47)
+        assert pages == floor.page
+        assert pages - 1 < filled <= pages
+
+
+def test_measure_never_calls_output(monkeypatch):
+    from fpdf import FPDF
+
+    def boom(self, *a, **k):
+        raise AssertionError("measure must not serialise the PDF")
+
+    monkeypatch.setattr(FPDF, "output", boom)
+    assert OriginalStyleTemplate().measure(_sized(30), min_body_size=10.5)[0] >= 3
+
+
+def test_builds_do_not_share_state_between_threads():
+    from concurrent.futures import ThreadPoolExecutor
+
+    template = OriginalStyleTemplate()
+    small, large = _sized(1), _sized(14)
+    expected = {
+        id(small): (template.render_with_pages(small)[1], _text(template.render_with_pages(small)[0])),
+        id(large): (template.render_with_pages(large)[1], _text(template.render_with_pages(large)[0])),
+    }
+
+    def run(p):
+        pdf, pages = template.render_with_pages(p)
+        return id(p), (pages, _text(pdf))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(run, [small, large] * 6))
+    assert all(got == expected[key] for key, got in results)
+
+
+def test_cached_fonts_produce_the_same_pdf_as_registering_from_disk(monkeypatch):
+    """Parsed Calibri metrics are cached across builds; a PDF built from the
+    cache must be byte-identical to one built with fpdf's own add_font."""
+    import datetime
+
+    import app.pdf.original_style as original_style
+
+    if not all((original_style._CALIBRI_DIR / f).exists() for f in original_style._CALIBRI_FILES.values()):
+        import pytest
+
+        pytest.skip("Calibri not installed on this host")
+
+    stamp = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    profile = _sized(3)
+
+    def build_bytes() -> bytes:
+        pdf = OriginalStyleTemplate()._build(profile, ["Python"], 10.5, 0.47)
+        pdf.set_creation_date(stamp)
+        return bytes(pdf.output())
+
+    cached_first, cached_again = build_bytes(), build_bytes()
+
+    def no_cache(pdf, style, path):
+        pdf.add_font("Calibri", style, str(path))
+
+    monkeypatch.setattr(original_style, "_add_cached_font", no_cache)
+    from_disk = build_bytes()
+    assert cached_first == cached_again == from_disk

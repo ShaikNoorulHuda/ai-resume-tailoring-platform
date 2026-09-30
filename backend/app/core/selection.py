@@ -11,6 +11,7 @@ recorded (with its full text) so the review page can add it back.
 from __future__ import annotations
 
 import copy
+import math
 import uuid
 from dataclasses import dataclass, field
 from typing import Callable
@@ -242,29 +243,38 @@ _IRRELEVANT_JOB_KEEP_BULLETS = 1
 _RELEVANT_JOB_KEEP_BULLETS = 3
 
 
-def _fit_candidates(profile: dict, weights: dict[str, float]) -> list[tuple[int, float, str, int, int]]:
+def _fit_candidates(
+    profile: dict, weights: dict[str, float], score: Callable[[str], float] | None = None
+) -> list[tuple[int, float, str, int, int]]:
     """Every droppable item as (priority, score, kind, i, j); lower priority
-    drops first, then lower score, then later position."""
+    drops first, then lower score, then later position. `score` may be a
+    memoised `match_text(text, weights)[0]`."""
+    score = score or (lambda text: match_text(text, weights)[0])
     out: list[tuple[int, float, str, int, int]] = []
     projects = profile.get("projects") or []
     for i, project in enumerate(projects):
         title, bullets = split_project(project)
         for j in range(_PROJECT_KEEP_BULLETS, len(bullets)):
-            out.append((1, match_text(bullets[j], weights)[0], "project_bullet", i, j))
+            out.append((1, score(bullets[j]), "project_bullet", i, j))
         if len(projects) > MIN_PROJECTS:
-            out.append((2, match_text(project, weights)[0], "project", i, -1))
+            out.append((2, score(project), "project", i, -1))
     for i, entry in enumerate(profile.get("experience") or []):
         bullets = split_bullets(entry.get("description"))
-        score = match_text(" ".join([_heading(entry), *bullets]), weights)[0] + _RECENCY_BONUS.get(i, 0.0)
-        relevant = score >= RELEVANT_JOB_MIN_SCORE
+        entry_score = score(" ".join([_heading(entry), *bullets])) + _RECENCY_BONUS.get(i, 0.0)
+        relevant = entry_score >= RELEVANT_JOB_MIN_SCORE
         keep = _RELEVANT_JOB_KEEP_BULLETS if relevant else _IRRELEVANT_JOB_KEEP_BULLETS
         for j in range(keep, len(bullets)):
-            out.append((4 if relevant else 3, match_text(bullets[j], weights)[0], "experience_bullet", i, j))
+            out.append((4 if relevant else 3, score(bullets[j]), "experience_bullet", i, j))
     for c, (category, values) in enumerate((profile.get("skills") or {}).items()):
         for j, skill in enumerate(values or []):
-            if match_text(skill, weights)[0] == 0:
+            if score(skill) == 0:
                 out.append((5, 0.0, "skill", c, j))
     return out
+
+
+def _next_drop(candidates: list[tuple[int, float, str, int, int]]) -> tuple[str, int, int]:
+    _, _, kind, i, j = min(candidates, key=lambda c: (c[0], c[1], -c[3], -c[4]))
+    return kind, i, j
 
 
 def _drop(profile: dict, kind: str, i: int, j: int) -> dict:
@@ -291,21 +301,135 @@ def _drop(profile: dict, kind: str, i: int, j: int) -> dict:
     return omitted_item("skill", title=skill, content=skill, score=0.0, reason="fit", detail=detail, category=category)
 
 
-def fit_to_two_pages(profile: dict, jd_analysis: dict, render: Callable[[dict], tuple[bytes, int]]) -> FitResult:
-    """Renders; while over two pages, drops the least valuable droppable
-    item and renders again. Never removes a job, education, the summary or
-    a project below MIN_PROJECTS."""
-    weights = weighted_keywords(jd_analysis)
+def _drop_sequence(profile: dict, weights: dict[str, float]) -> tuple[list[dict], list[dict]]:
+    """Every state that dropping one item at a time passes through, with
+    nothing rendered (the drop order never depends on a render):
+    states[k] is the profile after the first k drops and records[k - 1] the
+    k-th drop's omitted record. The last state has nothing droppable left."""
+    scores: dict[str, float] = {}
+
+    def score(text: str) -> float:
+        if text not in scores:
+            scores[text] = match_text(text, weights)[0]
+        return scores[text]
+
     current = copy.deepcopy(profile)
-    pdf, pages = render(current)
-    dropped: list[dict] = []
-    renders = 1
-    while pages > 2 and renders < MAX_FIT_RENDERS:
-        candidates = _fit_candidates(current, weights)
-        if not candidates:
-            break
-        _, _, kind, i, j = min(candidates, key=lambda c: (c[0], c[1], -c[3], -c[4]))
-        dropped.append(_drop(current, kind, i, j))
-        pdf, pages = render(current)
-        renders += 1
-    return FitResult(profile=current, pdf=pdf, pages=pages, dropped=dropped, fit_failed=pages > 2)
+    states = [copy.deepcopy(current)]
+    records: list[dict] = []
+    while candidates := _fit_candidates(current, weights, score):
+        records.append(_drop(current, *_next_drop(candidates)))
+        states.append(copy.deepcopy(current))
+    return states, records
+
+
+# Rough page geometry at the 10.5pt floor. Only used to guess which state to
+# probe next; every decision is made on a real layout of that state.
+_LINES_PER_PAGE = 54.0
+_CHARS_PER_LINE = 95.0
+
+
+def _freed_lines(record: dict) -> float:
+    content = record.get("content") or ""
+    if record["kind"] == "skill":
+        return (len(content) + 2) / _CHARS_PER_LINE
+    if record["kind"] == "project":
+        _, bullets = split_project(content)
+        return 1.5 + sum(math.ceil(len(b) / _CHARS_PER_LINE) for b in bullets)
+    return max(1.0, math.ceil(len(content) / _CHARS_PER_LINE))
+
+
+def _first_reaching(freed: list[float], target: float, lo: int, hi: int) -> int:
+    """Smallest k in (lo, hi] with freed[k] >= target (hi if none)."""
+    return next((k for k in range(lo + 1, hi + 1) if freed[k] >= target), hi)
+
+
+def _smallest_fitting(
+    n: int, probe: Callable[[int], tuple[int, float]], filled_at_0: float, freed: list[float], budget: int
+) -> int | None:
+    """Smallest k whose state fits two pages (state 0 is known to overflow),
+    in at most `budget` probes. Keeps a bracket lo (overflows) < hi (fits):
+    until something fits, each guess reaches past the estimated overflow
+    (twice as far after each undershoot); after that it interpolates
+    between the bracket ends on "pages filled", with a plain bisection
+    whenever a guess failed to halve the bracket, so the probe count stays
+    logarithmic.
+
+    Returns hi once hi - 1 was probed and overflows — the smallest fitting
+    prefix when page count only falls as items are dropped. If it does not
+    (a layout quirk), the result is still a state that fits whose
+    one-fewer-drop state overflows. None if even state n overflows. If the
+    budget runs out first, the best fitting state found so far (may keep
+    one or two items fewer than necessary), or None if none fitted yet."""
+    lo, f_lo = 0, filled_at_0
+    hi: int | None = None
+    f_hi = 0.0
+    reach = 1.15  # aim slightly past the estimate so the first guess tends to fit
+    bisect_next = False
+    for _ in range(budget):
+        if hi is not None and hi - lo <= 1:
+            return hi
+        if hi is None and lo >= n:
+            return None
+        if hi is None:
+            guess = _first_reaching(freed, freed[lo] + (f_lo - 2.0) * _LINES_PER_PAGE * reach + 1.0, lo, n)
+            reach *= 2
+        elif bisect_next or f_lo <= f_hi:
+            guess = (lo + hi) // 2
+        else:
+            share = (f_lo - 2.0) / (f_lo - f_hi)
+            guess = _first_reaching(freed, freed[lo] + share * (freed[hi] - freed[lo]), lo, hi)
+        guess = min(max(guess, lo + 1), n if hi is None else hi - 1)
+        width = None if hi is None else hi - lo
+        pages, filled = probe(guess)
+        if pages <= 2:
+            hi, f_hi = guess, filled
+        else:
+            lo, f_lo = guess, filled
+        bisect_next = width is not None and not bisect_next and (hi - lo) * 2 > width
+    return hi
+
+
+def fit_to_two_pages(
+    profile: dict,
+    jd_analysis: dict,
+    render: Callable[[dict], tuple[bytes, int]],
+    *,
+    measure: Callable[[dict], tuple[int, float]] | None = None,
+) -> FitResult:
+    """Drops the least valuable droppable items until the resume fits two
+    pages. Never removes a job, education, the summary or a project below
+    MIN_PROJECTS.
+
+    Same result as dropping one item, rendering and repeating — the
+    smallest prefix of that drop order that fits (see `_smallest_fitting`
+    for the non-monotonic caveat) — but found by probing a handful of
+    states instead of rendering after every drop:
+
+    - `measure(profile)` -> (pages, pages filled) laid out at the size
+      floor only, no PDF bytes. Defaults to `render`'s page count.
+    - `render(profile)` -> (pdf, pages): the full size ladder, called once
+      on the final state, so the chosen size is exactly today's rule.
+
+    Every measure and the final render count against MAX_FIT_RENDERS."""
+    weights = weighted_keywords(jd_analysis)
+    if measure is None:
+        def measure(p: dict) -> tuple[int, float]:
+            pages = render(p)[1]
+            return pages, float(pages)
+
+    start = copy.deepcopy(profile)
+    pages, filled = measure(start)
+    if pages <= 2:
+        pdf, pages = render(start)
+        return FitResult(profile=start, pdf=pdf, pages=pages, fit_failed=pages > 2)
+
+    states, records = _drop_sequence(start, weights)
+    freed = [0.0]
+    for record in records:
+        freed.append(freed[-1] + _freed_lines(record))
+    # budget: minus the measure above and the final render below
+    k = _smallest_fitting(len(records), lambda i: measure(states[i]), filled, freed, MAX_FIT_RENDERS - 2)
+    if k is None:
+        k = len(records)
+    pdf, pages = render(states[k])
+    return FitResult(profile=states[k], pdf=pdf, pages=pages, dropped=records[:k], fit_failed=pages > 2)

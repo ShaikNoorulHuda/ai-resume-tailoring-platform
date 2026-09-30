@@ -15,7 +15,7 @@ from app.core.version_serializers import _serialize_version, _summarize_version
 from app.database import get_db
 from app.models.resume_version import ResumeVersion
 from app.models.user import User
-from app.pdf.original_style import TEMPLATES
+from app.pdf.original_style import TAILORED_MIN_BODY_SIZE, TEMPLATES, USER_EDIT_MIN_BODY_SIZE
 from app.schemas.resume import TailoredProfileUpdate
 
 router = APIRouter()
@@ -37,11 +37,17 @@ def _warnings(version: ResumeVersion, user: User) -> list[dict]:
     return unbacked_terms(version.structured_profile, base, version.job_description.analysis)
 
 
-def _apply_profile(version: ResumeVersion, profile: dict, storage: StorageProvider, db: Session) -> None:
+def _apply_profile(
+    version: ResumeVersion, profile: dict, storage: StorageProvider, db: Session, *, min_body_size: float
+) -> None:
     """Render first, then update the row, commit, and only then delete the
-    old PDF — a failed render leaves the version exactly as it was."""
+    old PDF — a failed render leaves the version exactly as it was.
+    `min_body_size`: USER_EDIT_MIN_BODY_SIZE for a user's edit (rendered
+    as-is), TAILORED_MIN_BODY_SIZE for the generated profile."""
     highlight = (version.tailoring_report or {}).get("evidenced_terms") or []
-    pdf, pages = TEMPLATES["original_style"].render_with_pages(profile, highlight_terms=highlight)
+    pdf, pages = TEMPLATES["original_style"].render_with_pages(
+        profile, highlight_terms=highlight, min_body_size=min_body_size
+    )
     new_path = storage.save(pdf, "pdf")
     old_path = version.pdf_storage_path
     version.structured_profile = profile
@@ -113,7 +119,7 @@ def update_resume_version(
     if version.generated_profile is None:
         version.generated_profile = version.structured_profile
     version.edited_at = utcnow()
-    _apply_profile(version, payload.structured_profile.model_dump(), storage, db)
+    _apply_profile(version, payload.structured_profile.model_dump(), storage, db, min_body_size=USER_EDIT_MIN_BODY_SIZE)
     return {
         "data": {**_serialize_version(version, version.job_description.title), "warnings": _warnings(version, current_user)},
         "error": None,
@@ -135,7 +141,7 @@ def reset_resume_version(
     generated = version.generated_profile
     version.generated_profile = None
     version.edited_at = None
-    _apply_profile(version, generated, storage, db)
+    _apply_profile(version, generated, storage, db, min_body_size=TAILORED_MIN_BODY_SIZE)
     return {"data": {**_serialize_version(version, version.job_description.title), "warnings": []}, "error": None}
 
 
