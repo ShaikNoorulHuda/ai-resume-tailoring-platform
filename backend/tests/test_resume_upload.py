@@ -91,6 +91,29 @@ def test_upload_docx_returns_structured_profile(client):
     assert resp.json()["data"]["file_type"] == "docx"
 
 
+def test_upload_docx_reads_each_paragraph_as_one_bullet(client):
+    test_client, user, tmp_path = client
+    document = Document()
+    for line in ["Jane Doe", "EXPERIENCE", "Data Engineer - Acme | 2020 - 2024", "Built Airflow pipelines", "Led the dbt migration"]:
+        document.add_paragraph(line)
+    buffer = BytesIO()
+    document.save(buffer)
+    resp = test_client.post(
+        "/api/resume/upload",
+        files={
+            "file": (
+                "resume.docx",
+                buffer.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 200
+    (job,) = resp.json()["data"]["structured_profile"]["experience"]
+    assert job["description"] == "• Built Airflow pipelines\n• Led the dbt migration"
+
+
 def test_upload_txt_returns_structured_profile(client):
     test_client, user, tmp_path = client
     resp = test_client.post(

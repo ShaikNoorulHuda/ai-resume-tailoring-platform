@@ -91,7 +91,7 @@ def test_extract_education_captures_description_paragraph():
 def test_extract_experience_normalises_bullets_and_joins_wrapped_lines():
     sections = find_sections("EXPERIENCE\nData Engineer - Acme | 2020 - 2024\n• Developed NLP models using Python, supporting data-driven\ndecision systems.\n• Worked with pipelines.\n")
     entries, _ = extract_experience(sections)
-    assert entries[0]["description"] == "Developed NLP models using Python, supporting data-driven decision systems.\nWorked with pipelines."
+    assert entries[0]["description"] == "• Developed NLP models using Python, supporting data-driven decision systems.\n• Worked with pipelines."
 
 
 def test_extract_soft_skills_splits_two_labelled_items_glued_on_one_line():

@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from app.core.resume_text import split_bullets, strip_bullet
+from app.core.resume_text import join_bullets, join_project, split_bullets, strip_bullet
 
 Provenance = Literal["explicit", "inferred", "missing"]
 
@@ -297,7 +297,16 @@ def _remove_date_range(line: str, date_match: re.Match) -> str:
     return remainder.rstrip("|,-–").strip()
 
 
-def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance]:
+def _bullets(lines: list[str], paragraph_lines: bool) -> list[str]:
+    """Bullet texts for a description block. PDF text hard-wraps, so a
+    glyph-less line may continue the previous bullet (split_bullets decides).
+    Word paragraphs never wrap, so there every line is its own bullet."""
+    if paragraph_lines:
+        return [b for b in (strip_bullet(line) for line in lines) if b]
+    return split_bullets("\n".join(lines))
+
+
+def extract_experience(sections: dict[str, str], *, paragraph_lines: bool = False) -> tuple[list[dict], Provenance]:
     block = sections.get("experience")
     if not block:
         return [], "missing"
@@ -349,8 +358,9 @@ def extract_experience(sections: dict[str, str]) -> tuple[list[dict], Provenance
                 "company": company,
                 "start_date": date_match.group(1) if date_match else None,
                 "end_date": date_match.group(2) if date_match else None,
-                # Unmarked, one bullet per line — the parser's stored form is unchanged.
-                "description": ("\n".join(split_bullets("\n".join(description_lines))) or None) if description_lines else None,
+                # Marked ("• " per bullet), the form every other writer uses,
+                # so the boundaries found here survive later splits.
+                "description": join_bullets(_bullets(description_lines, paragraph_lines)),
             }
         )
     return entries, "explicit"
@@ -449,7 +459,7 @@ def _prose_title_indices(lines: list[str]) -> list[int]:
     return titles
 
 
-def extract_projects(sections: dict[str, str]) -> tuple[list[str], Provenance]:
+def extract_projects(sections: dict[str, str], *, paragraph_lines: bool = False) -> tuple[list[str], Provenance]:
     """Groups a PROJECTS block into one string per project (title + its
     bullets), instead of one flat string per raw line. A project title line
     is un-bulleted and contains a year (e.g. "AI Virtual Mouse Using OpenCV
@@ -476,9 +486,8 @@ def extract_projects(sections: dict[str, str]) -> tuple[list[str], Provenance]:
     entries = []
     for idx, start in enumerate(header_idx):
         end = header_idx[idx + 1] if idx + 1 < len(header_idx) else len(lines)
-        chunk = "\n".join(l.strip() for l in lines[start:end] if l.strip())
-        if chunk:
-            entries.append(chunk)
+        body = [l.strip() for l in lines[start + 1 : end] if l.strip()]
+        entries.append(join_project(strip_bullet(lines[start]), _bullets(body, paragraph_lines)))
     return entries, "explicit"
 
 
@@ -529,15 +538,17 @@ def extract_soft_skills(sections: dict[str, str]) -> tuple[list[str], Provenance
     return items, "explicit"
 
 
-def structure_resume(raw_text: str) -> tuple[dict, dict]:
+def structure_resume(raw_text: str, *, paragraph_lines: bool = False) -> tuple[dict, dict]:
+    """`paragraph_lines`: the text has one paragraph per line and is never
+    hard-wrapped (Word documents), so each description line is one bullet."""
     sections = find_sections(raw_text)
 
     personal_information, personal_provenance = extract_personal_information(raw_text, sections)
     summary, summary_provenance = extract_summary(sections)
     skills, skills_provenance = extract_skills(sections)
-    experience, experience_provenance = extract_experience(sections)
+    experience, experience_provenance = extract_experience(sections, paragraph_lines=paragraph_lines)
     education, education_provenance = extract_education(sections)
-    projects, projects_provenance = extract_projects(sections)
+    projects, projects_provenance = extract_projects(sections, paragraph_lines=paragraph_lines)
     certifications, certifications_provenance = extract_simple_list_section(sections, "certifications")
     languages, languages_provenance = extract_simple_list_section(sections, "languages")
     achievements, achievements_provenance = extract_simple_list_section(sections, "achievements")

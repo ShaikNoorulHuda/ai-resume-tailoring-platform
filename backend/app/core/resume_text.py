@@ -58,8 +58,8 @@ def join_bullets(bullets: list[str]) -> str | None:
     makes the text split-stable — `split_bullets` always starts a new bullet
     on a glyph, so a bullet without closing punctuation is never read back
     as the continuation of the one before it. Line breaks inside a bullet
-    are flattened for the same reason. (Raw parsed resume text keeps its
-    own unmarked form; see resume_parser.structure.)"""
+    are flattened for the same reason. The resume parser stores this form
+    too; migration 0017 converted rows written before it did."""
     cleaned = [_one_line(b) for b in bullets if b and b.strip()]
     cleaned = [b for b in cleaned if b]
     return "\n".join(BULLET_MARK + b for b in cleaned) if cleaned else None
