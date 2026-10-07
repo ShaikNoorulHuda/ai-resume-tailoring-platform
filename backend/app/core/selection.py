@@ -269,6 +269,14 @@ def _fit_candidates(
         for j, skill in enumerate(values or []):
             if score(skill) == 0:
                 out.append((5, 0.0, "skill", c, j))
+    # Last resort for heavy masters: certifications and achievements beyond
+    # the best-matching one of each (ties: the earliest stays).
+    for key, kind in (("certifications", "certification"), ("achievements", "achievement")):
+        items = profile.get(key) or []
+        if len(items) > 1:
+            scores = [score(item if isinstance(item, str) else "") for item in items]
+            best = _top_indices(scores, 1)[0]
+            out.extend((6, scores[j], kind, -1, j) for j in range(len(items)) if j != best)
     return out
 
 
@@ -296,6 +304,9 @@ def _drop(profile: dict, kind: str, i: int, j: int) -> dict:
         entry["description"] = join_bullets(bullets)
         return omitted_item(kind, title=text[:80], content=text, score=0.0, reason="fit", detail=detail,
                             parent={"kind": "experience", "title": _heading(entry)})
+    if kind in ("certification", "achievement"):
+        text = profile[f"{kind}s"].pop(j)
+        return omitted_item(kind, title=text, content=text, score=0.0, reason="fit", detail=detail)
     category = list(profile["skills"].keys())[i]
     skill = profile["skills"][category].pop(j)
     return omitted_item("skill", title=skill, content=skill, score=0.0, reason="fit", detail=detail, category=category)
@@ -397,8 +408,9 @@ def fit_to_two_pages(
     measure: Callable[[dict], tuple[int, float]] | None = None,
 ) -> FitResult:
     """Drops the least valuable droppable items until the resume fits two
-    pages. Never removes a job, education, the summary or a project below
-    MIN_PROJECTS.
+    pages. Never removes a job, education, the summary, a project below
+    MIN_PROJECTS, or the last certification/achievement (those two are
+    only trimmed once everything else droppable is gone).
 
     Same result as dropping one item, rendering and repeating — the
     smallest prefix of that drop order that fits (see `_smallest_fitting`

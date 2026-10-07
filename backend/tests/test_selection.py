@@ -245,6 +245,70 @@ def test_fit_marks_failure_when_nothing_left_to_drop():
     assert all(split_bullets(e["description"]) for e in result.profile["experience"])
 
 
+def _render_with_lists(max_units: int):
+    """Like _fake_render, plus one unit per certification and achievement."""
+
+    def units(profile: dict) -> int:
+        n = sum(len(split_bullets(e.get("description"))) for e in profile["experience"])
+        n += sum(1 + len(_split_project(p)[1]) for p in profile["projects"])
+        n += sum(len(v) for v in profile["skills"].values())
+        return n + len(profile.get("certifications") or []) + len(profile.get("achievements") or [])
+
+    def render(profile: dict) -> tuple[bytes, int]:
+        return b"%PDF", 1 if units(profile) <= max_units else 3
+
+    return render, units
+
+
+def _tailored_with_lists() -> dict:
+    profile = _tailored()
+    profile["certifications"] = ["First Aid", "AWS Certified Developer", "Food Hygiene"]
+    profile["achievements"] = ["Chess champion", "Won NLP hackathon", "Employee of the month"]
+    return profile
+
+
+def test_fit_drops_extra_certs_and_achievements_only_after_every_other_drop():
+    render, units = _render_with_lists(0)
+    floor = fit_to_two_pages(_tailored_with_lists(), JD, render)
+    kinds = [d["kind"] for d in floor.dropped]
+    first_list_drop = min(i for i, k in enumerate(kinds) if k in ("certification", "achievement"))
+    assert all(k in ("certification", "achievement") for k in kinds[first_list_drop:])
+    assert {"project_bullet", "project", "experience_bullet", "skill"} <= set(kinds[:first_list_drop])
+
+
+def test_fit_keeps_the_best_matching_cert_and_achievement():
+    render, _ = _render_with_lists(0)
+    result = fit_to_two_pages(_tailored_with_lists(), JD, render)
+    assert result.fit_failed is True  # nothing can reach 0 units
+    assert result.profile["certifications"] == ["AWS Certified Developer"]
+    assert result.profile["achievements"] == ["Won NLP hackathon"]
+    dropped = {d["content"]: d for d in result.dropped if d["kind"] in ("certification", "achievement")}
+    assert set(dropped) == {"First Aid", "Food Hygiene", "Chess champion", "Employee of the month"}
+    assert all(d["reason"] == "fit" for d in dropped.values())
+
+
+def test_fit_drops_only_as_many_list_items_as_needed():
+    render, units = _render_with_lists(0)
+    floor = fit_to_two_pages(_tailored_with_lists(), JD, render)
+    lists_at_floor = len(floor.profile["certifications"]) + len(floor.profile["achievements"])
+    # Units once every pre-existing drop is spent, with all 6 list items still there.
+    before_lists = units(floor.profile) - lists_at_floor + 6
+    render2, _ = _render_with_lists(before_lists - 2)
+    result = fit_to_two_pages(_tailored_with_lists(), JD, render2)
+    assert result.fit_failed is False
+    assert len(result.profile["certifications"]) + len(result.profile["achievements"]) == 4
+
+
+def test_fit_never_drops_the_only_cert_or_achievement():
+    profile = _tailored()
+    profile["certifications"] = ["First Aid"]
+    profile["achievements"] = ["Chess champion"]
+    render, _ = _render_with_lists(0)
+    result = fit_to_two_pages(profile, JD, render)
+    assert result.profile["certifications"] == ["First Aid"]
+    assert result.profile["achievements"] == ["Chess champion"]
+
+
 # --- batched page fit: same result as dropping one item per render, far fewer renders
 
 import copy as _copy
