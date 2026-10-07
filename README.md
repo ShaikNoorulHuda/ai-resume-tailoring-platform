@@ -1,0 +1,102 @@
+# Career Intel
+
+A job-search workspace for one candidate: upload a resume, find and import jobs, see how well each one fits, and generate a tailored two-page resume for a specific role without inventing experience.
+
+Runs locally. FastAPI + SQLite backend, Next.js frontend. AI features work against Anthropic, a local Ollama model, or a fully offline demo provider.
+
+## What it does
+
+- **Resume parsing.** PDF and Word CVs become structured profiles (experience, education, projects, skills). UK formats are handled: `PERSONAL PROFILE` headings, bracketed date ranges, glyph-less bullets from Word exports.
+- **Job search and import.** Search Adzuna with filters (location, salary, remote, posted-within, experience level), or import jobs from CSV/XLSX with column mapping. Duplicates across sources collapse to one canonical job. Search history is kept and re-runnable.
+- **Fit scoring.** Each job description is analysed into required and preferred skills, then matched against the profile. An ATS-style score explains what's covered and what's missing.
+- **Tailored resumes.** Picks the experience, projects and bullets most relevant to the job from a master resume and fits them to two pages. Every claim must trace back to the source resume; terms it can't back are flagged rather than added. A review page shows the real PDF next to an editor for reordering, deleting and adding items back before download.
+- **Applications.** Save, hide and track jobs through applied, interviewing, rejected and offer. Export matched jobs to Excel.
+- **Admin.** Users, providers (enable/disable, model settings, connection test), usage analytics and an audit log.
+
+## Quick start (offline demo)
+
+On Windows, from the repo root:
+
+```bat
+start-demo.bat
+```
+
+It creates the backend venv, writes `backend/.env` with `AI_PROVIDER=demo` and `JOB_PROVIDER=demo` (only if no `.env` exists yet), migrates, starts both servers, seeds two accounts and opens the browser:
+
+| Account | Email | Password |
+| --- | --- | --- |
+| User | `demo@example.com` | `demo-password-123` |
+| Admin | `demo-admin@example.com` | `demo-admin-password-123` |
+
+These are local demo credentials only. [`DEMO_GUIDE.md`](DEMO_GUIDE.md) has a click-by-click walkthrough.
+
+## Manual setup
+
+Requires Python 3.11+ (developed on 3.14) and Node 24.
+
+```bash
+# Backend
+cd backend
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt     # venv/bin/pip on macOS/Linux
+copy .env.example .env                           # then edit: JWT_SECRET at minimum
+venv\Scripts\python -m alembic upgrade head
+venv\Scripts\python -m uvicorn app.main:app --port 8000
+
+# Frontend (second terminal)
+cd frontend
+npm install
+npm run dev                                      # http://localhost:3000
+```
+
+Make an existing account an admin with `backend/scripts/promote_admin.py`.
+
+## Choosing providers
+
+Set in `backend/.env`, then restart the backend:
+
+| Setting | Values | Needs |
+| --- | --- | --- |
+| `AI_PROVIDER` | `anthropic` (default) | `ANTHROPIC_API_KEY` |
+| | `ollama` | A running [Ollama](https://ollama.com) server and a pulled model (`ollama pull qwen2.5:7b`); see `OLLAMA_*` in `.env.example` |
+| | `demo` | Nothing. Deterministic analysis of the real resume and job text |
+| `JOB_PROVIDER` | `adzuna` (default) | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` |
+| | `demo` | Nothing. A local 30-job dataset with working filters |
+
+Admin > Providers shows which provider is in use. An admin can disable it there, which turns that feature off until it's re-enabled, and can change the model and temperature for Anthropic and Ollama without a restart.
+
+## Checks
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check.ps1        # pytest, tsc, eslint, vitest, next build
+powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -E2E   # same, with Playwright instead of the bare build
+```
+
+Playwright runs against a throwaway SQLite file and fake providers, never the real database or APIs. `.github/workflows/ci.yml` mirrors the script but hasn't run yet: the repo has no remote.
+
+## Layout
+
+```
+backend/
+  app/api/           FastAPI routers (auth, resume, jobs, job descriptions, admin, ...)
+  app/core/          domain logic: parsing, matching, tailoring, selection, providers
+  app/services/      resume parser
+  app/pdf/           resume PDF rendering
+  migrations/        Alembic
+  scripts/           seed_demo, promote_admin, smoke_test
+  ml/                QLoRA fine-tune experiment for resume tailoring (own README)
+frontend/
+  src/app/           Next.js routes: (public) marketing + auth, (app) workspace, admin
+  src/components/
+  e2e/               Playwright specs
+docs/superpowers/    design specs and implementation plans
+```
+
+`backend/ml` is a separate experiment: a Qwen2.5-1.5B LoRA adapter trained on synthetic data, evaluated against the zero-shot base model. It isn't wired into the app. See [`backend/ml/README.md`](backend/ml/README.md) and its model card.
+
+## Limits
+
+- Single instance. SQLite and local-disk file storage; uploads live in `backend/uploads/`.
+- No hosting or HTTPS configured.
+- No email delivery. Password-reset links are generated but only returned to the caller in development.
+- The rate limiter keys off `X-Forwarded-For`; anything in front of the app must set that header itself.

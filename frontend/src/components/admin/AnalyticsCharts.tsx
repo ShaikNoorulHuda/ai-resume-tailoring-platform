@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { providerName } from "@/lib/providerNames";
 import type { AnalyticsData, BreakdownPoint, TimeSeriesPoint } from "@/lib/types";
 
 // Sequential blue for the 8 magnitude/trend charts — themed via CSS variables
@@ -141,6 +142,8 @@ function RankingChart({ data }: { data: BreakdownPoint[] }) {
 }
 
 export function AnalyticsCharts({ data }: { data: AnalyticsData }) {
+  // Sources arrive as provider ids ("demo-jobs"); show their display names.
+  const jobSources = data.job_sources.map((point) => ({ ...point, label: providerName(point.label) }));
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <ChartCard title="Users over time" data={data.users_over_time}>
@@ -167,8 +170,8 @@ export function AnalyticsCharts({ data }: { data: AnalyticsData }) {
       <ChartCard title="Most searched locations" data={data.most_searched_locations}>
         <RankingChart data={data.most_searched_locations} />
       </ChartCard>
-      <ChartCard title="Job sources" data={data.job_sources}>
-        <RankingChart data={data.job_sources} />
+      <ChartCard title="Job sources" data={jobSources}>
+        <RankingChart data={jobSources} />
       </ChartCard>
     </div>
   );

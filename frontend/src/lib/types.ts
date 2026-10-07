@@ -355,6 +355,8 @@ export type ProviderConfig = {
 export type ProviderRow = {
   id: string;
   kind: "job" | "llm";
+  /** Selected by the backend's JOB_PROVIDER / AI_PROVIDER env setting. */
+  active: boolean;
   enabled: boolean;
   connected: boolean;
   config: ProviderConfig | null;

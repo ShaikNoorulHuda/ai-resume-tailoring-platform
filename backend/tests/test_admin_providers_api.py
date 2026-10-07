@@ -44,16 +44,58 @@ def test_regular_user_forbidden(client_and_users):
     assert resp.status_code == 403
 
 
-def test_admin_lists_both_providers(client_and_users):
-    """Seeds nothing (relies on get_or_create self-heal), asserts response has
-    exactly {"adzuna", "anthropic"} as ids."""
+def test_admin_lists_every_provider(client_and_users):
+    """Seeds nothing (relies on get_or_create self-heal), asserts every
+    known provider is listed, job providers first."""
     client, regular, admin = client_and_users
     client.cookies.set("access_token", create_access_token(admin.id))
     resp = client.get("/api/admin/providers")
     assert resp.status_code == 200
     data = resp.json()["data"]
-    provider_ids = {p["id"] for p in data}
-    assert provider_ids == {"adzuna", "anthropic"}
+    assert [p["id"] for p in data] == ["adzuna", "demo-jobs", "anthropic", "ollama", "demo-ai"]
+    assert {p["id"]: p["kind"] for p in data} == {
+        "adzuna": "job", "demo-jobs": "job", "anthropic": "llm", "ollama": "llm", "demo-ai": "llm",
+    }
+
+
+@pytest.mark.parametrize(
+    ("ai_provider", "job_provider", "expected_active"),
+    [
+        ("anthropic", "adzuna", {"anthropic", "adzuna"}),
+        ("ollama", "demo", {"ollama", "demo-jobs"}),
+        ("demo", "demo", {"demo-ai", "demo-jobs"}),
+    ],
+)
+def test_list_marks_env_selected_providers_active(client_and_users, monkeypatch, ai_provider, job_provider, expected_active):
+    import app.core.provider_settings as provider_settings_module
+
+    monkeypatch.setattr(provider_settings_module.settings, "AI_PROVIDER", ai_provider)
+    monkeypatch.setattr(provider_settings_module.settings, "JOB_PROVIDER", job_provider)
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    data = client.get("/api/admin/providers").json()["data"]
+    assert {p["id"] for p in data if p["active"]} == expected_active
+
+
+def test_list_demo_and_ollama_connected_without_credentials(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    data = {p["id"]: p for p in client.get("/api/admin/providers").json()["data"]}
+    assert data["demo-jobs"]["connected"] is True
+    assert data["demo-ai"]["connected"] is True
+    assert data["ollama"]["connected"] is True  # OLLAMA_BASE_URL has a default
+
+
+def test_list_ollama_config_shows_env_model_and_demo_has_no_config(client_and_users):
+    from app.config import settings
+
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    data = {p["id"]: p for p in client.get("/api/admin/providers").json()["data"]}
+    assert data["ollama"]["config"]["model"] == settings.OLLAMA_MODEL
+    assert data["ollama"]["config"]["temperature"] == settings.OLLAMA_TEMPERATURE
+    assert data["demo-ai"]["config"] is None
+    assert data["demo-jobs"]["config"] is None
 
 
 def test_list_reflects_disabled_flag(client_and_users, db_session):
@@ -241,6 +283,30 @@ def test_patch_anthropic_config_fields(client_and_users):
         assert anthropic["config"][key] == value
 
 
+def test_patch_ollama_config_fields(client_and_users):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    payload = {"model": "llama3.2:1b", "temperature": 0.4, "timeout_seconds": 120.0}
+    resp = client.patch("/api/admin/providers/ollama", json=payload, headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    for key, value in payload.items():
+        assert resp.json()["data"]["config"][key] == value
+
+
+def test_patch_demo_ai_ignores_config_fields_but_toggles(client_and_users, db_session):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    resp = client.patch(
+        "/api/admin/providers/demo-ai", json={"enabled": False, "model": "ignored"}, headers=CSRF_HEADERS
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"]["enabled"] is False
+    assert resp.json()["data"]["config"] is None
+    assert db_session.get(ProviderSettings, "demo-ai").config is None
+
+
 def test_patch_adzuna_ignores_config_fields(client_and_users):
     client, regular, admin = client_and_users
     client.cookies.set("access_token", create_access_token(admin.id))
@@ -333,6 +399,52 @@ def test_test_endpoint_works_when_provider_disabled(client_and_users, db_session
     # The disabled flag itself must be untouched by testing it.
     row = db_session.get(ProviderSettings, "anthropic")
     assert row.enabled is False
+
+
+def test_test_endpoint_ollama_uses_ollama_provider_with_admin_config(client_and_users, db_session, monkeypatch):
+    from app.core.llm_provider import OllamaProvider
+
+    db_session.add(ProviderSettings(id="ollama", kind="llm", enabled=True, config={"model": "tiny"}))
+    db_session.commit()
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    seen = {}
+
+    async def fake_complete(self, *, system, user, max_tokens=1024, json_mode=False):
+        seen["model"] = self._model
+        return "hi"
+
+    monkeypatch.setattr(OllamaProvider, "complete", fake_complete)
+
+    resp = client.post("/api/admin/providers/ollama/test", headers=CSRF_HEADERS)
+    assert resp.status_code == 200
+    assert resp.json()["data"]["success"] is True
+    assert seen["model"] == "tiny"
+
+
+def test_test_endpoint_ollama_unreachable_reports_error(client_and_users, monkeypatch):
+    from app.core.llm_provider import OllamaProvider
+
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+
+    async def fake_complete(self, *, system, user, max_tokens=1024, json_mode=False):
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(OllamaProvider, "complete", fake_complete)
+
+    data = client.post("/api/admin/providers/ollama/test", headers=CSRF_HEADERS).json()["data"]
+    assert data["success"] is False
+    assert data["error"] == "connection refused"
+
+
+@pytest.mark.parametrize("provider_id", ["demo-ai", "demo-jobs"])
+def test_test_endpoint_demo_providers_succeed_offline(client_and_users, provider_id):
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    data = client.post(f"/api/admin/providers/{provider_id}/test", headers=CSRF_HEADERS).json()["data"]
+    assert data["success"] is True, data["error"]
 
 
 def test_test_endpoint_records_usage_event(client_and_users, db_session, monkeypatch):

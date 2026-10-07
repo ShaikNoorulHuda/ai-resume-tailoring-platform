@@ -7,7 +7,7 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.provider_settings import require_enabled
+from app.core.provider_settings import active_llm_provider_id, require_enabled
 from app.database import get_db
 
 
@@ -143,9 +143,16 @@ class OllamaProvider(LLMProvider):
                 if attempt == self._retry_count:
                     raise
 
+    async def aclose(self) -> None:
+        """For one-off instances (the admin Test button); the cached
+        request-path instance lives for the whole process."""
+        await self._client.aclose()
+
 
 _provider: LLMProvider | None = None
-_provider_config_updated_at: datetime | None = None
+_provider_cache_key: tuple[str, datetime] | None = None
+
+_DISABLED_MESSAGE = "AI features are currently disabled by an administrator"
 
 
 def _build_anthropic_provider(config: dict) -> AnthropicProvider:
@@ -163,12 +170,38 @@ def _build_anthropic_provider(config: dict) -> AnthropicProvider:
     )
 
 
+def build_ollama_provider(config: dict) -> OllamaProvider:
+    """Admin config (provider_settings["ollama"].config) wins field by
+    field; OLLAMA_MODEL / OLLAMA_TEMPERATURE from the env fill the gaps."""
+    temperature = config.get("temperature")
+    return OllamaProvider(
+        base_url=settings.OLLAMA_BASE_URL,
+        model=config.get("model") or settings.OLLAMA_MODEL,
+        temperature=temperature if temperature is not None else settings.OLLAMA_TEMPERATURE,
+        max_tokens_cap=config.get("max_tokens_cap"),
+        retry_count=config.get("retry_count") or 0,
+        timeout_seconds=config.get("timeout_seconds"),
+    )
+
+
+def _build_provider(provider_id: str, config: dict) -> LLMProvider:
+    if provider_id == "demo-ai":
+        from app.core.demo_providers import DemoLLMProvider
+
+        return DemoLLMProvider()
+    if provider_id == "ollama":
+        return build_ollama_provider(config)
+    return _build_anthropic_provider(config)
+
+
 def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     """FastAPI dependency — routes take `Depends(get_llm_provider)` rather
     than constructing a provider directly, so tests can override it with a
     fake, the same way `get_storage`/`get_db` are overridden.
 
-    Checks provider_settings["anthropic"].enabled on every call (via
+    AI_PROVIDER picks the implementation (anthropic | ollama | demo, see
+    provider_settings.active_llm_provider_id). Checks that provider's
+    provider_settings row's `enabled` on every call (via
     require_enabled — shared with get_job_provider, see
     app/core/provider_settings.py) and raises
     provider_settings.ProviderDisabledError when an admin has turned the
@@ -177,48 +210,34 @@ def get_llm_provider(db: Session = Depends(get_db)) -> LLMProvider:
     FastAPI resolves `Depends(get_llm_provider)` before a route's function
     body (and its try block) ever runs.
 
-    The singleton is rebuilt whenever the DB config's updated_at is newer
-    than what the cached instance was built from — the one place the
-    "lazy singleton, built once" pattern has to change, since admin edits
-    to model/temperature/max_tokens_cap/retry_count/timeout_seconds must
-    take effect without a process restart. `row.updated_at` is a NOT NULL
-    column, always populated by the get_or_create inside require_enabled,
-    so comparing it directly (without an extra `_provider is None` check)
-    is enough: `_provider`/`_provider_config_updated_at` are always
-    assigned together below, so the first call's `_provider_config_updated_at
-    is None` already can't equal any real `row.updated_at`.
+    The singleton is rebuilt whenever the active provider id or its DB
+    config's updated_at differs from what the cached instance was built
+    from — the one place the "lazy singleton, built once" pattern has to
+    change, since admin edits to model/temperature/max_tokens_cap/
+    retry_count/timeout_seconds must take effect without a process restart.
+    Caching matters for Ollama too: each OllamaProvider opens its own
+    httpx.AsyncClient. `row.updated_at` is a NOT NULL column, always
+    populated by the get_or_create inside require_enabled, so the first
+    call's `_provider_cache_key is None` can't equal any real key.
+
+    Rows self-heal as enabled, so demo mode still works on a fresh
+    deployment with no provider_settings rows populated at all.
 
     E2E_FAKE_PROVIDERS (off by default, see app/config.py) short-circuits
     to app/core/fake_providers.FakeLLMProvider before any of the above --
-    same reasoning as get_job_provider's identical check.
-
-    AI_PROVIDER=="demo" short-circuits to app/core/demo_providers.DemoLLMProvider
-    the same way, before require_enabled -- demo mode is a distinct provider
-    identity from "anthropic" entirely, not gated by that provider's own
-    admin enabled/disabled toggle, and must work on a fresh deployment with
-    no provider_settings rows populated at all.
-
-    AI_PROVIDER=="ollama" short-circuits to OllamaProvider for the same
-    reason as demo mode: it's a distinct provider identity with no
-    provider_settings row of its own (there's nothing for an admin to
-    disable), pointed at a server the user runs themselves rather than
-    Anthropic's."""
+    same reasoning as get_job_provider's identical check."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeLLMProvider
 
         return FakeLLMProvider()
-    if settings.AI_PROVIDER == "demo":
-        from app.core.demo_providers import DemoLLMProvider
+    provider_id = active_llm_provider_id()
+    row = require_enabled(db, provider_id, "llm", _DISABLED_MESSAGE)
 
-        return DemoLLMProvider()
-    if settings.AI_PROVIDER == "ollama":
-        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL, temperature=settings.OLLAMA_TEMPERATURE)
-    row = require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
-
-    global _provider, _provider_config_updated_at
-    if row.updated_at != _provider_config_updated_at:
-        _provider = _build_anthropic_provider(row.config or {})
-        _provider_config_updated_at = row.updated_at
+    global _provider, _provider_cache_key
+    cache_key = (provider_id, row.updated_at)
+    if cache_key != _provider_cache_key:
+        _provider = _build_provider(provider_id, row.config or {})
+        _provider_cache_key = cache_key
     return _provider
 
 
@@ -246,12 +265,9 @@ def get_llm_provider_for_background(db: Session | None = None) -> LLMProvider:
         from app.core.fake_providers import FakeLLMProvider
 
         return FakeLLMProvider()
-    if settings.AI_PROVIDER == "demo":
-        from app.core.demo_providers import DemoLLMProvider
-
-        return DemoLLMProvider()
-    if settings.AI_PROVIDER == "ollama":
-        return OllamaProvider(base_url=settings.OLLAMA_BASE_URL, model=settings.OLLAMA_MODEL, temperature=settings.OLLAMA_TEMPERATURE)
+    provider_id = active_llm_provider_id()
+    config: dict = {}
     if db is not None:
-        require_enabled(db, "anthropic", "llm", "AI features are currently disabled by an administrator")
-    return _build_anthropic_provider({})
+        row = require_enabled(db, provider_id, "llm", _DISABLED_MESSAGE)
+        config = row.config or {}
+    return _build_provider(provider_id, config)

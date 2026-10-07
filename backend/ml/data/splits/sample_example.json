@@ -1,0 +1,87 @@
+{
+  "target_role": "ML Engineer",
+  "job_description": "Senior ML Engineer -- we are hiring a ml engineer to partner with data science to operationalise research models. You will also productionise machine learning models at scale.\n\nRequirements:\n- 4-7 years of relevant experience\n- Airflow\n- AWS\n- Python\n- TensorFlow\n- REST APIs\n\nNice to have:\n- Spark\n- PyTorch\n- Kubernetes\n- CI/CD",
+  "candidate_profile": "Kwame Voss. MLOps Engineer with 4+ years' experience in Scikit-learn, SQL. Skills: PyTorch, Spark, Docker, SQL, AWS, TensorFlow, Python, Scikit-learn, model monitoring. Education: BSc Computer Science.",
+  "master_resume": "Kwame Voss\n\nSummary\nMLOps Engineer with 4+ years' experience in Scikit-learn, SQL.\n\nExperience\nML Engineer, Fenwick Systems (2022-01 - 2024-01)\n- Automated model retraining using Python, reducing deployment failures by half\n- Deployed PyTorch models to production, reducing training time by 40%\n- Scaled Python infrastructure to support the team, reducing deployment failures by half\n\nMLOps Engineer, Ridgeline Data (2024-01 - Present)\n- Scaled SQL infrastructure to support the team, cutting infrastructure cost by 22%\n- Scaled Scikit-learn infrastructure to support the team, reducing deployment failures by half\n- Deployed SQL models to production, reducing deployment failures by half\n\nSkills\nPyTorch, Spark, Docker, SQL, AWS, TensorFlow, Python, Scikit-learn, model monitoring\n\nEducation\nBSc Computer Science",
+  "requirements": {
+    "must_have": [
+      "Airflow",
+      "AWS",
+      "Python",
+      "TensorFlow",
+      "REST APIs"
+    ],
+    "nice_to_have": [
+      "Spark",
+      "PyTorch",
+      "Kubernetes",
+      "CI/CD"
+    ],
+    "responsibilities": [
+      "partner with data science to operationalise research models",
+      "productionise machine learning models at scale",
+      "build and maintain training and inference pipelines"
+    ],
+    "technologies": [
+      "Airflow",
+      "AWS",
+      "Python",
+      "TensorFlow",
+      "REST APIs",
+      "Spark",
+      "PyTorch",
+      "Kubernetes",
+      "CI/CD"
+    ]
+  },
+  "candidate_evidence": [
+    {
+      "skill": "Python",
+      "evidence": [
+        "Automated model retraining using Python, reducing deployment failures by half",
+        "Scaled Python infrastructure to support the team, reducing deployment failures by half"
+      ],
+      "source": "experience[0]",
+      "confidence": 1.0
+    },
+    {
+      "skill": "PyTorch",
+      "evidence": [
+        "Deployed PyTorch models to production, reducing training time by 40%"
+      ],
+      "source": "experience[0]",
+      "confidence": 1.0
+    },
+    {
+      "skill": "SQL",
+      "evidence": [
+        "Scaled SQL infrastructure to support the team, cutting infrastructure cost by 22%",
+        "Deployed SQL models to production, reducing deployment failures by half"
+      ],
+      "source": "experience[1]",
+      "confidence": 1.0
+    },
+    {
+      "skill": "Scikit-learn",
+      "evidence": [
+        "Scaled Scikit-learn infrastructure to support the team, reducing deployment failures by half"
+      ],
+      "source": "experience[1]",
+      "confidence": 1.0
+    }
+  ],
+  "supported_requirements": [
+    "AWS",
+    "Python",
+    "TensorFlow",
+    "Spark",
+    "PyTorch"
+  ],
+  "unsupported_requirements": [
+    "Airflow",
+    "REST APIs",
+    "Kubernetes",
+    "CI/CD"
+  ],
+  "tailored_resume": "Kwame Voss\n\nSummary\nML Engineer with hands-on experience in AWS, Python, TensorFlow.\n\nExperience\nML Engineer, Fenwick Systems (2022-01 - 2024-01)\n- Automated model retraining using Python, reducing deployment failures by half\n- Deployed PyTorch models to production, reducing training time by 40%\n- Scaled Python infrastructure to support the team, reducing deployment failures by half\n\nMLOps Engineer, Ridgeline Data (2024-01 - Present)\n- Scaled SQL infrastructure to support the team, cutting infrastructure cost by 22%\n- Scaled Scikit-learn infrastructure to support the team, reducing deployment failures by half\n- Deployed SQL models to production, reducing deployment failures by half\n\nEducation\nBSc Computer Science"
+}

@@ -1,0 +1,27 @@
+{
+  "baseline": {
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "adapter": null,
+    "n_examples": 133,
+    "mean_ats_score": 65.46,
+    "min_ats_score": 40.0,
+    "max_ats_score": 94.0,
+    "n_hallucinated": 52,
+    "hallucination_rate": 0.391,
+    "elapsed_seconds": 1793.8
+  },
+  "finetuned": {
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "adapter": "E:\\career-intel-platform\\backend\\ml\\experiments\\lora_v1",
+    "n_examples": 133,
+    "mean_ats_score": 77.26,
+    "min_ats_score": 40.0,
+    "max_ats_score": 95.71,
+    "n_hallucinated": 4,
+    "hallucination_rate": 0.0301,
+    "elapsed_seconds": 1547.2
+  },
+  "delta_mean_ats_score": 11.8,
+  "delta_hallucination_rate": -0.3609,
+  "finetuned_is_better": true
+}

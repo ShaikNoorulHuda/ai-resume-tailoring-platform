@@ -3,6 +3,8 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { formatDateTime } from "@/lib/formatDate";
+import { providerEnvSetting, providerName } from "@/lib/providerNames";
 import type { ProviderConfig, ProviderRow, ProviderTestResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -65,11 +67,27 @@ export function ProviderCard({ initial }: { initial: ProviderRow }) {
     }
   }
 
+  const envSetting = providerEnvSetting(provider.id);
+
   return (
-    <div className="rounded-lg border border-border/60 p-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-medium capitalize">{provider.id}</h3>
+    <div
+      className={cn(
+        "rounded-lg border p-5",
+        provider.active ? "border-primary/40" : "border-dashed border-border/60"
+      )}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className={cn("font-medium", !provider.active && "text-muted-foreground")}>
+              {providerName(provider.id)}
+            </h3>
+            {provider.active && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                In use
+              </span>
+            )}
+          </div>
           <span
             className={cn(
               "text-xs",
@@ -88,11 +106,27 @@ export function ProviderCard({ initial }: { initial: ProviderRow }) {
           {provider.enabled ? "Disable" : "Enable"}
         </Button>
       </div>
-      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+      {!provider.active && envSetting && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Not in use. To switch, set <code className="font-mono" translate="no">{envSetting}</code> in the backend .env and
+          restart it.
+        </p>
+      )}
+      {provider.active && !provider.enabled && (
+        <p className="mt-2 text-sm text-destructive">
+          Disabled while in use: {provider.kind === "llm" ? "AI features" : "job search"} will return an error
+          until you enable it.
+        </p>
+      )}
+      {error && (
+        <p className="mt-2 text-sm text-destructive" aria-live="polite">
+          {error}
+        </p>
+      )}
       <dl className="mt-4 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
         <div>Requests (24h): {provider.request_count_24h}</div>
         <div>Errors (24h): {provider.error_count_24h}</div>
-        <div>Last success: {provider.last_success_at ?? "Never"}</div>
+        <div>Last success: {provider.last_success_at ? formatDateTime(provider.last_success_at) : "Never"}</div>
         <div>Last error: {provider.last_error ?? "None"}</div>
       </dl>
       {provider.kind === "llm" && provider.config && (
@@ -100,13 +134,16 @@ export function ProviderCard({ initial }: { initial: ProviderRow }) {
       )}
       <div className="mt-4 flex items-center gap-2">
         <Button size="sm" variant="outline" disabled={testing} onClick={runTest}>
-          {testing ? "Testing..." : "Test"}
+          {testing ? "Testing…" : "Test"}
         </Button>
-        {testResult && (
-          <span className={testResult.success ? "text-emerald-600" : "text-destructive"}>
-            {testResult.success ? `OK (${testResult.latency_ms}ms)` : testResult.error}
-          </span>
-        )}
+        {/* Always mounted so screen readers announce the result when it appears. */}
+        <span aria-live="polite" className="min-w-0 break-words">
+          {testResult && (
+            <span className={testResult.success ? "text-emerald-600" : "text-destructive"}>
+              {testResult.success ? `OK (${testResult.latency_ms}ms)` : testResult.error}
+            </span>
+          )}
+        </span>
       </div>
     </div>
   );
