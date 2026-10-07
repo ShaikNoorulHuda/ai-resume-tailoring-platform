@@ -269,6 +269,18 @@ def test_search_records_a_job_search_event_on_success(app_client):
     assert events[0].provider == "adzuna"
     assert events[0].success is True
     assert events[0].meta["result_count"] == 1
+
+
+def test_search_event_records_the_active_job_provider_not_always_adzuna(app_client, monkeypatch):
+    import app.core.provider_settings as provider_settings_module
+
+    monkeypatch.setattr(provider_settings_module.settings, "JOB_PROVIDER", "demo")
+    client, user, fake_provider, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.get("/api/jobs/search", params={"keywords": "data scientist"})
+
+    events = db_session.query(UsageEvent).filter_by(event_type="job_search").all()
+    assert [e.provider for e in events] == ["demo-jobs"]
     assert events[0].meta["query"] == "data scientist"
 
 

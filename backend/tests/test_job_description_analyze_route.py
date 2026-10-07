@@ -185,6 +185,20 @@ def test_analyze_records_an_llm_request_event_on_success(client_and_users):
     assert events[0].success is True
 
 
+@pytest.mark.parametrize(("ai_provider", "expected"), [("ollama", "ollama"), ("demo", "demo-ai")])
+def test_analyze_event_records_the_active_llm_provider(client_and_users, monkeypatch, ai_provider, expected):
+    import app.core.provider_settings as provider_settings_module
+
+    monkeypatch.setattr(provider_settings_module.settings, "AI_PROVIDER", ai_provider)
+    client, user_a, user_b, jd, fake_llm, db_session = client_and_users
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    resp = client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)
+    assert resp.status_code == 200
+
+    events = db_session.query(UsageEvent).filter_by(event_type="llm_request").all()
+    assert [e.provider for e in events] == [expected]
+
+
 def test_analyze_records_a_failed_llm_request_event_on_malformed_response(client_and_users):
     client, user_a, user_b, jd, fake_llm, db_session = client_and_users
     fake_llm.response = "not valid json"

@@ -1,7 +1,40 @@
 import pytest
 
-from app.core.provider_settings import get_or_create
+import app.core.provider_settings as provider_settings_module
+from app.core.provider_settings import active_job_provider_id, active_llm_provider_id, get_or_create
 from app.models.provider_settings import ProviderSettings
+
+
+@pytest.mark.parametrize(
+    ("ai_provider", "expected"),
+    [("anthropic", "anthropic"), ("ollama", "ollama"), ("demo", "demo-ai"), ("something-else", "anthropic")],
+)
+def test_active_llm_provider_id_follows_ai_provider_setting(monkeypatch, ai_provider, expected):
+    monkeypatch.setattr(provider_settings_module.settings, "AI_PROVIDER", ai_provider)
+    assert active_llm_provider_id() == expected
+
+
+@pytest.mark.parametrize(
+    ("job_provider", "expected"), [("adzuna", "adzuna"), ("demo", "demo-jobs"), ("something-else", "adzuna")]
+)
+def test_active_job_provider_id_follows_job_provider_setting(monkeypatch, job_provider, expected):
+    monkeypatch.setattr(provider_settings_module.settings, "JOB_PROVIDER", job_provider)
+    assert active_job_provider_id() == expected
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "kind"),
+    [("adzuna", "job"), ("demo-jobs", "job"), ("anthropic", "llm"), ("ollama", "llm"), ("demo-ai", "llm")],
+)
+def test_get_or_create_accepts_every_known_provider(db_session, provider_id, kind):
+    row = get_or_create(db_session, provider_id, kind)
+    assert row.id == provider_id
+    assert row.kind == kind
+
+
+def test_get_or_create_rejects_known_id_with_wrong_kind(db_session):
+    with pytest.raises(ValueError):
+        get_or_create(db_session, "ollama", "job")
 
 
 def test_get_or_create_creates_missing_row_with_defaults(db_session):

@@ -19,6 +19,7 @@ from app.core.job_search import VALID_EXPERIENCE_LEVELS, VALID_REMOTE_TYPES
 from app.core.job_state import hidden_job_ids, state_rows_for_jobs
 from app.core.job_upsert import upsert_jobs
 from app.core.llm_provider import LLMProvider, get_llm_provider
+from app.core.provider_settings import active_job_provider_id, active_llm_provider_id
 from app.core.rate_limit import limiter
 from app.core.timeutil import utcnow
 from app.core.usage_tracking import record_event
@@ -241,7 +242,7 @@ async def search_jobs(
     except JobProviderError as exc:
         try:
             record_event(
-                db, user_id=current_user.id, event_type="job_search", provider="adzuna",
+                db, user_id=current_user.id, event_type="job_search", provider=active_job_provider_id(),
                 success=False,
                 meta={
                     "result_count": 0, "query": keywords, "location": location, "error": str(exc)[:500],
@@ -265,7 +266,7 @@ async def search_jobs(
     # raises -- matching this route's original telemetry-first ordering.
     try:
         record_event(
-            db, user_id=current_user.id, event_type="job_search", provider="adzuna",
+            db, user_id=current_user.id, event_type="job_search", provider=active_job_provider_id(),
             success=True,
             meta={
                 "result_count": len(result.jobs), "query": keywords, "location": location,
@@ -365,7 +366,7 @@ async def match_job(
         except JdAnalysisError as exc:
             try:
                 record_event(
-                    db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                    db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                     success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
                 )
                 db.commit()
@@ -376,7 +377,7 @@ async def match_job(
 
         try:
             record_event(
-                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                 success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
             )
             db.commit()

@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.admin_providers import _PROVIDERS, _provider_row
+from app.api.admin_providers import _provider_row
 from app.core.admin_analytics import rate_series, since_for_window, sum_meta_field, time_series, top_n_by_meta_field
 from app.core.deps import require_role
-from app.core.provider_settings import get_or_create
+from app.core.provider_settings import KNOWN_PROVIDERS, active_job_provider_id, active_llm_provider_id, get_or_create
 from app.core.timeutil import utcnow
 from app.database import get_db
 from app.models.audit import AuditLog
@@ -73,9 +73,11 @@ def get_overview(window: int = Depends(_validate_window), db: Session = Depends(
     api_usage = len(window_events)
     errors = sum(1 for e in window_events if not e.success)
 
+    # Only the env-selected providers: the overview is about what's serving
+    # traffic now. The Providers page lists every one.
     providers = []
-    for provider_id, kind in _PROVIDERS:
-        row = get_or_create(db, provider_id, kind)
+    for provider_id in (active_job_provider_id(), active_llm_provider_id()):
+        row = get_or_create(db, provider_id, KNOWN_PROVIDERS[provider_id])
         full_row = _provider_row(db, row)
         providers.append({
             "id": full_row["id"],

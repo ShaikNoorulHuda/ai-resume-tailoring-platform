@@ -168,6 +168,17 @@ def test_overview_includes_provider_health(client_and_users):
         assert set(p.keys()) == {"id", "enabled", "connected", "request_count_24h", "error_count_24h"}
 
 
+def test_overview_providers_are_the_env_selected_ones(client_and_users, monkeypatch):
+    import app.core.provider_settings as provider_settings_module
+
+    monkeypatch.setattr(provider_settings_module.settings, "AI_PROVIDER", "ollama")
+    monkeypatch.setattr(provider_settings_module.settings, "JOB_PROVIDER", "demo")
+    client, regular, admin = client_and_users
+    client.cookies.set("access_token", create_access_token(admin.id))
+    providers = client.get("/api/admin/overview").json()["data"]["providers"]
+    assert [p["id"] for p in providers] == ["demo-jobs", "ollama"]
+
+
 def test_analytics_rejects_invalid_window(client_and_users):
     client, regular, admin = client_and_users
     client.cookies.set("access_token", create_access_token(admin.id))

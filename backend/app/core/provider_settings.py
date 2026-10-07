@@ -1,15 +1,34 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.provider_settings import ProviderSettings
 
-# The provider set is closed -- exactly one JobProvider (adzuna) and one
-# LLMProvider (anthropic) exist today, per
-# docs/superpowers/specs/2026-09-10-phase5-provider-config-design.md's
-# locked scope. Validating against this allowlist means a typo'd
-# provider_id fails loudly here rather than silently creating an orphan
-# row no admin UI would ever show or let anyone clean up.
-KNOWN_PROVIDERS = {"adzuna": "job", "anthropic": "llm"}
+# The provider set is closed: every implementation that JOB_PROVIDER /
+# AI_PROVIDER can select gets its own row, so an admin can disable whichever
+# one is live and usage stats stay attributed to the provider that actually
+# served them. Validating against this allowlist means a typo'd provider_id
+# fails loudly here rather than silently creating an orphan row no admin UI
+# would ever show or let anyone clean up. Order is the admin page's order.
+KNOWN_PROVIDERS = {
+    "adzuna": "job",
+    "demo-jobs": "job",
+    "anthropic": "llm",
+    "ollama": "llm",
+    "demo-ai": "llm",
+}
+
+
+def active_llm_provider_id() -> str:
+    """The provider_settings id of the LLM provider AI_PROVIDER selects.
+    Unknown values fall back to "anthropic", matching get_llm_provider."""
+    return {"ollama": "ollama", "demo": "demo-ai"}.get(settings.AI_PROVIDER, "anthropic")
+
+
+def active_job_provider_id() -> str:
+    """The provider_settings id of the job provider JOB_PROVIDER selects.
+    Unknown values fall back to "adzuna", matching get_job_provider."""
+    return "demo-jobs" if settings.JOB_PROVIDER == "demo" else "adzuna"
 
 
 class ProviderDisabledError(Exception):

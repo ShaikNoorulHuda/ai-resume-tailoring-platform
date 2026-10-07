@@ -1,3 +1,4 @@
+import { providerName } from "@/lib/providerNames";
 import type { OverviewMetrics as OverviewMetricsData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -41,7 +42,7 @@ export function OverviewMetrics({ data }: { data: OverviewMetricsData }) {
                   p.connected && p.enabled ? "bg-emerald-500" : "bg-muted-foreground"
                 )}
               />
-              <span className="font-medium capitalize">{p.id}</span>
+              <span className="font-medium">{providerName(p.id)}</span>
               <span className="text-muted-foreground">
                 {p.enabled ? "Enabled" : "Disabled"} · {p.connected ? "Connected" : "Not configured"}
               </span>

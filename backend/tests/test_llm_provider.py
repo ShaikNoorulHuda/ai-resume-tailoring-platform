@@ -218,7 +218,7 @@ def test_get_llm_provider_returns_ollama_when_ai_provider_is_ollama(monkeypatch,
     assert isinstance(provider, OllamaProvider)
 
 
-def test_get_llm_provider_ollama_mode_ignores_disabled_admin_toggle(monkeypatch, db_session):
+def test_get_llm_provider_ollama_mode_ignores_disabled_anthropic_toggle(monkeypatch, db_session):
     import app.core.llm_provider as llm_provider_module
 
     row = get_or_create(db_session, "anthropic", "llm")
@@ -228,6 +228,97 @@ def test_get_llm_provider_ollama_mode_ignores_disabled_admin_toggle(monkeypatch,
     monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
     provider = get_llm_provider(db=db_session)
     assert isinstance(provider, OllamaProvider)
+
+
+def test_get_llm_provider_raises_when_ollama_disabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    row = get_or_create(db_session, "ollama", "llm")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    with pytest.raises(ProviderDisabledError):
+        get_llm_provider(db=db_session)
+
+
+def test_get_llm_provider_raises_when_demo_ai_disabled(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    row = get_or_create(db_session, "demo-ai", "llm")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "demo")
+    with pytest.raises(ProviderDisabledError):
+        get_llm_provider(db=db_session)
+
+
+def test_get_llm_provider_ollama_applies_admin_config(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    row = get_or_create(db_session, "ollama", "llm")
+    row.config = {"model": "llama3.2:1b", "temperature": 0.7, "max_tokens_cap": 64, "retry_count": 1}
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    provider = get_llm_provider(db=db_session)
+    assert isinstance(provider, OllamaProvider)
+    assert provider._model == "llama3.2:1b"
+    assert provider._temperature == 0.7
+    assert provider._max_tokens_cap == 64
+    assert provider._retry_count == 1
+
+
+def test_get_llm_provider_ollama_falls_back_to_env_model_and_temperature(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    monkeypatch.setattr(llm_provider_module.settings, "OLLAMA_MODEL", "env-model")
+    monkeypatch.setattr(llm_provider_module.settings, "OLLAMA_TEMPERATURE", 0.15)
+    provider = get_llm_provider(db=db_session)
+    assert provider._model == "env-model"
+    assert provider._temperature == 0.15
+
+
+def test_get_llm_provider_reuses_ollama_instance_until_config_changes(monkeypatch, db_session):
+    """Building an OllamaProvider opens an httpx.AsyncClient -- one per
+    request would leak clients, so it's cached like the anthropic one."""
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    first = get_llm_provider(db=db_session)
+    second = get_llm_provider(db=db_session)
+    assert first is second
+
+    row = get_or_create(db_session, "ollama", "llm")
+    row.config = {"temperature": 0.9}
+    db_session.commit()
+    third = get_llm_provider(db=db_session)
+    assert third is not first
+    assert third._temperature == 0.9
+
+
+def test_get_llm_provider_does_not_reuse_cached_provider_across_provider_switch(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    monkeypatch.setattr(llm_provider_module, "_provider", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_cache_key", None)
+    assert isinstance(get_llm_provider(db=db_session), AnthropicProvider)
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    assert isinstance(get_llm_provider(db=db_session), OllamaProvider)
+
+
+def test_get_llm_provider_for_background_raises_when_ollama_disabled_and_db_passed(monkeypatch, db_session):
+    import app.core.llm_provider as llm_provider_module
+
+    row = get_or_create(db_session, "ollama", "llm")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(llm_provider_module.settings, "AI_PROVIDER", "ollama")
+    with pytest.raises(ProviderDisabledError):
+        get_llm_provider_for_background(db_session)
 
 
 def test_get_llm_provider_for_background_returns_ollama_when_ai_provider_is_ollama(monkeypatch):
@@ -242,7 +333,7 @@ def test_get_llm_provider_raises_when_disabled(monkeypatch, db_session):
     import app.core.llm_provider as llm_provider_module
 
     monkeypatch.setattr(llm_provider_module, "_provider", None)
-    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_cache_key", None)
     row = get_or_create(db_session, "anthropic", "llm")
     row.enabled = False
     db_session.commit()
@@ -254,7 +345,7 @@ def test_get_llm_provider_returns_provider_when_enabled(monkeypatch, db_session)
     import app.core.llm_provider as llm_provider_module
 
     monkeypatch.setattr(llm_provider_module, "_provider", None)
-    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_cache_key", None)
     get_or_create(db_session, "anthropic", "llm")
     db_session.commit()
     provider = get_llm_provider(db=db_session)
@@ -282,7 +373,7 @@ def test_get_llm_provider_returns_demo_when_ai_provider_is_demo(monkeypatch, db_
     assert isinstance(provider, DemoLLMProvider)
 
 
-def test_get_llm_provider_demo_mode_ignores_disabled_admin_toggle(monkeypatch, db_session):
+def test_get_llm_provider_demo_mode_ignores_disabled_anthropic_toggle(monkeypatch, db_session):
     """Demo mode is a distinct provider identity from "anthropic" -- an
     admin disabling the real anthropic provider must not block demo mode."""
     import app.core.llm_provider as llm_provider_module
@@ -311,7 +402,7 @@ def test_get_llm_provider_treats_missing_row_as_enabled(monkeypatch, db_session)
     import app.core.llm_provider as llm_provider_module
 
     monkeypatch.setattr(llm_provider_module, "_provider", None)
-    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_cache_key", None)
     provider = get_llm_provider(db=db_session)
     assert provider is not None
 
@@ -320,7 +411,7 @@ def test_get_llm_provider_rebuilds_when_config_changes(monkeypatch, db_session):
     import app.core.llm_provider as llm_provider_module
 
     monkeypatch.setattr(llm_provider_module, "_provider", None)
-    monkeypatch.setattr(llm_provider_module, "_provider_config_updated_at", None)
+    monkeypatch.setattr(llm_provider_module, "_provider_cache_key", None)
     row = get_or_create(db_session, "anthropic", "llm")
     db_session.commit()
 

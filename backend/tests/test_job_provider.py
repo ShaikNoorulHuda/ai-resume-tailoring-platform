@@ -415,7 +415,7 @@ def test_get_job_provider_returns_demo_when_job_provider_is_demo(monkeypatch, db
     assert isinstance(provider, DemoJobProvider)
 
 
-def test_get_job_provider_demo_mode_ignores_disabled_admin_toggle(monkeypatch, db_session):
+def test_get_job_provider_demo_mode_ignores_disabled_adzuna_toggle(monkeypatch, db_session):
     """Demo mode is a distinct provider identity from "adzuna" -- an admin
     disabling the real adzuna provider must not block demo mode too."""
     import app.core.job_provider as job_provider_module
@@ -429,6 +429,18 @@ def test_get_job_provider_demo_mode_ignores_disabled_admin_toggle(monkeypatch, d
     monkeypatch.setattr(job_provider_module.settings, "JOB_PROVIDER", "demo")
     provider = get_job_provider(db=db_session)
     assert isinstance(provider, DemoJobProvider)
+
+
+def test_get_job_provider_raises_when_demo_jobs_disabled(monkeypatch, db_session):
+    import app.core.job_provider as job_provider_module
+
+    row = get_or_create(db_session, "demo-jobs", "job")
+    row.enabled = False
+    db_session.commit()
+
+    monkeypatch.setattr(job_provider_module.settings, "JOB_PROVIDER", "demo")
+    with pytest.raises(ProviderDisabledError):
+        get_job_provider(db=db_session)
 
 
 def test_get_job_provider_treats_missing_row_as_enabled(monkeypatch, db_session):

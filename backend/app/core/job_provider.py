@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.provider_settings import require_enabled
+from app.core.provider_settings import active_job_provider_id, require_enabled
 from app.database import get_db
 from app.schemas.job import JobSearchParams, JobSearchResult, NormalizedJob
 
@@ -195,7 +195,8 @@ def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     module never requires ADZUNA_APP_ID/ADZUNA_APP_KEY to be set — only
     actually calling the provider does.
 
-    Checks provider_settings["adzuna"].enabled on every call (cheap PK
+    Checks the active provider's provider_settings row (see
+    active_job_provider_id) for `enabled` on every call (cheap PK
     lookup, via require_enabled — shared with get_llm_provider, see
     app/core/provider_settings.py) and raises
     provider_settings.ProviderDisabledError when an admin has turned the
@@ -216,21 +217,21 @@ def get_job_provider(db: Session = Depends(get_db)) -> JobProvider:
     real E2E (Playwright, a separate uvicorn process) can't use FastAPI's
     dependency_overrides the way the pytest suite's own fakes do.
 
-    JOB_PROVIDER=="demo" short-circuits to
-    app/core/demo_providers.DemoJobProvider the same way, before
-    require_enabled -- demo mode is a distinct provider identity from
-    "adzuna" entirely, not gated by that provider's own admin
-    enabled/disabled toggle, and must work on a fresh deployment with no
-    provider_settings rows populated at all."""
+    JOB_PROVIDER=="demo" selects app/core/demo_providers.DemoJobProvider,
+    gated by its own "demo-jobs" row -- a distinct identity from "adzuna",
+    so disabling one never blocks the other. Rows self-heal as enabled, so
+    demo mode still works on a fresh deployment with no provider_settings
+    rows populated at all."""
     if settings.E2E_FAKE_PROVIDERS:
         from app.core.fake_providers import FakeJobProvider
 
         return FakeJobProvider()
-    if settings.JOB_PROVIDER == "demo":
+    provider_id = active_job_provider_id()
+    require_enabled(db, provider_id, "job", "Job search is currently disabled by an administrator")
+    if provider_id == "demo-jobs":
         from app.core.demo_providers import DemoJobProvider
 
         return DemoJobProvider()
-    require_enabled(db, "adzuna", "job", "Job search is currently disabled by an administrator")
     global _provider
     if _provider is None:
         _provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")

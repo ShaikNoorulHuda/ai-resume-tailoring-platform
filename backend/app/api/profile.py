@@ -8,6 +8,7 @@ from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.profile_utils import compute_completeness
+from app.core.provider_settings import active_llm_provider_id
 from app.core.rate_limit import limiter
 from app.core.target_career_fit import compute_target_career_fit
 from app.core.timeutil import utcnow
@@ -106,7 +107,7 @@ async def compute_and_store_target_career_fit(
     except JdAnalysisError as exc:
         try:
             record_event(
-                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                 success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
             )
             db.commit()
@@ -117,7 +118,7 @@ async def compute_and_store_target_career_fit(
 
     try:
         record_event(
-            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
             success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
         )
         db.commit()

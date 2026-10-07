@@ -12,6 +12,7 @@ from app.core.deps import get_current_user, require_csrf_header
 from app.core.jd_analysis import JdAnalysisError, analyze_job_description
 from app.core.llm_provider import LLMProvider, get_llm_provider
 from app.core.matching import compute_match
+from app.core.provider_settings import active_llm_provider_id
 from app.core.rate_limit import limiter
 from app.core.selection import fit_to_two_pages
 from app.core.storage import StorageProvider, get_storage
@@ -196,7 +197,7 @@ async def analyze_job_description_route(
     except JdAnalysisError as exc:
         try:
             record_event(
-                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                 success=False, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:500]},
             )
             db.commit()
@@ -207,7 +208,7 @@ async def analyze_job_description_route(
 
     try:
         record_event(
-            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
             success=True, meta={"latency_ms": int((time.monotonic() - start) * 1000), "error": None},
         )
         db.commit()
@@ -260,7 +261,7 @@ async def _tailor_for_job_description(
         except JdAnalysisError as exc:
             try:
                 record_event(
-                    db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                    db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                     success=False,
                     meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": str(exc)[:500]},
                 )
@@ -272,7 +273,7 @@ async def _tailor_for_job_description(
 
         try:
             record_event(
-                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                 success=True, meta={"latency_ms": int((time.monotonic() - analyze_start) * 1000), "error": None},
             )
             db.commit()
@@ -297,7 +298,7 @@ async def _tailor_for_job_description(
     except TailoringError as exc:
         try:
             record_event(
-                db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+                db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
                 success=False, meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": str(exc)[:500]},
             )
             db.commit()
@@ -309,7 +310,7 @@ async def _tailor_for_job_description(
     llm_error = tailoring_report.get("llm_error")
     try:
         record_event(
-            db, user_id=current_user.id, event_type="llm_request", provider="anthropic",
+            db, user_id=current_user.id, event_type="llm_request", provider=active_llm_provider_id(),
             success=llm_error is None,
             meta={"latency_ms": int((time.monotonic() - tailor_start) * 1000), "error": (llm_error or None) and llm_error[:500]},
         )

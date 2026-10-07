@@ -8,8 +8,13 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.deps import get_current_user, require_csrf_header, require_role
 from app.core.job_provider import AdzunaProvider
-from app.core.llm_provider import AnthropicProvider
-from app.core.provider_settings import get_or_create
+from app.core.llm_provider import AnthropicProvider, build_ollama_provider
+from app.core.provider_settings import (
+    KNOWN_PROVIDERS,
+    active_job_provider_id,
+    active_llm_provider_id,
+    get_or_create,
+)
 from app.core.timeutil import utcnow
 from app.core.usage_tracking import record_event
 from app.database import get_db
@@ -22,23 +27,39 @@ from app.schemas.provider import AdminProviderUpdate
 
 router = APIRouter()
 
-_PROVIDERS = [("adzuna", "job"), ("anthropic", "llm")]
+_PROVIDERS = list(KNOWN_PROVIDERS.items())
 _CONFIG_FIELDS = ("model", "temperature", "max_tokens_cap", "retry_count", "timeout_seconds")
+# The demo providers are deterministic stubs with nothing to tune.
+_CONFIGURABLE = {"anthropic", "ollama"}
 
 
 def _connected(provider_id: str) -> bool:
+    """Whether the provider has what it needs to make a call. For Ollama
+    that's only a base URL -- whether the server is actually up is what the
+    Test button is for."""
     if provider_id == "adzuna":
         return bool(settings.ADZUNA_APP_ID) and bool(settings.ADZUNA_APP_KEY)
     if provider_id == "anthropic":
         return bool(settings.ANTHROPIC_API_KEY)
-    return False
+    if provider_id == "ollama":
+        return bool(settings.OLLAMA_BASE_URL)
+    return provider_id in ("demo-ai", "demo-jobs")
+
+
+def _is_active(provider_id: str) -> bool:
+    return provider_id in (active_llm_provider_id(), active_job_provider_id())
 
 
 def _effective_config(row: ProviderSettings) -> dict | None:
-    if row.kind != "llm":
+    if row.id not in _CONFIGURABLE:
         return None
     config = dict(row.config or {})
-    config["model"] = config.get("model") or settings.ANTHROPIC_MODEL
+    if row.id == "ollama":
+        config["model"] = config.get("model") or settings.OLLAMA_MODEL
+        if config.get("temperature") is None:
+            config["temperature"] = settings.OLLAMA_TEMPERATURE
+    else:
+        config["model"] = config.get("model") or settings.ANTHROPIC_MODEL
     return config
 
 
@@ -86,6 +107,7 @@ def _provider_row(db: Session, row: ProviderSettings) -> dict:
     return {
         "id": row.id,
         "kind": row.kind,
+        "active": _is_active(row.id),
         "enabled": row.enabled,
         "connected": _connected(row.id),
         "config": _effective_config(row),
@@ -124,7 +146,7 @@ def update_provider(
         changes["enabled"] = {"from": row.enabled, "to": payload.enabled}
         row.enabled = payload.enabled
 
-    if row.kind == "llm":
+    if row.id in _CONFIGURABLE:
         config = dict(row.config or {})
         for field in _CONFIG_FIELDS:
             value = getattr(payload, field)
@@ -158,12 +180,12 @@ async def test_provider(
     Deliberately does NOT depend on get_job_provider/get_llm_provider —
     both enforce provider_settings.enabled via require_enabled, which would
     make it impossible to test the one case an admin most needs to test: a
-    provider they just disabled. Constructs AdzunaProvider/AnthropicProvider
-    directly instead, duplicating the couple of lines those dependency
-    functions use internally (see app/core/job_provider.py,
-    app/core/llm_provider.py) rather than adding an `ignore_enabled` escape
-    hatch to the real dependencies that production request-handling code
-    could accidentally pass too."""
+    provider they just disabled. Constructs the named provider directly
+    instead, duplicating the couple of lines those dependency functions use
+    internally (see app/core/job_provider.py, app/core/llm_provider.py)
+    rather than adding an `ignore_enabled` escape hatch to the real
+    dependencies that production request-handling code could accidentally
+    pass too. Any provider can be tested, not only the env-selected one."""
     match = next((kind for pid, kind in _PROVIDERS if pid == provider_id), None)
     if match is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown provider")
@@ -175,6 +197,20 @@ async def test_provider(
         if provider_id == "adzuna":
             provider = AdzunaProvider(app_id=settings.ADZUNA_APP_ID or "", app_key=settings.ADZUNA_APP_KEY or "")
             await provider.search(JobSearchParams(keywords="test", results_per_page=1))
+        elif provider_id == "demo-jobs":
+            from app.core.demo_providers import DemoJobProvider
+
+            await DemoJobProvider().search(JobSearchParams(keywords="test", results_per_page=1))
+        elif provider_id == "demo-ai":
+            from app.core.demo_providers import DemoLLMProvider
+
+            await DemoLLMProvider().complete(system="Reply with one word.", user="Say hi.", max_tokens=8)
+        elif provider_id == "ollama":
+            ollama = build_ollama_provider(row.config or {})
+            try:
+                await ollama.complete(system="Reply with one word.", user="Say hi.", max_tokens=8)
+            finally:
+                await ollama.aclose()
         else:
             config = _effective_config(row) or {}
             provider = AnthropicProvider(
