@@ -65,7 +65,7 @@ async def upload_resume(
     # or DB write so a bad upload never overwrites a user's existing resume.
     try:
         raw_text = extract_text(content, file_type)
-        structured_profile, field_provenance = structure_resume(raw_text)
+        structured_profile, field_provenance = structure_resume(raw_text, paragraph_lines=file_type == "docx")
     except HTTPException:
         raise
     except Exception as exc:
