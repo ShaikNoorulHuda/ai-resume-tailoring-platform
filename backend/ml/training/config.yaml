@@ -1,0 +1,54 @@
+# Training configuration for the resume-tailoring LoRA adapter.
+#
+# Model choice (documented in full in ../../README.md "Model selection"):
+# Qwen2.5-1.5B-Instruct. Measured on this machine: RTX 5060 Laptop GPU,
+# 8.5GB VRAM, CUDA 12.8 (sm_120 / Blackwell), 16GB system RAM, torch
+# 2.11.0+cu128. A 1.5B model in 4-bit QLoRA fits comfortably with headroom
+# for gradient checkpointing and a modest batch size, keeps a full training
+# run inside a single working session on this hardware, and is the
+# smallest model in the Qwen2.5 family with reliable JSON/structured
+# instruction-following -- which this task needs (the model must return a
+# complete rewritten resume in the exact expected sections, not free text).
+
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+seed: 13
+
+# QLoRA: base weights loaded in 4-bit NF4, LoRA adapters trained in bf16.
+# This is what makes fine-tuning a ~1.5B model feasible in 8GB VRAM at all
+# -- full fp16 fine-tuning of even a 1.5B model's optimizer states alone
+# would exceed available VRAM once activations and gradients are added.
+quantization:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_compute_dtype: bfloat16
+  bnb_4bit_use_double_quant: true
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+  bias: none
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: ../experiments/lora_v1
+  num_train_epochs: 3
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 0.0002
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.03
+  max_seq_length: 1536
+  logging_steps: 10
+  eval_steps: 50
+  save_steps: 50
+  save_total_limit: 2
+  bf16: true
+  gradient_checkpointing: true
+  optim: paged_adamw_8bit
+  report_to: none
+
+data:
+  train_path: ../data/splits/train.jsonl
+  val_path: ../data/splits/val.jsonl

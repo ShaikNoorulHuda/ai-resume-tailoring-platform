@@ -1,0 +1,49 @@
+{
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "lora_config": {
+    "r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "bias": "none",
+    "task_type": "CAUSAL_LM"
+  },
+  "quantization": {
+    "load_in_4bit": true,
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_compute_dtype": "bfloat16",
+    "bnb_4bit_use_double_quant": true
+  },
+  "training_config": {
+    "output_dir": "../experiments/lora_v1",
+    "num_train_epochs": 3,
+    "per_device_train_batch_size": 2,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0002,
+    "lr_scheduler_type": "cosine",
+    "warmup_ratio": 0.03,
+    "max_seq_length": 1536,
+    "logging_steps": 10,
+    "eval_steps": 50,
+    "save_steps": 50,
+    "save_total_limit": 2,
+    "bf16": true,
+    "gradient_checkpointing": true,
+    "optim": "paged_adamw_8bit",
+    "report_to": "none"
+  },
+  "seed": 13,
+  "n_train_examples": 558,
+  "n_val_examples": 119,
+  "train_runtime_seconds": 1681.5,
+  "final_train_loss": 0.43649482329686484,
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+}

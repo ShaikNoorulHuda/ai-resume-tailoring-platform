@@ -1,0 +1,10 @@
+# Training artifacts too big for git (~250MB). Regenerate with
+# training/train_lora.py. Keep the small files the README/MODEL_CARD cite:
+# adapter_config.json, training_metadata.json, checkpoint-*/trainer_state.json.
+experiments/**/*.safetensors
+experiments/**/*.pt
+experiments/**/*.pth
+experiments/**/*.bin
+experiments/**/tokenizer.json
+experiments/*/checkpoint-*/*
+!experiments/*/checkpoint-*/trainer_state.json
