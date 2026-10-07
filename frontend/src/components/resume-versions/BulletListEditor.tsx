@@ -15,7 +15,7 @@ export function BulletListEditor({
           <textarea
             id={fieldDomId(`${idPrefix}.bullets[${i}]`)}
             aria-label={`${label} bullet ${i + 1}`}
-            className="min-h-14 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-primary"
+            className="min-h-14 flex-1 field-sizing-content rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-primary"
             value={bullet}
             onChange={(e) => onChange(bullets.map((b, j) => (j === i ? e.target.value : b)))}
           />

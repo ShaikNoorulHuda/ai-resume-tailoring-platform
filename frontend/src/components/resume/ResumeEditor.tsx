@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { SkillEvidenceEditor } from "@/components/resume/SkillEvidenceEditor";
+import { BulletListEditor } from "@/components/resume-versions/BulletListEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/formatDate";
+import { cleanProfile, draftBullets, draftProject, writeDraftBullets, writeDraftProject } from "@/lib/versionDraft";
 import {
   listFromFormText,
   listToFormText,
@@ -57,11 +59,20 @@ function emptyEducation(): EducationEntry {
   return { degree: "", institution: null, start_date: null, end_date: null };
 }
 
-type SimpleListField = "projects" | "certifications" | "languages" | "achievements";
+type SimpleListField = "certifications" | "languages" | "achievements";
+
+/** The canonical profile to save: marked bullets, no blank bullets, and no
+ * project added but never filled in. */
+export function savableProfile(profile: ResumeProfile): ResumeProfile {
+  const cleaned = cleanProfile(profile);
+  return { ...cleaned, projects: cleaned.projects.filter((p) => p.trim()) };
+}
 
 export function ResumeEditor({ resume }: { resume: Resume }) {
   const router = useRouter();
-  const [profile, setProfile] = useState<ResumeProfile>(resume.structured_profile);
+  // Descriptions and projects are edited in the draft form (one marked line
+  // per bullet, blanks kept while typing); cleanProfile() is what gets saved.
+  const [profile, setProfile] = useState<ResumeProfile>(() => cleanProfile(resume.structured_profile));
   const [provenance] = useState<FieldProvenance>(resume.field_provenance);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -72,7 +83,7 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
     const res = await fetch("/api/resume", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ structured_profile: profile }),
+      body: JSON.stringify({ structured_profile: savableProfile(profile) }),
     });
     setStatus(res.ok ? "saved" : "error");
     if (res.ok) router.refresh();
@@ -215,14 +226,14 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
                 }
               />
             </div>
-            <textarea
-              className="min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              placeholder="Description"
-              value={entry.description ?? ""}
-              onChange={(event) =>
+            <BulletListEditor
+              bullets={draftBullets(entry.description)}
+              idPrefix={`experience[${index}]`}
+              label={entry.title.trim() || `Role ${index + 1}`}
+              onChange={(bullets) =>
                 setProfile((p) => {
                   const experience = [...p.experience];
-                  experience[index] = { ...experience[index], description: event.target.value || null };
+                  experience[index] = { ...experience[index], description: writeDraftBullets(bullets) };
                   return { ...p, experience };
                 })
               }
@@ -352,9 +363,55 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
         <SkillEvidenceEditor profile={profile} onChange={(updater) => setProfile(updater)} />
       </section>
 
+      <section className="flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-medium">Projects</h2>
+          <ProvenanceBadge status={provenance?.projects} />
+        </div>
+        {profile.projects.map((project, index) => {
+          const { title, bullets } = draftProject(project);
+          const setProject = (nextTitle: string, nextBullets: string[]) =>
+            setProfile((p) => ({
+              ...p,
+              projects: p.projects.map((q, i) => (i === index ? writeDraftProject(nextTitle, nextBullets) : q)),
+            }));
+          return (
+            <div key={index} className="flex flex-col gap-3 rounded-lg border border-border/60 p-4">
+              <Input
+                aria-label={`Project ${index + 1} title`}
+                placeholder="Project title"
+                value={title}
+                onChange={(event) => setProject(event.target.value, bullets)}
+              />
+              <BulletListEditor
+                bullets={bullets}
+                idPrefix={`projects[${index}]`}
+                label={title.trim() || `Project ${index + 1}`}
+                onChange={(next) => setProject(title, next)}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-fit text-destructive"
+                onClick={() => setProfile((p) => ({ ...p, projects: p.projects.filter((_, i) => i !== index) }))}
+              >
+                <Trash2 className="h-4 w-4" /> Remove project
+              </Button>
+            </div>
+          );
+        })}
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-fit"
+          onClick={() => setProfile((p) => ({ ...p, projects: [...p.projects, ""] }))}
+        >
+          <Plus className="h-4 w-4" /> Add project
+        </Button>
+      </section>
+
       {(
         [
-          ["projects", "Projects", profile.projects],
           ["certifications", "Certifications", profile.certifications],
           ["languages", "Languages", profile.languages],
           ["achievements", "Achievements", profile.achievements],
