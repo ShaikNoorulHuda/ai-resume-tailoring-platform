@@ -36,6 +36,10 @@ def test_get_or_create_rejects_unknown_provider_id(db_session):
         get_or_create(db_session, "not-a-real-provider", "job")
 
 
+# The simulated race adds a second instance under an identity key the session
+# already holds, which is exactly what SQLAlchemy's SAWarning describes -- the
+# warning is the scenario under test, not a problem with it.
+@pytest.mark.filterwarnings("ignore:New instance .* conflicts with persistent instance")
 def test_get_or_create_recovers_when_a_concurrent_insert_wins_the_race(db_session, monkeypatch):
     """Simulates the race window: our own existence-check misses a row
     another (simulated-concurrent) transaction already committed, so our
