@@ -74,6 +74,31 @@ def _llm(**overrides) -> dict:
 # ---------------------------------------------------------------- _merge
 
 
+def test_merge_rejects_a_bullet_rewrite_that_drops_a_job_keyword_the_source_had():
+    # "REST" is in the source bullet and the job ad; a rewrite that loses it
+    # makes the resume a worse match, so the source bullet stays.
+    llm = _llm(experience=[
+        {"index": 0, "bullets": [
+            "Developed Python APIs for the billing platform.",
+            "Maintained PostgreSQL schemas and nightly ETL jobs for analytics.",
+        ]},
+        {"index": 1, "bullets": ["Wrote unit tests in Go for the checkout service."]},
+    ])
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    bullets = split_bullets(merged["experience"][0]["description"])
+    assert bullets[0] == "Built REST APIs in Python for the billing platform."
+    assert bullets[1] == "Maintained PostgreSQL schemas and nightly ETL jobs for analytics."
+    rejected = [r for r in report["rejections"] if r["where"] == "experience[0].bullet[0]"]
+    assert rejected and any("drops job-ad words" in reason for reason in rejected[0]["reasons"])
+
+
+def test_merge_rejects_a_summary_that_drops_a_job_keyword_the_source_had():
+    llm = _llm(summary="Backend engineer who builds APIs and ETL data pipelines for analytics teams.")
+    merged, report = _merge(SOURCE_PROFILE, llm, jd_analysis=JD)
+    assert merged["summary"] == SOURCE_PROFILE["summary"]
+    assert report["summary"] == "kept_source"
+
+
 def test_merge_uses_grounded_rewrites_and_keeps_locked_fields():
     merged, report = _merge(SOURCE_PROFILE, _llm(), jd_analysis=JD)
     assert merged["experience"][0]["company"] == "Acme"
