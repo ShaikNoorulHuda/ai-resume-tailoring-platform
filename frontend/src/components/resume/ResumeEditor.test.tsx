@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Resume } from "@/lib/types";
 
-import { ResumeEditor, savableProfile } from "./ResumeEditor";
+import { ResumeEditor, savableProfile, withoutEntry } from "./ResumeEditor";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -83,5 +83,77 @@ describe("savableProfile", () => {
     const saved = savableProfile(profile);
     expect(saved.experience[0].description).toBe("• Built Airflow pipelines");
     expect(saved.projects).toEqual(["Chatbot\n• Built the API\n• Wrote the docs", "Recipe Site\n• Made it"]);
+  });
+
+  it("keeps skill evidence on its own project when a blank project before it is dropped", () => {
+    const profile = resume().structured_profile;
+    profile.projects = ["Chatbot\n• Built the API", "", "Recipe Site\n• Made it"];
+    profile.skill_evidence = {
+      e0: { skills: ["Airflow"], notes: [] },
+      p0: { skills: ["FastAPI"], notes: [] },
+      p1: { skills: ["Ghost"], notes: [] },
+      p2: { skills: ["React"], notes: [] },
+    };
+    expect(savableProfile(profile).skill_evidence).toEqual({
+      e0: { skills: ["Airflow"], notes: [] },
+      p0: { skills: ["FastAPI"], notes: [] },
+      p1: { skills: ["React"], notes: [] },
+    });
+  });
+});
+
+describe("withoutEntry", () => {
+  const evidence = {
+    e0: { skills: ["Airflow"], notes: [] },
+    e1: { skills: ["Spark"], notes: ["Tuned joins"] },
+    p0: { skills: ["FastAPI"], notes: [] },
+    p1: { skills: ["React"], notes: [] },
+  };
+
+  it("removes a job and moves later jobs' evidence down with them", () => {
+    const profile = resume().structured_profile;
+    profile.experience = [profile.experience[0], { ...profile.experience[0], title: "Analyst" }];
+    profile.skill_evidence = evidence;
+    const next = withoutEntry(profile, "experience", 0);
+    expect(next.experience.map((e) => e.title)).toEqual(["Analyst"]);
+    expect(next.skill_evidence).toEqual({
+      e0: { skills: ["Spark"], notes: ["Tuned joins"] },
+      p0: { skills: ["FastAPI"], notes: [] },
+      p1: { skills: ["React"], notes: [] },
+    });
+  });
+
+  it("removes a project without touching job evidence", () => {
+    const profile = resume().structured_profile;
+    profile.skill_evidence = evidence;
+    const next = withoutEntry(profile, "projects", 0);
+    expect(next.projects).toEqual(["Recipe Site\n• Made it"]);
+    expect(next.skill_evidence).toEqual({
+      e0: { skills: ["Airflow"], notes: [] },
+      e1: { skills: ["Spark"], notes: ["Tuned joins"] },
+      p0: { skills: ["React"], notes: [] },
+    });
+  });
+
+  it("leaves a profile with no evidence alone", () => {
+    const profile = resume().structured_profile;
+    expect(withoutEntry(profile, "projects", 1).skill_evidence).toBeUndefined();
+  });
+});
+
+describe("ResumeEditor remove", () => {
+  it("does not hand a removed job's evidence to the next job", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = resume();
+    r.structured_profile.experience = [r.structured_profile.experience[0], { ...r.structured_profile.experience[0], title: "Analyst" }];
+    r.structured_profile.skill_evidence = { e0: { skills: ["Airflow"], notes: [] } };
+    render(<ResumeEditor resume={r} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^remove$/i })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(lastSavedProfile(fetchMock).skill_evidence).toEqual({});
   });
 });

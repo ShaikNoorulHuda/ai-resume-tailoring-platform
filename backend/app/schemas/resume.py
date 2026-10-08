@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class PersonalInformation(BaseModel):
@@ -66,6 +66,16 @@ class ResumeProfile(BaseModel):
 
 class ResumeUpdate(BaseModel):
     structured_profile: ResumeProfile
+
+    @model_validator(mode="after")
+    def _drop_orphan_evidence(self) -> "ResumeUpdate":
+        # skill_evidence is keyed by position, so a key past the end of its
+        # list belongs to a job/project the user removed. Every value counts
+        # as grounding evidence, so an orphan would keep vouching for skills.
+        profile = self.structured_profile
+        valid = {f"e{i}" for i in range(len(profile.experience))} | {f"p{i}" for i in range(len(profile.projects))}
+        profile.skill_evidence = {k: v for k, v in profile.skill_evidence.items() if k in valid}
+        return self
 
 
 class TailoredProfile(ResumeProfile):

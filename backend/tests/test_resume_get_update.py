@@ -83,6 +83,25 @@ def test_put_updates_structured_profile_and_clears_provenance(client_and_users):
     assert body["field_provenance"] is None
 
 
+def test_put_drops_skill_evidence_for_entries_that_no_longer_exist(client_and_users):
+    # Evidence is keyed by position; a key past the end belongs to a removed
+    # job/project and must not keep counting as grounding evidence.
+    client, user_a, user_b = client_and_users
+    client.cookies.set("access_token", create_access_token(user_a.id))
+    evidence = {"skills": ["Kubernetes"], "notes": []}
+    resp = client.put(
+        "/api/resume",
+        json={"structured_profile": {
+            "experience": [{"title": "Data Engineer"}],
+            "projects": ["Chatbot\n• Built the API"],
+            "skill_evidence": {"e0": evidence, "e1": evidence, "p0": evidence, "p3": evidence, "x0": evidence},
+        }},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200
+    assert set(resp.json()["data"]["structured_profile"]["skill_evidence"]) == {"e0", "p0"}
+
+
 def test_put_requires_csrf(client_and_users):
     client, user_a, user_b = client_and_users
     client.cookies.set("access_token", create_access_token(user_a.id))
