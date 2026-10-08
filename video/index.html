@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Career Intel film</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=block" rel="stylesheet">
+<style>
+  :root {
+    --bg: #e6ebf1;
+    --paper: #fbfcfe;
+    --ink: #16233a;
+    --slate: #5e6b80;
+    --rule: #c9d2de;
+    --hi: #f7e463;
+    --green: #138a5e;
+    --red: #c8352e;
+    --blue: #2f5bd3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  body { font-family: "Instrument Sans", sans-serif; color: var(--ink); }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .abs { position: absolute; }
+  h2 { font-size: 60px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.08; }
+  .sub { font-size: 26px; color: var(--slate); }
+  .paper { position: absolute; background: var(--paper); border-radius: 6px;
+    box-shadow: 0 1px 0 #d3dae4, 0 18px 40px -24px rgba(22,35,58,.35); }
+  .serif { font-family: "Newsreader", serif; }
+  .docline { font-family: "Newsreader", serif; font-size: 27px; line-height: 1.55; white-space: nowrap; }
+  .kw { position: relative; padding: 0 2px; }
+  .kw .hl { position: absolute; left: 0; top: 18%; height: 70%; background: var(--hi); z-index: -1; border-radius: 2px; }
+  .kw.miss .hl { background: #f3c4c0; }
+  svg.threads { position: absolute; inset: 0; pointer-events: none; }
+  svg.threads path { fill: none; stroke-width: 2.5; }
+  .mini { font-size: 18px; color: var(--slate); }
+
+  /* pipeline */
+  .step { position: absolute; top: 330px; width: 220px; }
+  .step .dot { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--rule); background: var(--paper);
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 26px; color: var(--slate); }
+  .step .t { font-size: 30px; font-weight: 600; margin-top: 22px; }
+  .step .s { font-size: 21px; color: var(--slate); margin-top: 8px; line-height: 1.35; }
+
+  /* weights */
+  .seg { position: absolute; top: 330px; height: 150px; border-right: 3px solid var(--bg); overflow: hidden;
+    padding: 18px 16px; color: #fff; }
+  .seg .p { font-size: 44px; font-weight: 700; }
+  .seg .n { font-size: 21px; font-weight: 500; }
+  .rulebox { position: absolute; left: 120px; width: 1680px; font-size: 30px; display: flex; gap: 22px; align-items: baseline; }
+  .rulebox .m { font-weight: 700; color: var(--blue); width: 120px; flex: none; }
+
+  /* evidence */
+  .bul { position: absolute; width: 720px; font-family: "Newsreader", serif; font-size: 25px; line-height: 1.4;
+    padding: 18px 22px; border-radius: 6px; background: var(--paper); border: 2px solid transparent; }
+  .reason { position: absolute; font-size: 19px; font-weight: 600; padding: 5px 12px; border-radius: 999px; }
+  .strike { background: linear-gradient(var(--red), var(--red)) no-repeat 0 55% / 0% 2px; }
+
+  /* jobs */
+  .col { position: absolute; top: 250px; width: 520px; height: 700px; }
+  .col .t { font-size: 34px; font-weight: 600; }
+  .col .s { font-size: 21px; color: var(--slate); margin-top: 8px; line-height: 1.35; height: 60px; }
+  .chipf { display: inline-block; font-size: 21px; padding: 7px 16px; border-radius: 999px; background: var(--ink); color: #fff; margin: 0 8px 10px 0; }
+  .jobrow { position: absolute; left: 0; width: 520px; height: 64px; border-radius: 6px; background: var(--paper);
+    padding: 10px 16px; font-size: 20px; }
+  .jobrow b { display: block; font-weight: 600; font-size: 21px; }
+  .cell { position: absolute; height: 44px; font-size: 19px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--rule); }
+  .tab { position: absolute; bottom: 0; height: 46px; padding: 11px 18px; font-size: 19px; font-weight: 600; background: var(--paper); border: 1px solid var(--rule); border-bottom: none; border-radius: 6px 6px 0 0; }
+
+  /* stack */
+  .layer { position: absolute; left: 120px; width: 1680px; border-radius: 8px; padding: 22px 30px; display: flex; gap: 40px; align-items: center; }
+  .layer .t { width: 300px; flex: none; font-size: 30px; font-weight: 600; }
+  .layer .s { font-size: 24px; line-height: 1.4; }
+
+  .fact { position: absolute; left: 120px; display: flex; gap: 36px; align-items: baseline; font-size: 38px; }
+  .fact .v { font-weight: 700; font-size: 64px; width: 200px; text-align: right; color: var(--green); letter-spacing: -0.02em; }
+
+  #rail { position: absolute; left: 120px; right: 120px; bottom: 34px; height: 30px; }
+  #rail .track { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rule); }
+  #rail .fill { position: absolute; left: 0; top: 0; height: 3px; background: var(--ink); }
+  #rail .ch { position: absolute; top: 11px; font-size: 18px; color: #93a0b3; font-weight: 500; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- 1. CV meets JD -->
+  <div class="scene" id="s1">
+    <div class="paper" id="cv" style="left:120px; top:130px; width:760px; height:430px; padding:40px 48px;">
+      <div class="mini" style="margin-bottom:14px;">Sample CV</div>
+      <div class="docline" style="font-size:36px; font-weight:500;">Data Engineer, Northgate Analytics</div>
+      <div class="docline">Built <span class="kw" data-k="py"><i class="hl"></i>Python</span> pipelines on Airflow into Postgres</div>
+      <div class="docline">Shipped a <span class="kw" data-k="fa"><i class="hl"></i>FastAPI</span> service ranking 2,000 listings a day</div>
+      <div class="docline">Ran <span class="kw" data-k="le"><i class="hl"></i>LLM evaluation</span> for a support chatbot</div>
+      <div class="docline">Containerised every service with <span class="kw" data-k="do"><i class="hl"></i>Docker</span></div>
+      <div class="docline" style="color:var(--slate);">Skills: Python, SQL, FastAPI, Docker, Airflow</div>
+    </div>
+    <div class="paper" id="jd" style="left:1040px; top:130px; width:760px; height:430px; padding:40px 48px;">
+      <div class="mini" style="margin-bottom:14px;">Job description</div>
+      <div class="docline" style="font-size:36px; font-weight:500;">Machine Learning Engineer</div>
+      <div class="docline">Build <span class="kw" data-j="py"><i class="hl"></i>Python</span> services with <span class="kw" data-j="fa"><i class="hl"></i>FastAPI</span></div>
+      <div class="docline">Own <span class="kw" data-j="le"><i class="hl"></i>LLM evaluation</span> and prompt testing</div>
+      <div class="docline"><span class="kw" data-j="do"><i class="hl"></i>Docker</span> and CI/CD in production</div>
+      <div class="docline">Nice to have: <span class="kw miss" data-j="k8"><i class="hl"></i>Kubernetes</span>, <span class="kw miss" data-j="vl"><i class="hl"></i>vLLM</span></div>
+      <div class="docline" style="color:var(--slate);">London, hybrid</div>
+    </div>
+    <svg class="threads" id="s1svg" viewBox="0 0 1920 1080"></svg>
+    <div class="abs" id="s1miss" style="left:1040px; top:590px; font-size:22px; color:var(--red); font-weight:600;">2 requirements missing from the CV, reported, never invented</div>
+    <div class="abs" id="s1title" style="left:120px; top:720px;">
+      <div style="font-size:108px; font-weight:700; letter-spacing:-0.03em; line-height:1;">Career Intel Platform</div>
+      <div style="font-size:32px; color:var(--slate); margin-top:18px;">Matches a CV to a job, checks it for ATS problems and tailors it without inventing experience</div>
+    </div>
+  </div>
+
+  <!-- 2. pipeline -->
+  <div class="scene" id="s2">
+    <h2 class="abs" style="left:120px; top:100px;">From upload to a tailored PDF in seven steps</h2>
+    <div class="abs sub" style="left:122px; top:178px;">The same pipeline runs for pasted job descriptions, searched jobs and imported spreadsheets</div>
+    <div class="abs" id="pipeLine" style="left:152px; top:361px; height:3px; background:var(--ink);"></div>
+    <div id="steps"></div>
+    <div class="abs" id="pipeDoc" style="top:342px; width:34px; height:42px; background:var(--paper); border:2px solid var(--ink); border-radius:3px;"></div>
+    <div class="abs" id="s2note" style="left:120px; top:760px; width:1680px; padding:28px 34px; border-left:5px solid var(--blue); background:var(--paper); font-size:28px; line-height:1.45;">
+      The AI step can run on Anthropic, a local Ollama model or an offline demo provider.<br>
+      Scoring, ATS checks and evidence checks are plain Python, so results do not depend on the model.
+    </div>
+  </div>
+
+  <!-- 3. match weights -->
+  <div class="scene" id="s3">
+    <h2 class="abs" style="left:120px; top:100px;">A match score you can explain line by line</h2>
+    <div class="abs sub" style="left:122px; top:178px;">Category weights from app/core/matching.py</div>
+    <div id="segs"></div>
+    <div class="rulebox" id="rb0" style="top:560px;"><span class="m">2x</span><span>weight for skills the job lists as required</span></div>
+    <div class="rulebox" id="rb1" style="top:630px;"><span class="m">0.5</span><span>credit for a partial match, so near misses are visible rather than hidden</span></div>
+    <div class="rulebox" id="rb2" style="top:700px;"><span class="m">same</span><span>score for the same CV and job in demo, Ollama or Anthropic mode</span></div>
+    <div class="abs sub" id="s3foot" style="left:122px; top:810px; width:1600px;">Each matched and missing requirement is listed with its category, so the number never arrives without its reasons.</div>
+  </div>
+
+  <!-- 4. evidence -->
+  <div class="scene" id="s4">
+    <h2 class="abs" style="left:120px; top:84px;">Every rewritten line has to prove where it came from</h2>
+    <div class="abs sub" style="left:122px; top:160px;">Illustrative example of the evidence checks in app/core/evidence.py</div>
+    <div class="abs mini" style="left:120px; top:236px; font-size:22px; font-weight:600; color:var(--ink);">Source CV</div>
+    <div class="abs mini" style="left:1080px; top:236px; font-size:22px; font-weight:600; color:var(--ink);">Model's rewrite</div>
+    <div class="bul" id="src0" style="left:120px; top:280px;">Shipped a FastAPI service ranking 2,000 listings a day</div>
+    <div class="bul" id="src1" style="left:120px; top:470px;">Containerised every service with Docker</div>
+    <div class="bul" id="src2" style="left:120px; top:660px;">Ran LLM evaluation for a support chatbot</div>
+    <div class="bul" id="rw0" style="left:1080px; top:280px;">Built a FastAPI ranking service handling 2,000 job listings a day</div>
+    <div class="bul" id="rw1" style="left:1080px; top:470px;"><span class="strike" id="stk1">Cut deploy time by 40% by moving services to Kubernetes</span></div>
+    <div class="bul" id="rw2" style="left:1080px; top:660px;"><span class="strike" id="stk2">Benchmarked LLM serving with vLLM for a support chatbot</span></div>
+    <svg class="threads" id="s4svg" viewBox="0 0 1920 1080"></svg>
+    <div class="reason" id="rs0" style="left:1080px; top:390px; background:#d9efe5; color:var(--green);">grounded in source, kept</div>
+    <div class="reason" id="rs1a" style="left:1080px; top:580px; background:#f6dcda; color:var(--red);">invented number: 40%</div>
+    <div class="reason" id="rs1b" style="left:1340px; top:580px; background:#f6dcda; color:var(--red);">job term not in CV: Kubernetes</div>
+    <div class="reason" id="rs2a" style="left:1080px; top:770px; background:#f6dcda; color:var(--red);">new technical term: vLLM</div>
+    <div class="abs" id="s4foot" style="left:120px; top:870px; width:1680px; font-size:26px; line-height:1.45;">
+      A rejected line falls back to the candidate's original wording and is listed, with its reason, in the tailoring report.
+      If more than 40% of a role's lines fail, that role gets one retry with the rejections as feedback.
+    </div>
+  </div>
+
+  <!-- 5. jobs -->
+  <div class="scene" id="s5">
+    <h2 class="abs" style="left:120px; top:100px;">Jobs come in three ways and leave as one spreadsheet</h2>
+    <div class="col" id="c0" style="left:120px;">
+      <div class="t">Search</div><div class="s">Adzuna or a 30-job offline dataset, filtered on the server</div>
+      <div id="chips" style="margin-top:22px; height:110px;"></div>
+      <div id="jobs" class="abs" style="left:0; top:230px; width:520px; height:320px;"></div>
+    </div>
+    <div class="col" id="c1" style="left:700px;">
+      <div class="t">Import</div><div class="s">Excel or CSV, columns mapped, duplicates skipped</div>
+      <div id="grid" class="abs" style="left:0; top:130px; width:520px; height:420px;"></div>
+    </div>
+    <div class="col" id="c2" style="left:1280px;">
+      <div class="t">Export</div><div class="s">selected jobs with their match results, formula-injection safe</div>
+      <div id="book" class="abs" style="left:0; top:130px; width:520px; height:420px;"></div>
+    </div>
+  </div>
+
+  <!-- 6. stack -->
+  <div class="scene" id="s6">
+    <h2 class="abs" style="left:120px; top:100px;">How it is built</h2>
+    <div class="layer" id="L0" style="top:230px; background:var(--paper);"><div class="t">Web app</div><div class="s">Next.js 16, React 19, shadcn/ui and Zod forms; candidate pages plus an admin area</div></div>
+    <div class="layer" id="L1" style="top:370px; background:var(--paper);"><div class="t">API</div><div class="s">FastAPI with SQLAlchemy 2 and 15 Alembic migrations; Argon2 passwords, JWT, rate limits</div></div>
+    <div class="layer" id="L2" style="top:510px; background:var(--paper);"><div class="t">Domain logic</div><div class="s">matching, ATS scoring, tailoring, evidence checks, job de-duplication, Excel import and export</div></div>
+    <div class="layer" id="L3" style="top:650px; background:var(--paper);"><div class="t">Providers</div><div class="s">LLM: Anthropic, Ollama or demo. Jobs: Adzuna or demo. Switched in the admin area, never faked</div></div>
+    <div class="layer" id="L4" style="top:790px; background:var(--ink); color:#fff;"><div class="t">Admin</div><div class="s" style="color:#c9d2de;">users, provider settings, usage analytics and an audit log</div></div>
+  </div>
+
+  <!-- 7. outcome -->
+  <div class="scene" id="s7">
+    <h2 class="abs" id="s7h" style="left:120px; top:110px;">Tested like a product, not a demo</h2>
+    <div id="facts"></div>
+    <div class="abs" id="s7end" style="left:120px; top:790px;">
+      <div style="font-size:84px; font-weight:700; letter-spacing:-0.03em;">Career Intel Platform</div>
+      <div style="font-size:28px; color:var(--slate); margin-top:8px;">Noorulhuda Shaik. Runs fully offline in demo mode from one launcher.</div>
+    </div>
+  </div>
+
+  <div id="rail"><div class="track"></div><div class="fill" id="railfill"></div></div>
+</div>
+
+<script>
+const DURATION = 86;
+window.DURATION = DURATION;
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const lerp = (a, b, x) => a + (b - a) * x;
+const win = (t, a, b, f = 0.5) => Math.min(prog(t, a, a + f), 1 - prog(t, b - f, b));
+function show(el, x, dy = 20) { el.style.opacity = x; el.style.transform = `translateY(${(1 - eo(x)) * dy}px)`; }
+
+const SCENES = [
+  { id: "s1", a: 0, b: 10.4, name: "CV meets job" },
+  { id: "s2", a: 10, b: 24.4, name: "Pipeline" },
+  { id: "s3", a: 24, b: 36.4, name: "Match score" },
+  { id: "s4", a: 36, b: 53.4, name: "Evidence checks" },
+  { id: "s5", a: 53, b: 65.4, name: "Jobs" },
+  { id: "s6", a: 65, b: 75.4, name: "Stack" },
+  { id: "s7", a: 75, b: 86.01, name: "Outcome" },
+];
+SCENES.forEach((s, i) => {
+  const d = document.createElement("div"); d.className = "ch"; d.id = "ch" + i; d.textContent = s.name;
+  d.style.left = (s.a / DURATION) * 100 + "%"; $("rail").appendChild(d);
+});
+
+function mkPath(svg, d, color, dash) {
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", d); p.style.stroke = color; if (dash) p.style.strokeDasharray = dash;
+  svg.appendChild(p); const L = p.getTotalLength(); return { p, L };
+}
+
+// ---------- pipeline ----------
+const STEPS = [
+  ["Parse CV", "PDF, DOCX or TXT, parsed locally"],
+  ["Analyse job", "required and preferred skills pulled out"],
+  ["Match", "7 weighted categories"],
+  ["ATS check", "format and keyword issues flagged"],
+  ["Tailor", "one model call per role or project"],
+  ["Verify", "each rewrite tested against the CV"],
+  ["PDF", "two pages, ATS-friendly layout"],
+];
+STEPS.forEach(([t, s], i) => {
+  $("steps").insertAdjacentHTML("beforeend",
+    `<div class="step" id="st${i}" style="left:${120 + i * 250}px;"><div class="dot" id="sd${i}">${i + 1}</div><div class="t">${t}</div><div class="s">${s}</div></div>`);
+});
+
+// ---------- weights ----------
+const WEIGHTS = [["Skills", 30, "#2f5bd3"], ["Experience", 20, "#16233a"], ["Responsibilities", 15, "#4a6fa8"],
+  ["Technology", 15, "#138a5e"], ["Education", 10, "#7d5ba6"], ["Keywords", 5, "#b0781a"], ["ATS", 5, "#c8352e"]];
+{ let x = 120;
+  WEIGHTS.forEach(([n, p, c], i) => {
+    const w = (p / 100) * 1680;
+    $("segs").insertAdjacentHTML("beforeend",
+      `<div class="seg" id="sg${i}" style="left:${x}px; width:${w}px; background:${c};"><div class="p">${p}%</div><div class="n">${p >= 10 ? n : ""}</div></div>`
+      + (p < 10 ? `<div class="abs" id="sgl${i}" style="left:${x}px; top:${i === 6 ? 522 : 492}px; font-size:21px; font-weight:500; color:${c};">${n}</div>` : ""));
+    x += w;
+  });
+}
+
+// ---------- jobs ----------
+const FILTERS = ["Data Engineer", "London", "£55k+", "Remote or hybrid"];
+FILTERS.forEach((f, i) => $("chips").insertAdjacentHTML("beforeend", `<span class="chipf" id="fc${i}">${f}</span>`));
+const JOBS = [["Data Engineer", "London, hybrid"], ["Analytics Engineer", "Remote, UK"], ["Data Engineer", "Manchester, on-site"],
+  ["ML Engineer", "London, remote"]];
+JOBS.forEach(([a, b], i) => $("jobs").insertAdjacentHTML("beforeend",
+  `<div class="jobrow" id="jr${i}" style="top:${i * 76}px;"><b>${a}</b>${b}</div>`));
+{ // import grid
+  const g = $("grid");
+  const heads = ["Company", "Role", "Details"];
+  const map = ["company", "title", "description"];
+  const rows = [["Acme Data", "Data Engineer", "Build pipelines"], ["Borealis", "ML Engineer", "Ship models"], ["Acme Data", "Data Engineer", "Build pipelines"]];
+  heads.forEach((h, j) => {
+    g.insertAdjacentHTML("beforeend", `<div class="cell" style="left:${j * 173}px; top:0; width:173px; font-weight:600;">${h}</div>`);
+    g.insertAdjacentHTML("beforeend", `<div class="cell" id="map${j}" style="left:${j * 173}px; top:54px; width:173px; background:#dbe4f6; color:var(--blue); font-weight:600;">→ ${map[j]}</div>`);
+  });
+  rows.forEach((r, i) => r.forEach((v, j) => g.insertAdjacentHTML("beforeend",
+    `<div class="cell gr${i}" style="left:${j * 173}px; top:${118 + i * 44}px; width:173px;">${v}</div>`)));
+  g.insertAdjacentHTML("beforeend", `<div class="abs" id="dup" style="left:0; top:268px; font-size:21px; color:var(--red); font-weight:600;">Row 3 is a duplicate of row 1, skipped</div>`);
+}
+{ // export workbook
+  const b = $("book");
+  b.insertAdjacentHTML("beforeend", `<div class="abs" style="left:0; top:0; width:520px; height:300px; background:var(--paper); border:1px solid var(--rule);"></div>`);
+  for (let i = 0; i < 6; i++) b.insertAdjacentHTML("beforeend",
+    `<div class="abs xr" id="xr${i}" style="left:0; top:${i * 50}px; width:520px; height:50px; border-bottom:1px solid var(--rule); padding:12px 16px; font-size:19px; ${i === 0 ? "font-weight:600; background:#eef2f7;" : ""}">${i === 0 ? "Company, title, match score, missing skills" : ""}</div>`);
+  const tabs = ["Matched Jobs", "Search Criteria", "Summary"];
+  let x = 0;
+  tabs.forEach((t, i) => { b.insertAdjacentHTML("beforeend", `<div class="tab" id="tb${i}" style="left:${x}px; bottom:74px;">${t}</div>`); x += [160, 170, 110][i]; });
+}
+
+// ---------- facts ----------
+const FACTS = [
+  ["844", "backend tests passing, 2 skipped"],
+  ["E2E", "Playwright tests drive the real app in a browser"],
+  ["306", "commits across six build phases, Foundation to Hardening"],
+  ["0", "API keys needed to demo it: demo providers run everything locally"],
+];
+FACTS.forEach(([v, t], i) => $("facts").insertAdjacentHTML("beforeend",
+  `<div class="fact" id="f${i}" style="top:${250 + i * 110}px;"><span class="v">${v}</span><span>${t}</span></div>`));
+
+// ---------- threads that depend on layout ----------
+let TH1 = [], TH4 = [];
+function center(el, side) {
+  const r = el.getBoundingClientRect();
+  return { x: side === "r" ? r.right : side === "l" ? r.left : (r.left + r.right) / 2, y: side === "b" ? r.bottom : (r.top + r.bottom) / 2 };
+}
+function layoutThreads() {
+  ["py", "fa", "le", "do"].forEach((k, i) => {
+    // run in the gutter between the two cards so no line crosses text
+    const ya = center(document.querySelector(`[data-k="${k}"]`), "r").y;
+    const yb = center(document.querySelector(`[data-j="${k}"]`), "l").y;
+    const d = `M892 ${ya} C960 ${ya} 960 ${yb} 1028 ${yb}`;
+    TH1.push({ ...mkPath($("s1svg"), d, "#138a5e"), at: 3.0 + i * 0.35 });
+  });
+  const a = center($("src0"), "r"), b = center($("rw0"), "l");
+  TH4.push({ ...mkPath($("s4svg"), `M${a.x} ${a.y} C${a.x + 90} ${a.y} ${b.x - 90} ${b.y} ${b.x} ${b.y}`, "#138a5e"), at: 2.4 });
+  [1, 2].forEach((i) => {
+    const s = center($("src" + i), "r"), r = center($("rw" + i), "l");
+    TH4.push({ ...mkPath($("s4svg"), `M${r.x} ${r.y} C${r.x - 90} ${r.y} ${s.x + 90} ${s.y} ${s.x} ${s.y}`, "#c8352e"), at: 5.2 + (i - 1) * 3.2 });
+  });
+  TH1.concat(TH4).forEach((t) => { t.p.style.strokeDasharray = t.L; t.p.style.strokeDashoffset = t.L; });
+}
+
+const ORIG = ["", "Containerised every service with Docker", "Ran LLM evaluation for a support chatbot"];
+const REWR = ["", "Cut deploy time by 40% by moving services to Kubernetes", "Benchmarked LLM serving with vLLM for a support chatbot"];
+
+function seek(t) {
+  SCENES.forEach((s) => { $(s.id).style.opacity = win(t, s.a, s.b); });
+  $("railfill").style.width = (t / DURATION) * 100 + "%";
+  SCENES.forEach((s, i) => { $("ch" + i).style.color = t >= s.a && t < s.b - 0.4 ? "#16233a" : "#93a0b3"; });
+
+  // --- s1
+  { const l = t;
+    show($("cv"), prog(l, 0.2, 1.0), 30); show($("jd"), prog(l, 0.5, 1.3), 30);
+    document.querySelectorAll("#jd .kw").forEach((k, i) => { k.querySelector(".hl").style.width = eo(prog(l, 1.5 + i * 0.3, 1.9 + i * 0.3)) * 100 + "%"; });
+    document.querySelectorAll("#cv .kw").forEach((k, i) => { k.querySelector(".hl").style.width = eo(prog(l, 3.0 + i * 0.35, 3.4 + i * 0.35)) * 100 + "%"; });
+    TH1.forEach((th) => { th.p.style.strokeDashoffset = th.L * (1 - eio(prog(l, th.at, th.at + 0.8))); });
+    show($("s1miss"), prog(l, 5.0, 5.6), 10);
+    show($("s1title"), prog(l, 6.0, 7.0), 30);
+  }
+  // --- s2
+  { const l = t - 10;
+    STEPS.forEach((_, i) => {
+      show($("st" + i), prog(l, 0.6 + i * 0.25, 1.2 + i * 0.25), 16);
+      const lit = l > 3.2 + i * 1.1;
+      const dot = $("sd" + i);
+      dot.style.background = lit ? "#16233a" : "#fbfcfe"; dot.style.color = lit ? "#fff" : "#5e6b80";
+      dot.style.borderColor = lit ? "#16233a" : "#c9d2de";
+    });
+    const x = eio(prog(l, 3.0, 3.0 + 6 * 1.1 + 0.2));
+    $("pipeLine").style.width = x * 1500 + "px";
+    $("pipeDoc").style.left = 135 + x * 1500 + "px";
+    $("pipeDoc").style.opacity = prog(l, 2.8, 3.1) * (1 - prog(l, 11.2, 11.6));
+    show($("s2note"), prog(l, 10.4, 11.2), 16);
+  }
+  // --- s3
+  { const l = t - 24;
+    WEIGHTS.forEach((_, i) => { const x = eo(prog(l, 0.8 + i * 0.3, 1.5 + i * 0.3)); $("sg" + i).style.clipPath = `inset(0 ${100 - x * 100}% 0 0)`; if ($("sgl" + i)) $("sgl" + i).style.opacity = x; });
+    [0, 1, 2].forEach((i) => show($("rb" + i), prog(l, 4.2 + i * 1.2, 4.9 + i * 1.2), 14));
+    show($("s3foot"), prog(l, 8.4, 9.1), 10);
+  }
+  // --- s4
+  { const l = t - 36;
+    [0, 1, 2].forEach((i) => { show($("src" + i), prog(l, 0.5 + i * 0.2, 1.1 + i * 0.2), 14); show($("rw" + i), prog(l, 1.2 + i * 0.2, 1.8 + i * 0.2), 14); });
+    TH4.forEach((th) => { th.p.style.strokeDashoffset = th.L * (1 - eio(prog(l, th.at, th.at + 0.9))); });
+    show($("rs0"), prog(l, 3.0, 3.5), 8);
+    $("rw0").style.borderColor = l > 3.0 ? "#138a5e" : "transparent";
+    // rejections: red thread finds no support, reasons appear, strike, then revert to original
+    [[1, 5.2, ["rs1a", "rs1b"]], [2, 8.4, ["rs2a"]]].forEach(([i, at, rs]) => {
+      rs.forEach((id, k) => show($(id), prog(l, at + 0.9 + k * 0.4, at + 1.4 + k * 0.4), 8));
+      $("stk" + i).style.backgroundSize = `${eo(prog(l, at + 1.8, at + 2.4)) * 100}% 2px`;
+      const back = l > at + 2.8;
+      $("stk" + i).textContent = back ? ORIG[i] : REWR[i];
+      $("stk" + i).style.backgroundSize = back ? "0% 2px" : $("stk" + i).style.backgroundSize;
+      $("rw" + i).style.borderColor = l > at + 0.9 ? (back ? "#5e6b80" : "#c8352e") : "transparent";
+      TH4[i].p.style.stroke = back ? "#9aa6b8" : "#c8352e";
+    });
+    show($("s4foot"), prog(l, 12.2, 13.0), 12);
+  }
+  // --- s5
+  { const l = t - 53;
+    [0, 1, 2].forEach((i) => show($("c" + i), prog(l, 0.4 + i * 0.3, 1.0 + i * 0.3), 18));
+    FILTERS.forEach((_, i) => show($("fc" + i), prog(l, 1.6 + i * 0.5, 2.0 + i * 0.5), 8));
+    JOBS.forEach((_, i) => show($("jr" + i), prog(l, 3.8 + i * 0.25, 4.3 + i * 0.25), 12));
+    document.querySelectorAll("#grid .cell").forEach((c) => { c.style.opacity = prog(l, 2.0, 2.6); });
+    [0, 1, 2].forEach((j) => { $("map" + j).style.opacity = prog(l, 3.4 + j * 0.3, 3.8 + j * 0.3); });
+    document.querySelectorAll("#grid .gr2").forEach((c) => {
+      c.style.opacity = prog(l, 2.0, 2.6) * (1 - 0.7 * prog(l, 5.4, 5.9));
+      c.style.textDecoration = l > 5.4 ? "line-through" : "none";
+    });
+    show($("dup"), prog(l, 5.6, 6.1), 8);
+    for (let i = 1; i < 6; i++) {
+      const el = $("xr" + i); const x = prog(l, 6.6 + i * 0.25, 7.0 + i * 0.25);
+      el.innerHTML = x > 0 ? `<span style="display:inline-block; height:14px; width:${(0.4 + ((i * 37) % 50) / 100) * 420 * eo(x)}px; background:#c9d2de; border-radius:3px;"></span>` : "";
+    }
+    [0, 1, 2].forEach((i) => {
+      const tb = $("tb" + i); show(tb, prog(l, 8.4 + i * 0.4, 8.9 + i * 0.4), 10);
+      tb.style.background = l > 8.4 + i * 0.4 && l < 8.8 + (i + 1) * 0.4 + (i === 2 ? 99 : 0) ? "#fbfcfe" : "#fbfcfe";
+    });
+  }
+  // --- s6
+  { const l = t - 65;
+    [0, 1, 2, 3, 4].forEach((i) => show($("L" + i), prog(l, 0.5 + i * 0.8, 1.2 + i * 0.8), 24));
+  }
+  // --- s7
+  { const l = t - 75;
+    show($("s7h"), prog(l, 0.3, 1), 14);
+    FACTS.forEach((_, i) => show($("f" + i), prog(l, 1.0 + i * 0.7, 1.7 + i * 0.7), 14));
+    show($("s7end"), prog(l, 4.6, 5.6), 20);
+  }
+}
+window.seek = seek;
+document.fonts.ready.then(() => {
+  // layout needs final geometry: temporarily reveal to measure (opacity doesn't affect layout)
+  layoutThreads(); seek(0); window.READY = true;
+});
+</script>
+</body>
+</html>

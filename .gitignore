@@ -28,3 +28,11 @@ Thumbs.db
 
 # Local analysis tooling output
 graphify-out/
+
+# Claude Code local state (worktrees etc.)
+.claude/
+
+# Rendered motion videos (sources live in video/; re-render with video/render.py)
+*.mp4
+# Résumé page images with personal contact details, used by the video only
+video/assets/
