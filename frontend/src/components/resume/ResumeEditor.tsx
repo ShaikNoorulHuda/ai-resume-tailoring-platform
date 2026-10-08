@@ -61,11 +61,45 @@ function emptyEducation(): EducationEntry {
 
 type SimpleListField = "certifications" | "languages" | "achievements";
 
+/** skill_evidence is keyed by position ("e1" = experience[1], "p0" =
+ * projects[0]), so dropping entries must move the evidence with them —
+ * otherwise a removed job's attested skills land on the next job. `kept`
+ * lists the surviving old indexes, in their new order. */
+function rekeyEvidence(
+  evidence: ResumeProfile["skill_evidence"],
+  prefix: "e" | "p",
+  kept: number[],
+): ResumeProfile["skill_evidence"] {
+  if (!evidence) return evidence;
+  const next = Object.fromEntries(Object.entries(evidence).filter(([id]) => !id.startsWith(prefix)));
+  kept.forEach((oldIndex, newIndex) => {
+    const entry = evidence[`${prefix}${oldIndex}`];
+    if (entry) next[`${prefix}${newIndex}`] = entry;
+  });
+  return next;
+}
+
+/** The profile with experience[index] or projects[index] removed, its
+ * skill evidence dropped and later entries' evidence moved down. */
+export function withoutEntry(profile: ResumeProfile, field: "experience" | "projects", index: number): ResumeProfile {
+  const kept = profile[field].map((_, i) => i).filter((i) => i !== index);
+  return {
+    ...profile,
+    [field]: profile[field].filter((_, i) => i !== index),
+    skill_evidence: rekeyEvidence(profile.skill_evidence, field === "experience" ? "e" : "p", kept),
+  };
+}
+
 /** The canonical profile to save: marked bullets, no blank bullets, and no
  * project added but never filled in. */
 export function savableProfile(profile: ResumeProfile): ResumeProfile {
   const cleaned = cleanProfile(profile);
-  return { ...cleaned, projects: cleaned.projects.filter((p) => p.trim()) };
+  const kept = cleaned.projects.map((p, i) => (p.trim() ? i : -1)).filter((i) => i >= 0);
+  return {
+    ...cleaned,
+    projects: kept.map((i) => cleaned.projects[i]),
+    skill_evidence: rekeyEvidence(cleaned.skill_evidence, "p", kept),
+  };
 }
 
 export function ResumeEditor({ resume }: { resume: Resume }) {
@@ -242,7 +276,7 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
               variant="ghost"
               size="sm"
               className="w-fit text-destructive"
-              onClick={() => setProfile((p) => ({ ...p, experience: p.experience.filter((_, i) => i !== index) }))}
+              onClick={() => setProfile((p) => withoutEntry(p, "experience", index))}
             >
               <Trash2 className="h-4 w-4" /> Remove
             </Button>
@@ -393,7 +427,7 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
                 variant="ghost"
                 size="sm"
                 className="w-fit text-destructive"
-                onClick={() => setProfile((p) => ({ ...p, projects: p.projects.filter((_, i) => i !== index) }))}
+                onClick={() => setProfile((p) => withoutEntry(p, "projects", index))}
               >
                 <Trash2 className="h-4 w-4" /> Remove project
               </Button>
