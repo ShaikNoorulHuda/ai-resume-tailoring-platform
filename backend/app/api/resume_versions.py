@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
+from sqlalchemy import null as sql_null
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
@@ -57,7 +58,13 @@ def _apply_profile(
         version.match_result = compute_match(profile, analysis)
     version.page_count = pages
     version.pdf_storage_path = new_path
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        # The row still points at the old PDF; don't leave the new one orphaned.
+        db.rollback()
+        storage.delete(new_path)
+        raise
     db.refresh(version)
     storage.delete(old_path)
 
@@ -139,7 +146,8 @@ def reset_resume_version(
     if version.generated_profile is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This version has no edits to reset")
     generated = version.generated_profile
-    version.generated_profile = None
+    # SQL NULL, not the JSON 'null' a plain None writes to a JSON column.
+    version.generated_profile = sql_null()
     version.edited_at = None
     _apply_profile(version, generated, storage, db, min_body_size=TAILORED_MIN_BODY_SIZE)
     return {"data": {**_serialize_version(version, version.job_description.title), "warnings": []}, "error": None}

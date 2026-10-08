@@ -136,6 +136,47 @@ def test_reset_restores_generated_profile(setup):
     assert version.generated_profile is None and version.edited_at is None
 
 
+def test_reset_clears_generated_profile_to_sql_null(setup):
+    from sqlalchemy import text
+
+    client, user, other, version, storage, old_path, db = setup
+    client.put(f"/api/resume-versions/{version.id}", json={"structured_profile": _edited(summary="Changed.")}, headers=CSRF)
+    client.post(f"/api/resume-versions/{version.id}/reset", headers=CSRF)
+    # JSON 'null' would read back as None too, but a SQL "IS NULL" query would miss it
+    row = db.execute(text("SELECT generated_profile IS NULL FROM resume_versions WHERE id = :id"), {"id": version.id}).scalar()
+    assert row in (True, 1)
+
+
+def test_reset_404s_for_non_owner(setup):
+    client, user, other, version, *_ = setup
+    client.put(f"/api/resume-versions/{version.id}", json={"structured_profile": _edited(summary="Changed.")}, headers=CSRF)
+    client.cookies.set("access_token", create_access_token(other.id))
+    resp = client.post(f"/api/resume-versions/{version.id}/reset", headers=CSRF)
+    assert resp.status_code == 404
+
+
+def test_failed_commit_removes_the_new_pdf_and_keeps_the_old_one(setup, monkeypatch):
+    client, user, other, version, storage, old_path, db = setup
+    saved: list[str] = []
+    real_save = storage.save
+
+    def tracking_save(content, extension):
+        saved.append(real_save(content, extension))
+        return saved[-1]
+
+    def failing_commit():
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(storage, "save", tracking_save)
+    monkeypatch.setattr(db, "commit", failing_commit)
+    with pytest.raises(RuntimeError):
+        client.put(f"/api/resume-versions/{version.id}", json={"structured_profile": _edited(summary="Lost.")}, headers=CSRF)
+    assert len(saved) == 1
+    with pytest.raises(FileNotFoundError):
+        storage.read(saved[0])
+    assert storage.read(old_path) == b"old-pdf"
+
+
 def test_reset_409s_when_never_edited(setup):
     client, user, other, version, *_ = setup
     resp = client.post(f"/api/resume-versions/{version.id}/reset", headers=CSRF)
