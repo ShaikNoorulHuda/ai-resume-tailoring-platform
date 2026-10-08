@@ -372,7 +372,13 @@ async def _tailor_for_job_description(
         pdf_storage_path=pdf_storage_path,
     )
     db.add(version)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        # No row points at the PDF just saved; don't leave it orphaned.
+        db.rollback()
+        storage.delete(pdf_storage_path)
+        raise
     db.refresh(version)
     return _serialize_version(version, jd.title)
 

@@ -167,16 +167,22 @@ def _select_skills(profile: dict, selected_text: str, weights: dict[str, float],
             return 1
         return 2
 
-    ranked = sorted(range(len(flat)), key=lambda k: (tier(flat[k][1]), k))[:MAX_SKILLS]
+    tiers = [tier(skill) for _, skill in flat]
+    ranked = sorted(range(len(flat)), key=lambda k: (tiers[k], k))[:MAX_SKILLS]
     keep = set(ranked)
+    details = {
+        0: f"asked for by this job, but only {MAX_SKILLS} skills fit",
+        1: f"used in the kept experience, but only {MAX_SKILLS} skills fit",
+        2: "not asked for by this job",
+    }
     out: dict[str, list[str]] = {cat: [] for cat in source}
     for k, (cat, skill) in enumerate(flat):
         if k in keep:
             out[cat].append(skill)
         else:
             omitted.append(omitted_item(
-                "skill", title=skill, content=skill, score=0.0, reason="budget",
-                detail="not asked for by this job", category=cat,
+                "skill", title=skill, content=skill, score=match_text(skill, weights)[0], reason="budget",
+                detail=details[tiers[k]], category=cat,
             ))
     return out
 

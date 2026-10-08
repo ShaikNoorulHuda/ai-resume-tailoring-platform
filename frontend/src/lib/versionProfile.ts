@@ -116,6 +116,36 @@ export function addBack(profile: ResumeProfile, item: OmittedItem): ResumeProfil
   }
 }
 
+const norm = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Whether a left-out item is in the draft again (added back, or retyped).
+ * Mirrors backend version_edits._present, which decides the same thing on
+ * save, so the panel matches what the server will list. */
+export function isPresent(item: OmittedItem, profile: ResumeProfile): boolean {
+  const content = norm(item.content ?? "");
+  const has = (values: string[] | undefined) => (values ?? []).some((v) => norm(v) === content);
+  switch (item.kind) {
+    case "project":
+      return profile.projects.some((p) => norm(splitProject(p).title) === norm(splitProject(item.content).title));
+    case "experience_bullet":
+    case "project_bullet":
+      return has([
+        ...profile.experience.flatMap((e) => splitBullets(e.description)),
+        ...profile.projects.flatMap((p) => splitProject(p).bullets),
+      ]);
+    case "skill":
+      return has(Object.values(profile.skills).flat());
+    case "experience":
+      return profile.experience.some((e) => e.title === item.entry?.title && e.company === item.entry?.company);
+    case "certification":
+      return has(profile.certifications);
+    case "achievement":
+      return has(profile.achievements);
+    case "key_skill":
+      return has(profile.key_skills);
+  }
+}
+
 export function swapProject(profile: ResumeProfile, keptIndex: number, item: OmittedItem): ResumeProfile {
   return { ...profile, projects: profile.projects.map((p, i) => (i === keptIndex ? canonicalProject(item.content) : p)) };
 }

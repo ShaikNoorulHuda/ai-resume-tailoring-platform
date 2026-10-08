@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import type { EditWarning, OmittedItem, ResumeProfile, ResumeVersionDetail } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { cleanProfile } from "@/lib/versionDraft";
-import { addBack, fieldDomId, splitProject, swapProject } from "@/lib/versionProfile";
+import { addBack, fieldDomId, isPresent, splitProject, swapProject } from "@/lib/versionProfile";
 
 type Status = "idle" | "saving" | "resetting" | "error";
 
@@ -36,8 +36,6 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
   const [confirmLeave, setConfirmLeave] = useState<string | null>(null);
   const [downloadHint, setDownloadHint] = useState(false);
   const [tab, setTab] = useState<"edit" | "preview">("edit");
-  // `omitted` only changes on save, so hide items already added back / swapped in until then.
-  const [restoredIds, setRestoredIds] = useState<string[]>([]);
   const cancelResetRef = useRef<HTMLButtonElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
   const [skillsRef, focusSkills] = useHeadingFocus();
@@ -49,7 +47,8 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
     () => JSON.stringify(cleaned) !== JSON.stringify(cleanProfile(version.structured_profile)),
     [cleaned, version],
   );
-  const omitted: OmittedItem[] = (version.tailoring_report?.selection?.omitted ?? []).filter((item) => !restoredIds.includes(item.id));
+  // The server's list is as of the last save; hide whatever the draft has put back since.
+  const omitted: OmittedItem[] = (version.tailoring_report?.selection?.omitted ?? []).filter((item) => !isPresent(item, profile));
   const stamp = version.edited_at ?? version.created_at;
   const busy = status === "saving" || status === "resetting";
   const backHref = `/job-descriptions/${version.job_description_id}`;
@@ -73,13 +72,15 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
   function edit(next: (p: ResumeProfile) => ResumeProfile) {
     setProfile(next);
     setNotice(null);
+    // A failed save's error is about the old draft; editing moves on from it.
+    setError(null);
+    setStatus((s) => (s === "error" ? "idle" : s));
   }
 
   function accept(next: ResumeVersionDetail, message: string) {
     setVersion(next);
     setProfile(cleanProfile(next.structured_profile));
     setWarnings(next.warnings ?? []);
-    setRestoredIds([]);
     setStatus("idle");
     setDownloadHint(false);
     setConfirmLeave(null);
@@ -271,12 +272,10 @@ export function VersionReview({ initial }: { initial: ResumeVersionDetail }) {
               items={omitted}
               projectTitles={profile.projects.map((p) => splitProject(p).title)}
               onAddBack={(item) => {
-                setRestoredIds((ids) => [...ids, item.id]);
                 edit((p) => addBack(p, item));
                 focusOmitted();
               }}
               onSwap={(i, item) => {
-                setRestoredIds((ids) => [...ids, item.id]);
                 edit((p) => swapProject(p, i, item));
                 focusOmitted();
               }}

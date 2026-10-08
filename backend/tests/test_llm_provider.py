@@ -161,6 +161,29 @@ async def test_ollama_complete_returns_message_content():
 
 
 @pytest.mark.asyncio
+async def test_ollama_complete_turns_thinking_off():
+    # Thinking models (qwen3, deepseek-r1) otherwise spend the num_predict
+    # budget and minutes of local compute on reasoning nobody reads.
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)
+    await provider.complete(system="s", user="u", max_tokens=10)
+    assert client.last_json["think"] is False
+
+
+@pytest.mark.asyncio
+async def test_ollama_complete_sets_a_context_window_that_fits_the_prompt():
+    client = _CapturingOllamaClient()
+    provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)
+    await provider.complete(system="s", user="u", max_tokens=100)
+    assert client.last_json["options"]["num_ctx"] == 8192
+    # ~40k chars of prompt is well past 8k tokens: the window grows a whole bucket
+    await provider.complete(system="s", user="x " * 20_000, max_tokens=1000)
+    assert client.last_json["options"]["num_ctx"] == 16384
+    await provider.complete(system="s", user="x " * 200_000, max_tokens=1000)
+    assert client.last_json["options"]["num_ctx"] == 32768  # largest bucket; never unbounded
+
+
+@pytest.mark.asyncio
 async def test_ollama_complete_maps_max_tokens_to_num_predict():
     client = _CapturingOllamaClient()
     provider = OllamaProvider(base_url="http://localhost:11434", model="m", client=client)

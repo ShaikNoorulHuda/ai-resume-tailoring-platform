@@ -80,6 +80,21 @@ class AnthropicProvider(LLMProvider):
                     raise
 
 
+# Ollama's default context window depends on its version and the GPU, and a
+# prompt longer than the window is cut from the front without an error,
+# losing the system prompt first. So the window is set per request, from a
+# few fixed sizes: Ollama reloads the model whenever num_ctx changes, and a
+# handful of sizes keeps that rare. The 32k cap keeps a 7B model's KV cache
+# (qwen2.5:7b: ~1.8GB at 32k) inside an 8GB GPU.
+_OLLAMA_CONTEXT_BUCKETS = (8192, 16384, 32768)
+_CHARS_PER_TOKEN = 3  # deliberately low (English averages ~4) so estimates err large
+
+
+def _ollama_context_window(prompt_chars: int, max_output_tokens: int) -> int:
+    needed = prompt_chars // _CHARS_PER_TOKEN + max_output_tokens
+    return next((size for size in _OLLAMA_CONTEXT_BUCKETS if size >= needed), _OLLAMA_CONTEXT_BUCKETS[-1])
+
+
 class OllamaProvider(LLMProvider):
     """Talks to a local Ollama server's /api/chat endpoint -- no API key,
     no per-token cost, runs entirely on the user's own machine. Mirrors
@@ -113,7 +128,10 @@ class OllamaProvider(LLMProvider):
         effective_max_tokens = (
             min(max_tokens, self._max_tokens_cap) if self._max_tokens_cap is not None else max_tokens
         )
-        options: dict = {"num_predict": effective_max_tokens}
+        options: dict = {
+            "num_predict": effective_max_tokens,
+            "num_ctx": _ollama_context_window(len(system) + len(user), effective_max_tokens),
+        }
         if self._temperature is not None:
             options["temperature"] = self._temperature
         payload = {
@@ -123,6 +141,10 @@ class OllamaProvider(LLMProvider):
                 {"role": "user", "content": user},
             ],
             "stream": False,
+            # Thinking models (qwen3, deepseek-r1) would otherwise spend the
+            # num_predict budget, and minutes of local compute, on reasoning
+            # nobody reads. Models without a thinking mode accept and ignore it.
+            "think": False,
             "options": options,
         }
         if json_mode:

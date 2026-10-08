@@ -318,6 +318,35 @@ def test_tailor_final_success_survives_a_tracking_commit_failure(app_client, mon
     assert db_session.query(UsageEvent).filter_by(event_type="llm_request").count() == 1
 
 
+def test_tailor_removes_its_pdf_when_the_version_commit_fails(app_client, monkeypatch):
+    client, user, other, jd, fake_llm, storage, db_session = app_client
+    client.cookies.set("access_token", create_access_token(user.id))
+    client.post(f"/api/job-descriptions/{jd.id}/analyze", headers=CSRF)  # pre-cache analysis
+
+    saved: list[str] = []
+    real_save = storage.save
+    real_commit = db_session.commit
+    commits = [0]
+
+    def tracking_save(content, extension):
+        saved.append(real_save(content, extension))
+        return saved[-1]
+
+    def fail_version_commit():
+        commits[0] += 1
+        if commits[0] == 2:  # commit 1 is the tracking event, 2 the version
+            raise RuntimeError("database went away")
+        return real_commit()
+
+    monkeypatch.setattr(storage, "save", tracking_save)
+    monkeypatch.setattr(db_session, "commit", fail_version_commit)
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/job-descriptions/{jd.id}/tailor", headers=CSRF)
+    assert len(saved) == 1
+    with pytest.raises(FileNotFoundError):
+        storage.read(saved[0])
+
+
 def test_tailor_fits_a_master_resume_into_two_pages(app_client):
     from io import BytesIO
     from pypdf import PdfReader

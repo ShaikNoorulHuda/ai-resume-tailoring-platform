@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Career Intel, 3 minutes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=block" rel="stylesheet">
+<style>
+  :root {
+    --bg: #e6ebf1;
+    --paper: #fbfcfe;
+    --ink: #16233a;
+    --slate: #5e6b80;
+    --rule: #c9d2de;
+    --hi: #f7e463;
+    --green: #138a5e;
+    --green-bg: #d9efe5;
+    --red: #c8352e;
+    --red-bg: #f6dcda;
+    --blue: #2f5bd3;
+    --blue-bg: #dbe4f6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  body { font-family: "Instrument Sans", sans-serif; color: var(--ink); }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .abs { position: absolute; }
+  h2 { font-size: 56px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.08; }
+  .sub { font-size: 24px; color: var(--slate); }
+  .paper { position: absolute; background: var(--paper); border-radius: 6px;
+    box-shadow: 0 1px 0 #d3dae4, 0 18px 40px -24px rgba(22,35,58,.35); }
+  .serif { font-family: "Newsreader", serif; }
+  .mini { font-size: 18px; color: var(--slate); }
+  .docline { font-family: "Newsreader", serif; font-size: 26px; line-height: 1.55; white-space: nowrap; }
+  .bar { height: 12px; border-radius: 6px; background: #dde3eb; margin: 16px 0; }
+  .kw { position: relative; padding: 0 2px; }
+  .kw .hl { position: absolute; left: 0; top: 18%; height: 70%; background: var(--hi); z-index: -1; border-radius: 2px; width: 0; }
+  .kw.miss .hl { background: #f3c4c0; }
+  svg.threads { position: absolute; inset: 0; pointer-events: none; }
+  svg.threads path { fill: none; stroke-width: 2.5; }
+  .chip { display: inline-block; font-size: 21px; padding: 7px 15px; border-radius: 999px; white-space: nowrap; }
+  .chip.m { background: var(--green-bg); color: var(--green); font-weight: 600; }
+  .chip.x { border: 1.5px solid var(--rule); color: var(--slate); background: var(--paper); }
+  .chip.b { background: var(--blue-bg); color: var(--blue); font-weight: 600; }
+  .chip.r { background: var(--red-bg); color: var(--red); font-weight: 600; }
+  .fly { position: absolute; font-size: 22px; padding: 6px 14px; border-radius: 999px; background: var(--hi); color: var(--ink); font-weight: 600; white-space: nowrap; }
+
+  .step { position: absolute; top: 300px; width: 220px; }
+  .step .dot { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--rule); background: var(--paper);
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 26px; color: var(--slate); }
+  .step .t { font-size: 30px; font-weight: 600; margin-top: 22px; }
+  .step .s { font-size: 21px; color: var(--slate); margin-top: 8px; line-height: 1.35; }
+
+  .row { position: absolute; left: 120px; width: 1680px; height: 196px; }
+  .wrote { position: absolute; left: 0; top: 0; width: 1010px; padding: 18px 22px; border-radius: 8px; background: var(--paper); border: 2px solid var(--red); }
+  .kept { position: absolute; left: 1060px; top: 0; width: 620px; padding: 18px 22px; border-radius: 8px; background: var(--paper); border: 2px solid var(--green); }
+  .lbl { font-size: 17px; font-weight: 600; color: var(--slate); margin-bottom: 6px; }
+  .sent { font-family: "Newsreader", serif; font-size: 24px; line-height: 1.4; }
+  .strike { background: linear-gradient(var(--red), var(--red)) no-repeat 0 58% / 0% 2px; }
+
+  .col { position: absolute; top: 170px; width: 520px; height: 340px; border-radius: 10px; background: var(--paper); padding: 26px 28px; }
+  .col .t { font-size: 32px; font-weight: 600; }
+  .col .s { font-size: 20px; color: var(--slate); margin-top: 6px; line-height: 1.35; }
+  .cell { position: absolute; height: 42px; font-size: 18px; padding: 9px 12px; background: var(--bg); border: 1px solid var(--rule); }
+  .tab { display: inline-block; padding: 9px 14px; font-size: 18px; font-weight: 600; border: 1px solid var(--rule); border-bottom: none; border-radius: 6px 6px 0 0; background: var(--bg); margin-right: 4px; }
+  .stackchip { display: inline-block; font-size: 26px; font-weight: 600; padding: 14px 24px; border-radius: 10px; background: var(--paper); margin: 0 14px 14px 0; }
+
+  .fact { position: absolute; left: 120px; display: flex; gap: 36px; align-items: baseline; font-size: 38px; }
+  .fact .v { font-weight: 700; font-size: 64px; width: 240px; text-align: right; color: var(--green); letter-spacing: -0.02em; }
+
+  #cap { position: absolute; left: 120px; width: 1680px; top: 916px; min-height: 80px; padding: 20px 30px; border-radius: 10px;
+    background: var(--ink); color: #fff; font-size: 30px; line-height: 1.3; opacity: 0; }
+  #rail { position: absolute; left: 120px; right: 120px; bottom: 26px; height: 30px; }
+  #rail .track { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rule); }
+  #rail .fill { position: absolute; left: 0; top: 0; height: 3px; background: var(--ink); }
+  #rail .ch { position: absolute; top: 9px; font-size: 16px; color: #93a0b3; font-weight: 500; white-space: nowrap; }
+  #cursor { position: absolute; width: 30px; height: 30px; opacity: 0; z-index: 20; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- 1. the problem -->
+  <div class="scene" id="s1">
+    <div class="paper" id="p1cv" style="left:120px; top:90px; width:700px; height:600px; padding:36px 44px;">
+      <div class="mini">Your CV</div>
+      <div class="docline" style="font-size:34px; font-weight:500; margin-top:8px;">Data Engineer</div>
+      <div class="bar" style="width:92%"></div><div class="bar" style="width:84%"></div><div class="bar" style="width:88%"></div>
+      <div class="bar" style="width:70%"></div><div class="bar" style="width:80%"></div>
+      <div class="mini" id="p1paste" style="margin-top:22px;">Pasted in from the job description</div>
+    </div>
+    <div class="paper" id="p1jd" style="left:1100px; top:90px; width:700px; height:600px; padding:36px 44px;">
+      <div class="mini">Job description</div>
+      <div class="docline" style="font-size:34px; font-weight:500; margin-top:8px;">NLP Performance Engineer</div>
+      <div class="docline">Optimise inference with <span class="kw" id="j0">CUDA</span> and <span class="kw" id="j1">vLLM</span></div>
+      <div class="docline">across modern <span class="kw" id="j2">GPU architectures</span></div>
+      <div class="docline">Deep understanding of <span class="kw" id="j3">KV-cache</span></div>
+      <div class="docline">behaviour and <span class="kw" id="j4">quantisation</span></div>
+    </div>
+    <div class="abs" id="p1score" style="left:120px; top:716px; font-size:30px; font-weight:600; color:var(--green);">Keyword match 94%</div>
+    <div class="abs" id="p1bubble" style="left:520px; top:708px; padding:18px 26px; border-radius:14px; background:var(--paper); border:2px solid var(--ink); font-size:30px;">
+      Interviewer: "Walk me through your CUDA work."
+    </div>
+    <div id="p1fly"></div>
+  </div>
+
+  <!-- 2. what it does -->
+  <div class="scene" id="s2">
+    <div class="paper" id="cv" style="left:120px; top:90px; width:760px; height:430px; padding:36px 48px;">
+      <div class="mini" style="margin-bottom:12px;">Sample CV</div>
+      <div class="docline" style="font-size:34px; font-weight:500;">Data Engineer, Northgate Analytics</div>
+      <div class="docline">Built <span class="kw" data-k="py"><i class="hl"></i>Python</span> pipelines on Airflow into Postgres</div>
+      <div class="docline">Shipped a <span class="kw" data-k="fa"><i class="hl"></i>FastAPI</span> service ranking listings daily</div>
+      <div class="docline">Ran <span class="kw" data-k="le"><i class="hl"></i>LLM evaluation</span> for a support chatbot</div>
+      <div class="docline">Containerised every service with <span class="kw" data-k="do"><i class="hl"></i>Docker</span></div>
+    </div>
+    <div class="paper" id="jd" style="left:1040px; top:90px; width:760px; height:430px; padding:36px 48px;">
+      <div class="mini" style="margin-bottom:12px;">Job description</div>
+      <div class="docline" style="font-size:34px; font-weight:500;">Machine Learning Engineer</div>
+      <div class="docline">Build <span class="kw" data-j="py"><i class="hl"></i>Python</span> services with <span class="kw" data-j="fa"><i class="hl"></i>FastAPI</span></div>
+      <div class="docline">Own <span class="kw" data-j="le"><i class="hl"></i>LLM evaluation</span> and prompt testing</div>
+      <div class="docline"><span class="kw" data-j="do"><i class="hl"></i>Docker</span> and CI/CD in production</div>
+      <div class="docline">Nice to have: <span class="kw miss" data-j="k8"><i class="hl"></i>Kubernetes</span></div>
+    </div>
+    <svg class="threads" id="s2svg" viewBox="0 0 1920 1080"></svg>
+    <div class="abs" id="s2title" style="left:120px; top:590px;">
+      <div style="font-size:112px; font-weight:700; letter-spacing:-0.03em; line-height:1;">Career Intel Platform</div>
+      <div style="font-size:32px; color:var(--slate); margin-top:16px;">Match, check and tailor a CV, without inventing experience</div>
+    </div>
+  </div>
+
+  <!-- 3. pipeline -->
+  <div class="scene" id="s3">
+    <h2 class="abs" style="left:120px; top:90px;">Seven steps, the same for every job</h2>
+    <div class="abs sub" style="left:122px; top:168px;">Pasted job descriptions, searched jobs and spreadsheet imports all take this path</div>
+    <div class="abs" id="pipeLine" style="left:152px; top:331px; height:3px; background:var(--ink);"></div>
+    <div id="steps"></div>
+    <div class="abs" id="pipeDoc" style="top:312px; width:34px; height:42px; background:var(--paper); border:2px solid var(--ink); border-radius:3px;"></div>
+  </div>
+
+  <!-- 4. keywords -->
+  <div class="scene" id="s4">
+    <h2 class="abs" style="left:120px; top:60px;">What recruiter software actually scans for</h2>
+    <div class="abs paper" id="k4sent" style="left:120px; top:160px; width:1680px; padding:24px 30px;">
+      <div class="mini">A requirement in the G-Research job description, as written</div>
+      <div class="serif" style="font-size:29px; line-height:1.45; margin-top:6px;">hands-on experience with <span class="kw" id="s4k0"><i class="hl"></i>LLM serving</span> frameworks such as <span class="kw" id="s4k1"><i class="hl"></i>vLLM</span>, <span class="kw" id="s4k2"><i class="hl"></i>SGLang</span>, <span class="kw" id="s4k3"><i class="hl"></i>TensorRT-LLM</span> or <span class="kw" id="s4k4"><i class="hl"></i>TGI</span>, and the <span class="kw" id="s4k5"><i class="hl"></i>PyTorch</span> ecosystem</div>
+    </div>
+    <div class="abs" id="k4noise" style="left:120px; top:340px; display:flex; gap:10px; align-items:center;">
+      <span class="mini" style="width:100px;">Ignored</span>
+    </div>
+    <div class="abs" id="k4grid" style="left:120px; top:420px; width:1280px; display:flex; flex-wrap:wrap; gap:10px;"></div>
+    <div class="abs" id="k4count" style="left:1460px; top:420px; width:340px;">
+      <div style="font-size:96px; font-weight:700; letter-spacing:-0.03em; line-height:1;"><span style="color:var(--green)">4</span> of 26</div>
+      <div style="font-size:24px; color:var(--slate); margin-top:10px; line-height:1.35;">job keywords in the author's CV: 15%, reported as it is</div>
+    </div>
+  </div>
+
+  <!-- 5. I have this -->
+  <div class="scene" id="s5">
+    <h2 class="abs" style="left:120px; top:60px;">You decide what's true</h2>
+    <div class="abs mini" style="left:122px; top:134px;">Illustrative: the author has not confirmed this keyword</div>
+    <div class="paper" id="k5card" style="left:120px; top:180px; width:1000px; height:560px; padding:30px 34px;">
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <div style="font-size:24px; font-weight:600;">Job keyword match</div>
+        <div><span id="k5pct" style="font-size:44px; font-weight:700;">15%</span> <span id="k5of" class="mini">4 of 26 keywords from this job are in your CV</span></div>
+      </div>
+      <div id="k5matched" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:18px;"></div>
+      <div class="mini" style="margin-top:22px;">Not in your CV. If you genuinely have one, confirm where you used it.</div>
+      <div id="k5missing" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;"></div>
+      <div id="k5panel" style="margin-top:26px; padding:18px 20px; border-radius:8px; background:var(--bg); font-size:22px; display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+        <span>Where did you use <b>benchmarking</b>?</span>
+        <span style="padding:8px 14px; border:1px solid var(--rule); border-radius:6px; background:var(--paper);">Data Engineer – AILogic Neural Network ▾</span>
+        <span id="k5confirm" style="padding:9px 18px; border-radius:6px; background:var(--ink); color:#fff; font-weight:600;">Confirm</span>
+      </div>
+    </div>
+    <div class="paper" id="k5ks" style="left:1180px; top:180px; width:620px; height:560px; padding:30px 34px;">
+      <div style="font-size:22px; font-weight:700; color:#1f3b73; text-decoration:underline; letter-spacing:0.02em;">KEY SKILLS</div>
+      <div id="k5grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px 20px; margin-top:16px; font-size:24px;"></div>
+      <div class="mini" style="margin-top:28px; line-height:1.4;">A new section on every tailored CV: the job's keywords that the CV backs up, spelled the job's way.</div>
+    </div>
+    <svg id="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" fill="#16233a" stroke="#fff" stroke-width="1.2"/></svg>
+  </div>
+
+  <!-- 6. evidence -->
+  <div class="scene" id="s6">
+    <h2 class="abs" style="left:120px; top:56px;">Every rewrite is checked before you see it</h2>
+    <div class="abs sub" style="left:122px; top:130px;">Real model output from test runs on the author's CV</div>
+    <div id="rows"></div>
+  </div>
+
+  <!-- 7. pdf -->
+  <div class="scene" id="s7">
+    <img class="abs" id="pg1" src="assets/cv_page1.png" style="left:407px; top:84px; height:740px; box-shadow:0 18px 40px -20px rgba(22,35,58,.45);">
+    <img class="abs" id="pg2" src="assets/cv_page2.png" style="left:990px; top:84px; height:740px; box-shadow:0 18px 40px -20px rgba(22,35,58,.45);">
+    <div class="abs" id="ksbox" style="left:447px; top:276px; width:445px; height:60px; border:3px solid var(--blue); border-radius:6px;"></div>
+    <div class="abs" id="kslabel" style="left:120px; top:282px; width:270px; font-size:22px; font-weight:600; color:var(--blue); line-height:1.35;">Key Skills in the job's own wording</div>
+    <div class="abs" id="pglabel" style="left:1540px; top:700px; width:260px; font-size:22px; font-weight:600; line-height:1.35;">Two full A4 pages, 11.5 pt, nothing cut</div>
+  </div>
+
+  <!-- 8. platform -->
+  <div class="scene" id="s8">
+    <h2 class="abs" style="left:120px; top:60px;">Around the tailoring engine</h2>
+    <div class="col" id="c0" style="left:120px;"><div class="t">Search</div><div class="s">Adzuna or an offline dataset, filtered on the server</div>
+      <div style="margin-top:26px;"><span class="chip x" style="margin:0 6px 10px 0">Data Engineer</span><span class="chip x" style="margin:0 6px 10px 0">London</span><span class="chip x" style="margin:0 6px 10px 0">£55k+</span><span class="chip x">Remote or hybrid</span></div></div>
+    <div class="col" id="c1" style="left:700px;"><div class="t">Import</div><div class="s">Excel or CSV, columns mapped, duplicates skipped</div>
+      <div class="abs" style="left:28px; top:150px; width:464px; height:160px;">
+        <div class="cell" style="left:0; top:0; width:155px;">Acme Data</div><div class="cell" style="left:155px; top:0; width:155px;">Data Engineer</div><div class="cell" style="left:310px; top:0; width:154px;">Pipelines</div>
+        <div class="cell" style="left:0; top:42px; width:155px;">Borealis</div><div class="cell" style="left:155px; top:42px; width:155px;">ML Engineer</div><div class="cell" style="left:310px; top:42px; width:154px;">Models</div>
+        <div class="cell dup" style="left:0; top:84px; width:155px;">Acme Data</div><div class="cell dup" style="left:155px; top:84px; width:155px;">Data Engineer</div><div class="cell dup" style="left:310px; top:84px; width:154px;">Pipelines</div>
+        <div class="abs" id="dupmsg" style="left:0; top:134px; font-size:18px; font-weight:600; color:var(--red);">Row 3 duplicates row 1, skipped</div>
+      </div></div>
+    <div class="col" id="c2" style="left:1280px;"><div class="t">Export</div><div class="s">Selected jobs with their match results, to Excel</div>
+      <div style="margin-top:60px;"><span class="tab">Matched Jobs</span><span class="tab">Search Criteria</span><span class="tab">Summary</span></div>
+      <div style="height:90px; background:var(--bg); border:1px solid var(--rule);"></div></div>
+    <div class="abs" id="stack1" style="left:120px; top:560px;">
+      <div class="mini" style="margin-bottom:12px;">Built with</div>
+      <span class="stackchip">Next.js 16 + React 19</span><span class="stackchip">FastAPI</span><span class="stackchip">SQLAlchemy 2 + Alembic</span><span class="stackchip">Argon2, JWT, rate limits</span>
+    </div>
+    <div class="abs" id="stack2" style="left:120px; top:730px;">
+      <div class="mini" style="margin-bottom:12px;">Runs on</div>
+      <span class="stackchip" style="background:var(--ink); color:#fff;">Anthropic</span><span class="stackchip" style="background:var(--ink); color:#fff;">Ollama, fully local</span><span class="stackchip" style="background:var(--ink); color:#fff;">Offline demo provider</span>
+    </div>
+  </div>
+
+  <!-- 9. proof -->
+  <div class="scene" id="s9">
+    <div id="facts"></div>
+    <div class="abs" id="s9end" style="left:120px; top:560px;">
+      <div style="font-size:104px; font-weight:700; letter-spacing:-0.03em; line-height:1;">Career Intel Platform</div>
+      <div style="font-size:34px; color:var(--slate); margin-top:18px;">Tailored CVs you can defend in the interview</div>
+      <div style="font-size:26px; margin-top:30px;">Noorulhuda Shaik</div>
+    </div>
+  </div>
+
+  <div id="cap"></div>
+  <div id="rail"><div class="track"></div><div class="fill" id="railfill"></div></div>
+</div>
+
+<script>
+const DURATION = 180;
+window.DURATION = DURATION;
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const lerp = (a, b, x) => a + (b - a) * x;
+const win = (t, a, b, f = 0.5) => Math.min(prog(t, a, a + f), 1 - prog(t, b - f, b));
+function show(el, x, dy = 18) { el.style.opacity = x; el.style.transform = `translateY(${(1 - eo(x)) * dy}px)`; }
+
+const SCENES = [
+  { id: "s1", a: 0, b: 16.4, name: "Problem" },
+  { id: "s2", a: 16, b: 32.4, name: "What it does" },
+  { id: "s3", a: 32, b: 52.4, name: "Pipeline" },
+  { id: "s4", a: 52, b: 76.4, name: "Keywords" },
+  { id: "s5", a: 76, b: 96.4, name: "I have this" },
+  { id: "s6", a: 96, b: 124.4, name: "Evidence" },
+  { id: "s7", a: 124, b: 140.4, name: "PDF" },
+  { id: "s8", a: 140, b: 160.4, name: "Platform" },
+  { id: "s9", a: 160, b: 180.01, name: "Proof" },
+];
+SCENES.forEach((s, i) => {
+  const d = document.createElement("div"); d.className = "ch"; d.id = "ch" + i; d.textContent = s.name;
+  d.style.left = (s.a / DURATION) * 100 + "%"; $("rail").appendChild(d);
+});
+
+// Captions: the narration script, timed (see NARRATION_SCRIPT.md).
+const CUES = [
+  [0.6, 5.2, "Most CV tailoring tools do one thing: copy the job description into your CV."],
+  [5.4, 10.4, "It gets you past the keyword filter, then falls apart in the first technical interview."],
+  [10.6, 15.6, "Career Intel Platform takes the opposite approach."],
+  [16.4, 22.4, "Upload your CV, paste a job description, and it shows how well you match,"],
+  [22.6, 27.4, "fixes what an applicant tracking system would flag, and tailors your CV to the job,"],
+  [27.6, 31.8, "without inventing a single skill, number or employer."],
+  [32.4, 38.4, "Seven steps run the same way for pasted, searched and spreadsheet-imported jobs."],
+  [38.6, 45.6, "Parse the CV, analyse the job, score the match, check ATS formatting,"],
+  [45.8, 51.6, "rewrite each role with a language model, verify every rewrite, and render a two-page PDF."],
+  [52.4, 58.4, "Job descriptions bury their requirements in long sentences."],
+  [58.6, 65.0, "The platform reduces them to the short keywords recruiter software actually scans for,"],
+  [65.2, 69.4, "and ignores filler like “closely” or “hiring”."],
+  [69.6, 75.6, "For this G-Research role it finds 26 real keywords, and reports honestly that the CV covers 4."],
+  [76.4, 81.0, "Missing keywords are never pasted in."],
+  [81.2, 87.8, "If you genuinely have one, you confirm where you used it: which job, which project."],
+  [88.0, 95.6, "Only then does tailoring use it, in that role and in a Key Skills section written in the job's own words."],
+  [96.4, 102.4, "Every sentence the model writes passes a deterministic checker before you see it."],
+  [102.6, 110.4, "It rejects numbers you never stated, job terms your CV never mentions,"],
+  [110.6, 117.6, "a technology moved into a job that never used it, and keywords bolted onto unrelated work."],
+  [117.8, 123.6, "A rejected sentence falls back to your own words."],
+  [124.4, 131.6, "The result is a clean, two-page, ATS-friendly PDF:"],
+  [131.8, 139.6, "summary, key skills, experience, projects and skills, set to fill both pages and never cut."],
+  [140.4, 147.4, "Around it: job search with server-side filters, Excel import with de-duplication, and export with match results."],
+  [147.6, 153.6, "Built with Next.js, FastAPI and SQLAlchemy,"],
+  [153.8, 159.6, "running on Anthropic, a local Ollama model, or an offline demo provider."],
+  [160.4, 167.4, "858 backend tests, 16 end-to-end browser tests, 307 commits."],
+  [167.6, 175.6, "Career Intel Platform: tailored CVs you can defend in the interview."],
+];
+
+// ---------- scene 3 ----------
+const STEPS = [
+  ["Parse CV", "PDF, DOCX or TXT, parsed locally"],
+  ["Analyse job", "requirements and job keywords"],
+  ["Match", "7 weighted categories plus keywords"],
+  ["ATS check", "format and keyword issues flagged"],
+  ["Tailor", "one model call per role or project"],
+  ["Verify", "each rewrite tested against the CV"],
+  ["PDF", "two pages, ATS-friendly"],
+];
+STEPS.forEach(([t, s], i) => $("steps").insertAdjacentHTML("beforeend",
+  `<div class="step" id="st${i}" style="left:${120 + i * 250}px;"><div class="dot" id="sd${i}">${i + 1}</div><div class="t">${t}</div><div class="s">${s}</div></div>`));
+
+// ---------- scene 4 (real run, 27 Sep 2026) ----------
+const KW = ["LLMs", "NLP", "vLLM", "SGLang", "TensorRT-LLM", "TGI", "PyTorch", "Python", "CUDA", "profiling", "benchmarking",
+  "transformer inference", "KV-cache behaviour", "attention variants", "performance bottlenecks", "LLM serving",
+  "inference optimisation", "quantisation", "speculative decoding", "software engineering", "performance engineering",
+  "Quantitative Developer", "compute infrastructure", "GPU architectures", "model parallelism", "ML workloads"];
+const MATCHED = new Set(["LLMs", "NLP", "PyTorch", "Python"]);
+KW.forEach((k, i) => $("k4grid").insertAdjacentHTML("beforeend", `<span class="chip ${MATCHED.has(k) ? "m" : "x"}" id="kg${i}">${k}</span>`));
+["closely", "hiring", "data", "build", "team"].forEach((n, i) =>
+  $("k4noise").insertAdjacentHTML("beforeend", `<span class="chip x" id="kn${i}" style="text-decoration-color:var(--red);">${n}</span>`));
+
+// ---------- scene 5 (illustrative) ----------
+["LLMs", "NLP", "PyTorch", "Python"].forEach((k) => $("k5matched").insertAdjacentHTML("beforeend", `<span class="chip m">${k}</span>`));
+$("k5matched").insertAdjacentHTML("beforeend", `<span class="chip b" id="k5new">benchmarking (confirmed)</span>`);
+["vLLM", "CUDA", "profiling", "benchmarking", "quantisation", "model parallelism", "GPU architectures", "TGI", "LLM serving", "KV-cache behaviour"]
+  .forEach((k, i) => $("k5missing").insertAdjacentHTML("beforeend", `<span class="chip x" id="k5m${i}">${k} · I have this</span>`));
+["LLMs", "NLP", "PyTorch", "Python", "Benchmarking"].forEach((k, i) =>
+  $("k5grid").insertAdjacentHTML("beforeend", `<div id="k5g${i}" style="${i === 4 ? "color:var(--blue); font-weight:600;" : ""}">• ${k}</div>`));
+
+// ---------- scene 6 (real rejections) ----------
+const ROWS = [
+  ["Customer Experience Analyst, Shell", "Analysed operational data to identify trends and areas for improvement in large-scale LLM inference workloads.",
+   "job terms the CV never mentions: large-scale, inference, workloads", "Analyse operational and service data to identify trends, issues, and improvement opportunities.", 102.6],
+  ["Customer Experience Analyst, Shell", "Automated SLA-driven reporting processes using Python scripts to ensure accurate tracking and resolution of issues.",
+   "Python appears in the CV, but never in this job", "Support SLA-driven processes through accurate reporting, issue tracking, and resolution.", 110.6],
+  ["AI Virtual Mouse Using OpenCV (project)", "Followed structured development, debugging, and documentation practices to ensure reliable Natural Language Processing techniques.",
+   "job keyword bolted onto unrelated work", "Followed structured development, debugging, and documentation practices.", 114.4],
+];
+ROWS.forEach(([where, wrote, why, kept], i) => $("rows").insertAdjacentHTML("beforeend",
+  `<div class="row" id="rw${i}" style="top:${186 + i * 236}px;">
+     <div class="wrote" id="wr${i}"><div class="lbl">Model wrote for ${where}</div><div class="sent"><span class="strike" id="sk${i}">${wrote}</span></div>
+       <div class="chip r" id="why${i}" style="margin-top:10px; font-size:18px;">${why}</div></div>
+     <div class="kept" id="kp${i}"><div class="lbl">Kept, the candidate's own words</div><div class="sent">${kept}</div></div>
+   </div>`));
+
+// ---------- scene 9 ----------
+const FACTS = [["858", "backend tests passing"], ["16/16", "end-to-end browser tests"], ["307", "commits across six build phases"], ["0", "API keys needed for the offline demo"]];
+FACTS.forEach(([v, t], i) => $("facts").insertAdjacentHTML("beforeend",
+  `<div class="fact" id="f${i}" style="top:${90 + i * 100}px;"><span class="v">${v}</span><span>${t}</span></div>`));
+
+// ---------- layout-dependent pieces ----------
+const FLY = ["CUDA", "vLLM", "GPU architectures", "KV-cache", "quantisation"];
+let flyFrom = [], flyTo = [], TH2 = [];
+function center(el) { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+function layout() {
+  FLY.forEach((w, i) => {
+    const r = center($("j" + i));
+    flyFrom.push({ x: r.x - 12, y: r.y });
+    flyTo.push({ x: 170 + (i % 3) * 200, y: 560 + Math.floor(i / 3) * 56 });
+    $("p1fly").insertAdjacentHTML("beforeend", `<div class="fly" id="fl${i}">${w}</div>`);
+  });
+  ["py", "fa", "le", "do"].forEach((k, i) => {
+    const ya = center(document.querySelector(`[data-k="${k}"]`)).y + 20;
+    const yb = center(document.querySelector(`[data-j="${k}"]`)).y + 20;
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M892 ${ya} C960 ${ya} 960 ${yb} 1028 ${yb}`); p.style.stroke = "#138a5e";
+    $("s2svg").appendChild(p); const L = p.getTotalLength(); p.style.strokeDasharray = L;
+    TH2.push({ p, L, at: 20.4 + i * 0.4 });
+  });
+}
+
+function seek(t) {
+  SCENES.forEach((s) => { $(s.id).style.opacity = win(t, s.a, s.b); });
+  $("railfill").style.width = (t / DURATION) * 100 + "%";
+  SCENES.forEach((s, i) => { $("ch" + i).style.color = t >= s.a && t < s.b - 0.4 ? "#16233a" : "#93a0b3"; });
+  // caption
+  const cue = CUES.find(([a, b]) => t >= a - 0.2 && t < b + 0.2);
+  if (cue) { $("cap").textContent = cue[2]; $("cap").style.opacity = Math.min(prog(t, cue[0] - 0.2, cue[0] + 0.1), 1 - prog(t, cue[1] - 0.1, cue[1] + 0.2)); }
+  else $("cap").style.opacity = 0;
+
+  { // s1
+    const l = t;
+    show($("p1cv"), prog(l, 0.1, 0.8), 24); show($("p1jd"), prog(l, 0.3, 1.0), 24);
+    FLY.forEach((_, i) => {
+      const hl = $("j" + i); hl.style.background = l > 1.0 + i * 0.25 ? "#f7e463" : "transparent";
+      const x = eio(prog(l, 1.6 + i * 0.5, 2.8 + i * 0.5));
+      const f = $("fl" + i);
+      f.style.left = lerp(flyFrom[i].x, flyTo[i].x, x) + "px";
+      f.style.top = lerp(flyFrom[i].y, flyTo[i].y, x) - Math.sin(x * Math.PI) * 120 + "px";
+      f.style.opacity = prog(l, 1.5 + i * 0.5, 1.7 + i * 0.5);
+      const bad = l > 8.0;
+      f.style.background = bad ? "#f6dcda" : "#f7e463"; f.style.color = bad ? "#c8352e" : "#16233a";
+      f.style.transform = bad && l < 9.2 ? `translateX(${Math.sin((l - 8) * 40 + i) * 4}px)` : "none";
+    });
+    show($("p1paste"), prog(l, 1.8, 2.3), 6);
+    const sc = $("p1score"); sc.style.opacity = prog(l, 4.6, 5.2) * (1 - prog(l, 7.4, 7.8));
+    show($("p1bubble"), prog(l, 7.4, 8.0), 14);
+  }
+  { // s2
+    const l = t;
+    show($("cv"), prog(l, 16.2, 17.0), 26); show($("jd"), prog(l, 16.4, 17.2), 26);
+    document.querySelectorAll("#jd .kw").forEach((k, i) => { k.querySelector(".hl").style.width = eo(prog(l, 17.6 + i * 0.3, 18.0 + i * 0.3)) * 100 + "%"; });
+    document.querySelectorAll("#cv .kw").forEach((k, i) => { k.querySelector(".hl").style.width = eo(prog(l, 19.6 + i * 0.35, 20.0 + i * 0.35)) * 100 + "%"; });
+    TH2.forEach((th) => { th.p.style.strokeDashoffset = th.L * (1 - eio(prog(l, th.at, th.at + 0.8))); });
+    show($("s2title"), prog(l, 23.0, 24.2), 30);
+  }
+  { // s3
+    const l = t;
+    STEPS.forEach((_, i) => {
+      show($("st" + i), prog(l, 32.8 + i * 0.25, 33.4 + i * 0.25), 16);
+      const lit = l > 38.8 + i * 1.8;
+      const dot = $("sd" + i);
+      dot.style.background = lit ? "#16233a" : "#fbfcfe"; dot.style.color = lit ? "#fff" : "#5e6b80"; dot.style.borderColor = lit ? "#16233a" : "#c9d2de";
+    });
+    const x = eio(prog(l, 38.6, 38.6 + 6 * 1.8 + 0.3));
+    $("pipeLine").style.width = x * 1500 + "px";
+    $("pipeDoc").style.left = 135 + x * 1500 + "px";
+    $("pipeDoc").style.opacity = prog(l, 38.4, 38.7) * (1 - prog(l, 50.4, 50.8));
+  }
+  { // s4
+    const l = t;
+    show($("k4sent"), prog(l, 52.6, 53.4), 16);
+    for (let i = 0; i < 6; i++) $("s4k" + i).querySelector(".hl").style.width = eo(prog(l, 59.0 + i * 0.7, 59.5 + i * 0.7)) * 100 + "%";
+    $("k4noise").style.opacity = prog(l, 65.0, 65.5) * (1 - prog(l, 68.6, 69.2));
+    for (let i = 0; i < 5; i++) {
+      const n = $("kn" + i); n.style.textDecoration = l > 66.2 + i * 0.3 ? "line-through" : "none";
+      n.style.opacity = l > 66.2 + i * 0.3 ? 0.45 : 1;
+    }
+    KW.forEach((_, i) => show($("kg" + i), prog(l, 69.8 + i * 0.1, 70.2 + i * 0.1), 10));
+    show($("k4count"), prog(l, 72.8, 73.6), 16);
+  }
+  { // s5
+    const l = t;
+    show($("k5card"), prog(l, 76.4, 77.2), 20); show($("k5ks"), prog(l, 76.8, 77.6), 20);
+    const confirmed = l > 87.0;
+    $("k5new").style.display = confirmed ? "inline-block" : "none";
+    $("k5m3").style.display = confirmed ? "none" : "inline-block";
+    $("k5m3").style.borderColor = l > 81.4 && !confirmed ? "#2f5bd3" : "";
+    $("k5pct").textContent = confirmed ? "19%" : "15%";
+    $("k5of").textContent = confirmed ? "5 of 26 keywords from this job are in your CV" : "4 of 26 keywords from this job are in your CV";
+    $("k5panel").style.opacity = prog(l, 82.0, 82.5) * (1 - prog(l, 87.0, 87.4));
+    $("k5g4").style.opacity = prog(l, 89.0, 89.6);
+    for (let i = 0; i < 4; i++) $("k5g" + i).style.opacity = prog(l, 77.6 + i * 0.2, 78.0 + i * 0.2);
+    // cursor path: rest -> "benchmarking" chip -> Confirm
+    const cur = $("cursor");
+    const chip = $("k5m3").getBoundingClientRect(), conf = $("k5confirm").getBoundingClientRect();
+    const p0 = { x: 900, y: 820 }, p1 = { x: chip.left + chip.width / 2, y: chip.top + chip.height / 2 }, p2 = { x: conf.left + conf.width / 2, y: conf.top + conf.height / 2 };
+    let x, y;
+    if (l < 81.4) { const u = eio(prog(l, 79.8, 81.2)); x = lerp(p0.x, p1.x, u); y = lerp(p0.y, p1.y, u); }
+    else { const u = eio(prog(l, 84.8, 86.4)); x = lerp(p1.x || p0.x, p2.x, u); y = lerp(p1.y || p0.y, p2.y, u); }
+    cur.style.left = x + "px"; cur.style.top = y + "px";
+    cur.style.opacity = prog(l, 79.4, 79.8) * (1 - prog(l, 87.6, 88.0));
+  }
+  { // s6
+    const l = t;
+    ROWS.forEach((r, i) => {
+      const a = r[4];
+      show($("wr" + i), prog(l, a, a + 0.6), 14);
+      $("sk" + i).style.backgroundSize = `${eo(prog(l, a + 1.4, a + 2.2)) * 100}% 2px`;
+      show($("why" + i), prog(l, a + 1.0, a + 1.5), 6);
+      show($("kp" + i), prog(l, Math.max(a + 2.4, 117.8), Math.max(a + 3.0, 118.4)), 14);
+    });
+  }
+  { // s7
+    const l = t;
+    show($("pg1"), prog(l, 124.4, 125.4), 40); show($("pg2"), prog(l, 125.0, 126.0), 40);
+    const b = prog(l, 132.0, 132.6);
+    $("ksbox").style.opacity = b; $("kslabel").style.opacity = b;
+    $("pglabel").style.opacity = prog(l, 134.0, 134.6);
+  }
+  { // s8
+    const l = t;
+    [0, 1, 2].forEach((i) => show($("c" + i), prog(l, 140.6 + i * 1.6, 141.3 + i * 1.6), 18));
+    document.querySelectorAll("#c1 .dup").forEach((c) => { c.style.textDecoration = l > 144.6 ? "line-through" : "none"; c.style.opacity = l > 144.6 ? 0.45 : 1; });
+    $("dupmsg").style.opacity = prog(l, 144.8, 145.3);
+    show($("stack1"), prog(l, 147.8, 148.6), 16);
+    show($("stack2"), prog(l, 154.0, 154.8), 16);
+  }
+  { // s9
+    const l = t;
+    FACTS.forEach((_, i) => show($("f" + i), prog(l, 160.6 + i * 1.4, 161.3 + i * 1.4), 14));
+    show($("s9end"), prog(l, 167.8, 169.0), 24);
+  }
+}
+window.seek = seek;
+Promise.all([document.fonts.ready, ...[...document.images].map((im) => (im.complete ? 1 : new Promise((r) => { im.onload = r; im.onerror = r; })))])
+  .then(() => { layout(); seek(0); window.READY = true; });
+</script>
+</body>
+</html>
