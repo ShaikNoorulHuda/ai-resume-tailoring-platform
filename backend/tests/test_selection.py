@@ -121,6 +121,18 @@ def test_skills_prioritise_job_matches_and_cap():
     assert any(o["kind"] == "skill" and o["category"] == "tools" for o in selection["omitted"])
 
 
+def test_skill_omissions_say_why_a_job_skill_was_cut():
+    asked = [f"Tech{i}" for i in range(MAX_SKILLS + 3)]
+    profile = {**_master(), "skills": {"tools": [*asked, "Juggling"]}}
+    _, selection = select(profile, {**JD, "technologies": asked})
+    omitted = {o["title"]: o for o in selection["omitted"] if o["kind"] == "skill"}
+    assert omitted["Juggling"]["detail"] == "not asked for by this job"
+    assert omitted["Juggling"]["score"] == 0.0
+    cut = [o for t, o in omitted.items() if t.startswith("Tech")]
+    assert cut, "some job skills must be cut past the cap"
+    assert all(o["score"] > 0 and o["detail"] == f"asked for by this job, but only {MAX_SKILLS} skills fit" for o in cut)
+
+
 def test_certifications_matching_capped_at_three():
     selected, _ = select(_master(), JD)
     assert selected["certifications"] == ["AWS Certified Developer", "PyTorch Cert", "Python Cert"]
