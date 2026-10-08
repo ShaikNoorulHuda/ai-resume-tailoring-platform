@@ -55,7 +55,7 @@ export function OmittedItemsPanel({
                     {item.kind === "project" && projectTitles.length > 0 && (
                       <select
                         aria-label={`Swap ${item.title} with`}
-                        defaultValue=""
+                        value=""
                         onChange={(e) => e.target.value !== "" && onSwap(Number(e.target.value), item)}
                         className="h-8 rounded-md border border-border bg-background px-2 text-xs"
                       >

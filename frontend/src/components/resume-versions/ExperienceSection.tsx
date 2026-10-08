@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 
 import { BulletListEditor } from "@/components/resume-versions/BulletListEditor";
-import { focusOnShrink, ReviewSection, TextField, useHeadingFocus } from "@/components/resume-versions/ReviewSection";
+import { focusOnShrink, ReviewSection, TextField, useHeadingFocus, useMoveFocus } from "@/components/resume-versions/ReviewSection";
 import { Button } from "@/components/ui/button";
 import type { ExperienceEntry } from "@/lib/types";
 import { draftBullets, writeDraftBullets } from "@/lib/versionDraft";
@@ -13,6 +13,7 @@ export function ExperienceSection({
   experience, onChange,
 }: { experience: ExperienceEntry[]; onChange: (next: ExperienceEntry[]) => void }) {
   const [ref, focus] = useHeadingFocus();
+  const [listRef, move] = useMoveFocus(experience);
 
   function patch(i: number, change: Partial<ExperienceEntry>) {
     onChange(experience.map((e, j) => (j === i ? { ...e, ...change } : e)));
@@ -23,7 +24,7 @@ export function ExperienceSection({
       {experience.length === 0 && (
         <p className="text-sm text-muted-foreground">No jobs in this version. Add one back from “Left out of this version” below.</p>
       )}
-      <ol className="flex flex-col gap-4">
+      <ol ref={listRef} className="flex flex-col gap-4">
         {experience.map((entry, i) => {
           const name = entry.title.trim() || `job ${i + 1}`;
           const bullets = draftBullets(entry.description);
@@ -46,12 +47,12 @@ export function ExperienceSection({
                 onChange={focusOnShrink(bullets, (next) => patch(i, { description: writeDraftBullets(next) }), focus)}
               />
               <div className="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
-                <Button variant="ghost" size="icon" aria-label={`Move ${name} up`} disabled={i === 0}
-                  onClick={() => onChange(moveItem(experience, i, -1))}>
+                <Button variant="ghost" size="icon" data-move="up" aria-label={`Move ${name} up`} disabled={i === 0}
+                  onClick={() => move(i, -1, () => onChange(moveItem(experience, i, -1)))}>
                   <ArrowUp className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label={`Move ${name} down`} disabled={i === experience.length - 1}
-                  onClick={() => onChange(moveItem(experience, i, 1))}>
+                <Button variant="ghost" size="icon" data-move="down" aria-label={`Move ${name} down`} disabled={i === experience.length - 1}
+                  onClick={() => move(i, 1, () => onChange(moveItem(experience, i, 1)))}>
                   <ArrowDown className="h-4 w-4" aria-hidden="true" />
                 </Button>
                 <Button variant="ghost" size="sm" className="ml-auto text-destructive" aria-label={`Remove job ${entry.title.trim() || i + 1}`}

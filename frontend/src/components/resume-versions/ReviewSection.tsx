@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { ChipListEditor } from "@/components/resume-versions/ChipListEditor";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,28 @@ export function useHeadingFocus(): [RefObject<HTMLHeadingElement | null>, () => 
   const ref = useRef<HTMLHeadingElement>(null);
   const focus = useCallback(() => ref.current?.focus(), []);
   return [ref, focus];
+}
+
+/** Cards are keyed by position, so after a Move up/down the focused button
+ * would stay in the old slot — now another card's — and a second press would
+ * move the wrong card. `move` remembers where the card went; once `items`
+ * re-renders, focus lands on that card's move button (same direction, or the
+ * other one at the end of the list). Move buttons carry data-move="up|down". */
+export function useMoveFocus(items: unknown[]) {
+  const listRef = useRef<HTMLOListElement>(null);
+  const pending = useRef<{ index: number; dir: "up" | "down" } | null>(null);
+  useEffect(() => {
+    const target = pending.current;
+    pending.current = null;
+    if (!target) return;
+    const buttons = [...(listRef.current?.children[target.index]?.querySelectorAll<HTMLButtonElement>("button[data-move]") ?? [])];
+    (buttons.find((b) => b.dataset.move === target.dir && !b.disabled) ?? buttons.find((b) => !b.disabled))?.focus();
+  }, [items]);
+  const move = useCallback((index: number, delta: -1 | 1, apply: () => void) => {
+    pending.current = { index: index + delta, dir: delta < 0 ? "up" : "down" };
+    apply();
+  }, []);
+  return [listRef, move] as const;
 }
 
 /** Wraps a list onChange so that a shorter list (an item was deleted) moves focus to the heading. */

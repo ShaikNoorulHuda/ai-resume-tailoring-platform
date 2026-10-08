@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OmittedItem, ResumeProfile } from "@/lib/types";
 import {
-  addBack, fieldDomId, joinBullets, joinProject, moveItem, removeItem, splitBullets, splitProject, swapProject,
+  addBack, fieldDomId, isPresent, joinBullets, joinProject, moveItem, removeItem, splitBullets, splitProject, swapProject,
 } from "@/lib/versionProfile";
 
 const profile = (): ResumeProfile => ({
@@ -140,4 +140,26 @@ describe("swapProject", () => {
 
 it("builds stable DOM ids from warning paths", () => {
   expect(fieldDomId("experience[0].bullets[2]")).toBe("field-experience-0-bullets-2-");
+});
+
+describe("isPresent", () => {
+  it("matches each kind the way the backend's _present does", () => {
+    const p = profile();
+    expect(isPresent(item({ kind: "project", content: "chatbot\nOther bullets." }), p)).toBe(true);
+    expect(isPresent(item({ kind: "project", content: "Recipe\nMade it." }), p)).toBe(false);
+    expect(isPresent(item({ kind: "experience_bullet", content: "  two. " }), p)).toBe(true);
+    expect(isPresent(item({ kind: "project_bullet", content: "Wrote CLI." }), p)).toBe(true);
+    expect(isPresent(item({ kind: "skill", content: "python" }), p)).toBe(true);
+    expect(isPresent(item({ kind: "skill", content: "Rust" }), p)).toBe(false);
+    expect(isPresent(item({ kind: "key_skill", content: "Python" }), p)).toBe(true);
+    expect(isPresent(item({ kind: "certification", content: "AWS" }), p)).toBe(false);
+    expect(isPresent(item({ kind: "experience", entry: { title: "Eng", company: "Acme", start_date: null, end_date: null, description: null } }), p)).toBe(true);
+  });
+
+  it("is false again once an added-back item is removed", () => {
+    const recipe = item({ kind: "project", content: "Recipe\nMade it." });
+    const added = addBack(profile(), recipe);
+    expect(isPresent(recipe, added)).toBe(true);
+    expect(isPresent(recipe, { ...added, projects: removeItem(added.projects, added.projects.length - 1) })).toBe(false);
+  });
 });

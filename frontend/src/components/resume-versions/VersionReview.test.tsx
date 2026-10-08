@@ -215,6 +215,32 @@ describe("VersionReview", () => {
     expect(sent.structured_profile.projects.filter((p: string) => p.startsWith("Recipe site"))).toHaveLength(1);
   });
 
+  it("lists an added-back item again when it is removed before saving", () => {
+    const recipe = {
+      id: "p9", kind: "project" as const, title: "Recipe site", content: "Recipe site\nMade a site.", score: 0,
+      reason: "low_match" as const, detail: "matches 0 of 3 job keywords",
+    };
+    render(<VersionReview initial={makeVersion({
+      tailoring_report: { selection: { kept: [], omitted: [recipe], fit_failed: false } } as unknown as ResumeVersionDetail["tailoring_report"],
+    })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add back Recipe site" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove project Recipe site" }));
+    expect(screen.getByRole("button", { name: "Add back Recipe site" })).toBeTruthy();
+  });
+
+  it("clears a failed save's error once the user edits again", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({ data: null, error: { message: "Nope" } }) }));
+    render(<VersionReview initial={makeVersion()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Changed." } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+    expect(screen.getByRole("alert").textContent).toBe("Nope");
+    fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Changed again." } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("locks the editor and the reset confirm while a request is in flight", async () => {
     let resolve: (v: unknown) => void = () => {};
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise((r) => { resolve = r; })));
@@ -230,6 +256,24 @@ describe("VersionReview", () => {
       resolve({ ok: true, json: async () => ({ data: makeVersion({ is_edited: true }), error: null }) });
     });
     expect(screen.getByRole("textbox", { name: "Summary" }).matches(":disabled")).toBe(false);
+  });
+
+  it("keeps focus on the job that moved, not the slot it left", () => {
+    const base = makeVersion();
+    const second = { ...base.structured_profile.experience[0], title: "Analyst" };
+    const third = { ...base.structured_profile.experience[0], title: "Intern" };
+    render(<VersionReview initial={makeVersion({
+      structured_profile: { ...base.structured_profile, experience: [...base.structured_profile.experience, second, third] },
+    })} />);
+
+    const up = screen.getByRole("button", { name: "Move Intern up" });
+    up.focus();
+    fireEvent.click(up);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Intern up" }));
+    fireEvent.click(document.activeElement!);
+    // now first: its up button is disabled, so focus falls to its down button
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Intern down" }));
+    expect(screen.getAllByRole("textbox", { name: "Title" }).map((t) => (t as HTMLInputElement).value)).toEqual(["Intern", "Engineer", "Analyst"]);
   });
 
   it("names the remove-job button with its visible text", () => {
