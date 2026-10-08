@@ -14,6 +14,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.llm_provider import LLMProvider, get_llm_provider_for_background
@@ -95,15 +96,31 @@ async def run_bulk_batch(
         process_one = make_process_one(llm)
         semaphore = asyncio.Semaphore(max_concurrency)
 
+        def _count(job_db: Session, column) -> None:
+            # Live progress for the polling UI: a long batch would otherwise
+            # read 0/N until the final write. An atomic SQL increment, so
+            # concurrent jobs never lose each other's counts; the final
+            # write below sets the same totals again.
+            try:
+                job_db.execute(
+                    update(BulkOperation).where(BulkOperation.id == bulk_operation_id).values({column: column + 1})
+                )
+                job_db.commit()
+            except Exception:  # noqa: BLE001 -- progress is cosmetic, never fail the job over it
+                job_db.rollback()
+                logger.warning("%s progress update failed for op %s", log_prefix, bulk_operation_id, exc_info=True)
+
         async def _guarded(job_id: str) -> tuple[str, Exception | None]:
             async with semaphore:
                 job_db = SessionLocal()
                 try:
                     await process_one(job_db, job_id)
+                    _count(job_db, BulkOperation.processed_count)
                     return job_id, None
                 except Exception as exc:  # noqa: BLE001 -- one bad job must never abort the batch
                     logger.warning("%s failed for job %s: %s", log_prefix, job_id, exc)
                     job_db.rollback()
+                    _count(job_db, BulkOperation.failed_count)
                     return job_id, exc
                 finally:
                     job_db.close()
