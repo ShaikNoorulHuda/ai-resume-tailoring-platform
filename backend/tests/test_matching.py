@@ -1,3 +1,4 @@
+from app.core.evidence import content_tokens
 from app.core.matching import _normalize, _score_terms, _status, _tokens
 
 
@@ -178,3 +179,17 @@ def test_compute_match_overall_score_is_weighted_average():
     result = compute_match(EMPTY_RESUME, EMPTY_JD_ANALYSIS)
     # sanity: overall must be a plain int/float in [0, 100]
     assert 0 <= result["overall_score"] <= 100
+
+
+def test_status_strong_when_an_abbreviation_sits_inside_a_longer_skill():
+    # The JD side expands "AWS" to "amazon web services"; a resume skill that
+    # lists AWS among other words must be expanded the same way to match.
+    assert _status("AWS", {"aws (glue, athena, aurora)"}) == "strong"
+    assert _status("LLM", {"generative ai (llms, rag, multimodal ai)"}) == "strong"
+    assert _status("SQL", {"python, sql"}) == "strong"
+
+
+def test_status_does_not_match_an_abbreviation_from_unrelated_words():
+    # "web" and "services" in prose used to half-match "AWS" ("amazon web services").
+    assert _status("AWS", {"python"}, content_tokens("Built a web application with REST services.")) == "missing"
+    assert _status("AWS", {"python"}, content_tokens("Deployed the pipeline on AWS Glue.")) in ("weak", "strong")

@@ -38,6 +38,20 @@ def _tokens(s: str) -> set[str]:
     return {stem(t) for t in re.findall(r"[a-z0-9+#]+", s.lower()) if t not in STOPWORDS}
 
 
+def _abbreviation_tokens(text: str) -> set[str]:
+    """Tokens of the long form of every known abbreviation in `text`
+    ("aws" -> amazon, web, servic; "llms" -> large, language, model). The
+    JD side is normalised to the long form, so a resume skill such as
+    "AWS (Glue, Athena)" or "Generative AI (LLMs, RAG)" must be expanded the
+    same way or it never matches."""
+    out: set[str] = set()
+    for word in re.findall(r"[a-z0-9+#]+", text.lower()):
+        long_form = SYNONYMS.get(word) or (SYNONYMS.get(word[:-1]) if word.endswith("s") else None)
+        if long_form:
+            out |= _tokens(long_form)
+    return out
+
+
 def _status(jd_term: str, resume_terms: set[str], resume_text_tokens: set[str] | None = None) -> str:
     """strong: the JD term (or its synonym) is a listed skill, or every
     content token of a short JD phrase is covered by the listed skills'
@@ -53,13 +67,20 @@ def _status(jd_term: str, resume_terms: set[str], resume_text_tokens: set[str] |
         return "missing"
     skill_tokens: set[str] = set()
     for resume_term in resume_terms:
-        skill_tokens |= _tokens(resume_term)
+        skill_tokens |= _tokens(resume_term) | _abbreviation_tokens(resume_term)
     covered = jd_tokens & skill_tokens
     if len(jd_tokens) <= 4 and covered == jd_tokens:
         return "strong"
     if len(covered) / len(jd_tokens) >= 0.5:
         return "weak"
     if resume_text_tokens:
+        if norm != jd_term.strip().lower():
+            # An abbreviation: the prose must name it ("AWS") or spell all of
+            # it out -- half of "amazon web services" is just "web services".
+            short, long_form = content_tokens(jd_term), content_tokens(norm)
+            if (short and short <= resume_text_tokens) or (long_form and long_form <= resume_text_tokens):
+                return "weak"
+            return "missing"
         stemmed = content_tokens(norm)
         if stemmed and len(stemmed & resume_text_tokens) / len(stemmed) >= 0.5:
             return "weak"
