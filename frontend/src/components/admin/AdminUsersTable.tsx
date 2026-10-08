@@ -51,13 +51,16 @@ function RoleBadge({ role }: { role: string }) {
  */
 export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers: AdminUserRow[]; currentUserId: string }) {
   const [users, setUsers] = useState(initialUsers);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  // Per row: two rows can have requests in flight at once, and the first to
+  // finish must not unlock the other.
+  const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const isPending = (id: string | undefined) => id !== undefined && pendingIds.includes(id);
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
   const [selfDisableTarget, setSelfDisableTarget] = useState<AdminUserRow | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function patchUser(id: string, body: { is_active?: boolean; role?: string }) {
-    setPendingId(id);
+    setPendingIds((ids) => [...ids, id]);
     setError(null);
     try {
       const res = await fetch(`/api/admin/users/${id}`, {
@@ -75,7 +78,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
     } catch {
       setError("Couldn't update user — check your connection and try again");
     } finally {
-      setPendingId(null);
+      setPendingIds((ids) => ids.filter((x) => x !== id));
     }
   }
 
@@ -89,7 +92,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
   async function confirmDelete() {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
-    setPendingId(id);
+    setPendingIds((ids) => [...ids, id]);
     setError(null);
     try {
       const res = await fetch(`/api/admin/users/${id}`, { method: "DELETE" });
@@ -102,7 +105,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
     } catch {
       setError("Couldn't delete user — check your connection and try again");
     } finally {
-      setPendingId(null);
+      setPendingIds((ids) => ids.filter((x) => x !== id));
       setDeleteTarget(null);
     }
   }
@@ -110,7 +113,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
   return (
     <>
       {error && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
           <span>{error}</span>
           <button
             type="button"
@@ -145,7 +148,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
             ) : (
               users.map((user, i) => {
                 const isSelf = user.id === currentUserId;
-                const pending = pendingId === user.id;
+                const pending = isPending(user.id);
                 return (
                   <tr
                     key={user.id}
@@ -227,7 +230,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
             <Button
               variant="destructive"
               onClick={confirmSelfDisable}
-              disabled={pendingId === selfDisableTarget?.id}
+              disabled={isPending(selfDisableTarget?.id)}
             >
               Disable my account
             </Button>
@@ -247,7 +250,7 @@ export function AdminUsersTable({ initialUsers, currentUserId }: { initialUsers:
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>
               Cancel
             </Button>
-            <Button variant="destructive" onClick={confirmDelete} disabled={pendingId === deleteTarget?.id}>
+            <Button variant="destructive" onClick={confirmDelete} disabled={isPending(deleteTarget?.id)}>
               Delete
             </Button>
           </DialogFooter>
