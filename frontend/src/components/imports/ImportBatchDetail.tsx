@@ -26,6 +26,13 @@ export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; 
   const jobs = initialJobs;
   const [selected, setSelected] = useState<string[]>([]);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const allSelected = jobs.length > 0 && selected.length === jobs.length;
+
+  // "Some but not all" has no HTML attribute, only the DOM property.
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = selected.length > 0 && !allSelected;
+  }, [selected, allSelected]);
 
   function toggleSelected(jobId: string, checked: boolean) {
     setSelected((current) => (checked ? [...current, jobId] : current.filter((id) => id !== jobId)));
@@ -80,6 +87,19 @@ export function ImportBatchDetail({ batch, initialJobs }: { batch: ImportBatch; 
             Analyzing {progress.total} jobs — {progress.processed_count} completed, {progress.failed_count} failed
           </p>
         </div>
+      )}
+
+      {jobs.length > 0 && (
+        <label className="flex w-fit items-center gap-3 text-sm">
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            className="size-4"
+            checked={allSelected}
+            onChange={(e) => setSelected(e.target.checked ? jobs.map((job) => job.id) : [])}
+          />
+          Select all {jobs.length} jobs
+        </label>
       )}
 
       <BulkTailorBar selectedIds={selected} />

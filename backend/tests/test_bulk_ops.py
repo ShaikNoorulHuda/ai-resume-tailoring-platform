@@ -158,3 +158,37 @@ async def test_run_analyze_batch_records_every_job_failed_when_provider_disabled
     for job in jobs:
         db_session.refresh(job)
         assert job.analysis is None  # LLM was never called
+
+
+@pytest.mark.asyncio
+async def test_run_bulk_batch_reports_progress_while_the_batch_runs(db_session, monkeypatch):
+    # A 100-job tailor run takes over an hour; the UI polls processed/failed
+    # counts and must see them move, not sit at 0 until the very end.
+    from app.core.bulk_runner import run_bulk_batch
+
+    user, jobs, batch = _seed(db_session)
+    ids = [j.id for j in jobs]
+    op = BulkOperation(user_id=user.id, op_type="tailor", job_ids=ids, status="running")
+    db_session.add(op)
+    db_session.commit()
+    make_session = sessionmaker(bind=db_session.bind)
+    monkeypatch.setattr("app.core.bulk_runner.SessionLocal", make_session)
+    monkeypatch.setattr("app.core.bulk_runner.get_llm_provider_for_background", lambda db=None: _FakeLLM())
+
+    seen: list[tuple[int, int]] = []
+
+    def make_process_one(llm):
+        async def process_one(job_db, job_id):
+            check = make_session()
+            row = check.get(BulkOperation, op.id)
+            seen.append((row.processed_count, row.failed_count))
+            check.close()
+            if job_id == ids[1]:
+                raise RuntimeError("model timed out")
+        return process_one
+
+    await run_bulk_batch(op.id, ids, max_concurrency=1, make_process_one=make_process_one, log_prefix="test")
+
+    assert seen == [(0, 0), (1, 0), (1, 1)]
+    db_session.refresh(op)
+    assert (op.status, op.processed_count, op.failed_count, op.failed_job_ids) == ("done", 2, 1, [ids[1]])

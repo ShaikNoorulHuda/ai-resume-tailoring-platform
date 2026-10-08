@@ -112,6 +112,7 @@ Rules (hard requirements):
 4. Use the job's exact terminology from terms_you_may_use only where this entry's own bullets or heading already describe that thing (e.g. write "Natural Language Processing (NLP)" in a bullet that already says NLP). Never attach a keyword to a bullet about something else just to include it — the resume lists keywords separately, and a bolted-on keyword reads as nonsense to a recruiter. Name a technology only if the source bullet, another bullet of the same entry, the heading, or skills_used_here already mentions it.
 5. Never introduce a number, percentage, team size, or timeframe that is not in the source text.
 6. Never write filler: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
+7. Keep every word the source bullet shares with the job description (e.g. a source bullet saying "Jupyter notebooks" keeps "Jupyter notebooks"). An automatic checker throws away any rewrite that drops one.
 
 Return ONLY a JSON object (no code fences, no commentary):
 {"bullets": [{"id": string, "text": string}, ...]}"""
@@ -123,7 +124,7 @@ Task: write the professional summary and order the skills and projects.
 - skills: the candidate's skills grouped by category.
 
 Rules (hard requirements):
-1. summary: 4–5 sentences (80–120 words), third person without pronouns: role identity, years of experience only if the source states them, core strengths evidenced by the resume, and the target role named in the job. Work in as many terms_you_may_use as read naturally, spelled exactly as given; never terms_you_must_not_claim or words_you_must_not_use. Never invent a number. If the source summary is null, base it only on the entries and skills provided.
+1. summary: 4–5 sentences (80–120 words), third person without pronouns: role identity, years of experience only if the source states them, core strengths evidenced by the resume, and the target role named in the job. Work in as many terms_you_may_use as read naturally, spelled exactly as given; never terms_you_must_not_claim or words_you_must_not_use. Never invent a number. If the source summary is null, base it only on the entries and skills provided. Keep every word the current summary shares with the job description — an automatic checker throws away a summary that drops one.
 2. Never write filler: passionate, results-driven, dynamic, innovative, motivated, synergy, enthusiastic, hard-working.
 3. skills: return the same category keys. Reorder so job-relevant skills come first and move a skill to a better-fitting category if needed. Use only skill strings exactly as given — never add, rename, or drop a skill.
 4. projects_order: every project index (the number in its id, e.g. "p2" -> 2) exactly once, most job-relevant first.
@@ -260,6 +261,14 @@ def _clean_sentence(text: object) -> str | None:
     return cleaned or None
 
 
+def _job_words_dropped(source: str | None, candidate: str, ctx: EvidenceContext) -> list[str]:
+    """Job-ad words (as stems) the source text has and the rewrite lost. A
+    rewrite exists to make the resume a better match; one that paraphrases
+    away a word the job ad uses ("Jupyter notebooks" -> "notebooks") makes it
+    a worse one, so it is rejected and the source text stays."""
+    return sorted((content_tokens(source) & ctx.jd_tokens) - content_tokens(candidate))
+
+
 def _align_bullets(
     source_bullets: list[str],
     llm_bullets: list,
@@ -300,11 +309,13 @@ def _align_bullets(
                 report["rejections"].append({"where": label, "text": cand, "reasons": ["contains banned filler wording"]})
             else:
                 verdict = check_grounded(ctx, cand, source_entry_text=entry_text)
-                if verdict.ok:
+                dropped = _job_words_dropped(source, cand, ctx)
+                if verdict.ok and not dropped:
                     chosen = cand
                     rewritten = True
                 else:
-                    report["rejections"].append({"where": label, "text": cand, "reasons": verdict.reasons})
+                    reasons = list(verdict.reasons) + ([f"drops job-ad words the original had: {dropped}"] if dropped else [])
+                    report["rejections"].append({"where": label, "text": cand, "reasons": reasons})
         else:
             report["rejections"].append({"where": label, "text": None, "reasons": ["no rewrite returned for this bullet"]})
         if rewritten:
@@ -472,14 +483,20 @@ def _merge(source: dict, llm_output: dict, ctx: EvidenceContext | None = None, j
             report["rejections"].append({"where": "summary", "text": candidate, "reasons": ["contains banned filler wording"]})
         else:
             verdict = check_grounded(ctx, candidate, source_entry_text=ctx.source_text, min_overlap=0.5)
-            if verdict.ok:
+            dropped = _job_words_dropped(summary, candidate, ctx)
+            if verdict.ok and not dropped:
                 summary = candidate
                 report["summary"] = "rewritten"
             else:
-                report["rejections"].append({"where": "summary", "text": candidate, "reasons": verdict.reasons})
+                reasons = list(verdict.reasons) + ([f"drops job-ad words the original had: {dropped}"] if dropped else [])
+                report["rejections"].append({"where": "summary", "text": candidate, "reasons": reasons})
                 salvaged = _salvage_summary(candidate, ctx)
                 # never trade the candidate's summary for a noticeably shorter one
-                if salvaged and len(salvaged.split()) >= 0.8 * len((source.get("summary") or "").split()):
+                if (
+                    salvaged
+                    and len(salvaged.split()) >= 0.8 * len((source.get("summary") or "").split())
+                    and not _job_words_dropped(summary, salvaged, ctx)
+                ):
                     summary = salvaged
                     report["summary"] = "rewritten_partial"
     if summary is None:
