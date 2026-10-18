@@ -59,6 +59,10 @@ def main() -> None:
         out = run([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-s", "tests/test_skill_gaps_perf.py"],
                   ROOT / "backend")
         proof["perf_seconds"] = float(grab(r"path\): ([\d.]+)s", out))
+        # The budget and job count the narration quotes come from the test itself, never typed here.
+        proof["perf_jobs"] = int(grab(r"plan\((\d+) jobs", out))
+        source = (ROOT / "backend" / "tests" / "test_skill_gaps_perf.py").read_text(encoding="utf-8")
+        proof["perf_budget_seconds"] = float(grab(r"assert elapsed < ([\d.]+)", source))
     elif part == "git":
         proof["commit"] = run(["git", "rev-parse", "--short", "HEAD"], ROOT).strip()
         proof["commits"] = int(run(["git", "rev-list", "--count", "HEAD"], ROOT).strip())

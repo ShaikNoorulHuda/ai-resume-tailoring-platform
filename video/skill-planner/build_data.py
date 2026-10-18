@@ -77,21 +77,22 @@ def build_cues(resp: dict, proof: dict, source: dict) -> list[list]:
         [9.2, 15.7, who],
         [15.9, 22.2, f"Each one is a station, grouped by how well the CV fits today. "
                      f"{strong_now} are at Strong Match or better."],
-        [22.4, 28.6, "The planner takes each skill the ads ask for that the CV doesn't list,"],
-        [28.8, 34.4, "and re-scores every job with the same matcher, as if the CV listed it."],
+        [22.4, 27.4, "The planner takes each skill the ads ask for that the CV doesn't list,"],
+        [27.6, 34.4, "and re-scores the jobs that ask for it with the same matcher, as if the CV listed it."],
         [34.6, 40.8, top_line],
-        [41.0, 45.6, "No guesswork: every number is the real score, recomputed."],
+        [41.4, 45.9, "No guesswork: every number is the matcher's own score, recomputed."],
         [46.4, 52.0, f"Then it plans a route: {word(steps)} "
                      f"skill{'s' if steps != 1 else ''}, chosen one at a time."],
         [52.2, 59.4, route_line],
         [60.4, 65.2, "It never edits your CV. Only skills you confirm count."],
         [65.4, 71.6, "Already know one? Say where you used it, with the existing \u201cI have this\u201d flow."],
         [72.4, 79.4, "This is the Skill Planner in the running app, on the same data."],
-        [80.0, 86.3, f"{proof['backend_tests_passed']} backend, {proof['frontend_tests_passed']} component, "
-                     f"{proof['e2e_tests']} end-to-end tests."],
-        # Two different workloads, kept as two separate statements: this capture (n jobs) and the test's budget.
-        [86.5, 91.8, f"This took {source['planner_ms']} milliseconds for {n} jobs. "
-                     f"The test budget is two seconds for a hundred."],
+        [80.0, 86.5, f"Tests: {proof['backend_tests_passed']} backend, {proof['frontend_tests_passed']} component, "
+                     f"{proof['e2e_tests']} end-to-end."],
+        # Two different workloads, kept as two separate statements: this capture (n jobs) and the test's budget
+        # (both numbers parsed from the test by proof.py perf).
+        [86.7, 91.9, f"{source['planner_ms']} milliseconds for {n} jobs. "
+                     f"Test budget: {proof['perf_budget_seconds']:g} seconds for {proof['perf_jobs']}."],
     ]
 
 
@@ -103,8 +104,13 @@ def script_md(cues: list[list], source: dict, proof: dict) -> str:
         text = " ".join(t for a, _, t in cues if scene["a"] <= a < end)
         rows.append(f"| {int(scene['a']) // 60}:{int(scene['a']) % 60:02d} | {scene['name']} | {text} |")
     words = sum(len(t.split()) for _, _, t in cues)
+    if source["demo_jobs"]:
+        provenance = (f"The planner run is real; the jobs are the app's demo listings and the CV is a demo CV "
+                      f"({source['resume']}).")
+    else:
+        provenance = "The planner run is real, over the account's own jobs and CV."
     jobs_line = (f"demo job listings from the app's own demo data, scored against {cv_phrase(source)} "
-                 f"(experience and project text unchanged; not the author's real CV)"
+                 f"(experience and project text unchanged; a demo CV, not any real person's)"
                  if source["demo_jobs"] else "the author's own saved, applied and pasted jobs")
     return "\n".join([
         "# Skill Planner \"Transit Map\": 90-second video script",
@@ -132,9 +138,9 @@ def script_md(cues: list[list], source: dict, proof: dict) -> str:
         "## What's real on screen",
         "",
         f"- **Stations, counts, skill names, scores and the route:** one real `GET /api/skill-gaps` response, captured "
-        f"{source['captured_at']}, over {jobs_line}. The planner run is real; the CV and the jobs are demo data.",
+        f"{source['captured_at']}, over {jobs_line}. {provenance}",
         "- **In the app:** a Playwright screenshot of the running Skill Planner on the same data.",
-        f"- **Test counts:** the runners' own output on {proof['date']} (commit {proof['commit']}); the 2 s budget is "
+        f"- **Test counts:** the runners' own output on {proof['date']} (commit {proof['commit']}); the {proof['perf_budget_seconds']:g} s budget for {proof['perf_jobs']} jobs is "
         f"`backend/tests/test_skill_gaps_perf.py`, which measured {proof['perf_seconds']} s.",
         "- **\"I have this\" scene:** illustrative only. It shows the existing flow; no skill was confirmed for the video.",
         "- **Map geometry:** where lines and stations sit is illustrative layout. Only the numbers, labels and band colours are data.",
@@ -145,15 +151,24 @@ def script_md(cues: list[list], source: dict, proof: dict) -> str:
 def main() -> None:
     record = json.loads((DATA / "skill_gaps.json").read_text(encoding="utf-8"))
     proof = json.loads((DATA / "proof.json").read_text(encoding="utf-8"))
-    for key in ("backend_tests_passed", "frontend_tests_passed", "e2e_tests", "perf_seconds", "commit", "date"):
+    for key in ("backend_tests_passed", "frontend_tests_passed", "e2e_tests", "perf_seconds", "perf_budget_seconds",
+                "perf_jobs", "commit", "date"):
         assert key in proof, f"proof.json lacks {key}; run the matching proof.py part"
     resp = record["response"]
     source = {k: record[k] for k in ("captured_at", "source", "demo_jobs", "planner_ms")}
     # The trimmed demo CV is part of what the capture is: carry its description to the page.
-    source["resume"] = record.get("resume", "")
+    source["resume"] = record["resume"]
     cues = build_cues(resp, proof, {**source, "trimmed_skills": record["trimmed_skills"]})
     for (a, b, _), nxt in zip(cues, cues[1:] + [[DURATION, DURATION, ""]]):
         assert a < b <= nxt[0], f"cue {a}-{b} overlaps the next one"
+    for a, b, text in cues:
+        scene = [sc for sc in SCENES if sc["a"] <= a < sc["b"]][-1]
+        assert b <= scene["b"], f"cue {a}-{b} runs past scene {scene['id']} ({scene['b']}): {text}"
+    # The video presents these as gaps to learn: none may be a skill the capture trimmed off the CV.
+    trimmed = {t.lower() for t in record["trimmed_skills"]}
+    named = [resp["skills"][0]["skill"]] + [st["skill"] for st in resp["path"]]
+    for skill in named:
+        assert skill.lower() not in trimmed, f"narrated skill {skill} is one the capture trimmed"
     (DATA / "cues.json").write_text(json.dumps(cues, indent=1, ensure_ascii=False), encoding="utf-8")
     js = "".join(
         f"window.{name} = {json.dumps(value, ensure_ascii=False)};\n"

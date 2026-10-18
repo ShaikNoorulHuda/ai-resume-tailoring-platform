@@ -49,10 +49,29 @@ SAY = [
 ]
 
 
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+         "seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def _below_100(n: int) -> str:
+    return _ONES[n] if n < 20 else _TENS[n // 10] + (f"-{_ONES[n % 10]}" if n % 10 else "")
+
+
+def num_words(n: int) -> str:
+    """1000..9999 in words, so a count a video quotes is read as a number."""
+    parts = [f"{_ONES[n // 1000]} thousand"]
+    if n // 100 % 10:
+        parts.append(f"{_ONES[n // 100 % 10]} hundred")
+    if n % 100:
+        parts.append("and " + _below_100(n % 100))
+    return " ".join(parts)
+
+
 def spoken(text: str) -> str:
     for pat, rep in SAY:
         text = re.sub(pat, rep, text)
-    return text
+    return re.sub(r"\b[1-9]\d{3}\b", lambda m: num_words(int(m.group())), text)
 
 
 if args.cues:
