@@ -61,7 +61,7 @@ svg text { font-family: "Overpass", sans-serif; }
   text-align: center; text-wrap: balance; border-radius: 8px; }
 #rail { position: absolute; left: 160px; right: 160px; bottom: 40px; height: 4px; background: var(--rule); }
 #railfill { height: 100%; width: 0; background: var(--ink); }
-.ch { position: absolute; top: 10px; font-size: 16px; color: var(--faint); white-space: nowrap; }
+.ch { position: absolute; top: 10px; font-size: 18px; color: var(--muted); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -404,8 +404,8 @@ function seek(t) {
   SCENE_LIST.forEach((s, i) => { $(s.id).style.opacity = i === SCENE_LIST.length - 1 ? prog(t, s.a, s.a + 0.5) : win(t, s.a, s.b); });
   $("maplayer").style.opacity = win(t, SCENE_LIST[1].a, SCENE_LIST[2].b);
   $("railfill").style.width = clamp(t / TOTAL) * 100 + "%";
-  SCENE_LIST.forEach((s, i) => { $("ch" + i).style.color = t >= s.a && t < s.b - 0.4 ? INK : "#9a9ea6"; });
-  const c = CUE_LIST.find(([a, b]) => t >= a - 0.2 && t < b + 0.2);
+  SCENE_LIST.forEach((s, i) => { $("ch" + i).style.color = t >= s.a && t < s.b - 0.4 ? INK : "#5d6169"; });
+  const c = [...CUE_LIST].reverse().find(([a, b]) => t >= a - 0.2 && t < b + 0.2);
   if (c) {
     $("cap").textContent = curly(c[2]);
     $("cap").style.opacity = Math.min(prog(t, c[0] - 0.2, c[0] + 0.1), 1 - prog(t, c[1] - 0.1, c[1] + 0.2));
@@ -484,7 +484,10 @@ function seek(t) {
   show($("f3"), prog(t, cue(11).a + 3.8, cue(11).a + 4.4), 10);
 
   // Scene 6: a slow push-in on the real screenshot.
-  $("shot").style.transform = `scale(${lerp(1, 1.06, eo(prog(t, SCENE_LIST[5].a, SCENE_LIST[5].b)))})`;
+  { // Push in on the Excel panel (frame coords: panel centre 860,445) so its text is readable at 1080p.
+    const z = eo(prog(t, SCENE_LIST[5].a + 0.8, SCENE_LIST[5].a + 3.6));
+    $("shot").style.transform = `translate(${lerp(0, -1252, z)}px, ${lerp(0, -619, z)}px) scale(${lerp(1, 2.2, z)})`;
+  }
 
   // Scene 7
   ["p0", "p1", "p2"].forEach((id, i) => show($(id), prog(t, cue(13).a + 0.4 + i * 1.4, cue(13).a + 1.1 + i * 1.4), 14));

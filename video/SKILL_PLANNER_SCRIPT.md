@@ -27,7 +27,7 @@ ffmpeg -i data\skill-planner-silent.mp4 -i data\skill-planner-narration.wav -map
 
 ## What's real on screen
 
-- **Stations, counts, skill names, scores and the route:** one real `GET /api/skill-gaps` response, captured 2026-10-18T10:51:10+00:00, over demo job listings from the app's own demo data, scored against a demo CV with four skills taken off its skills list (experience and project text unchanged; a demo CV, not any real person's). The planner run is real; the jobs are the app's demo listings and the CV is a demo CV (demo resume with SQL, Apache Airflow, Apache Spark, Terraform taken off its skill lists (experience and project text unchanged)).
+- **Stations, counts, skill names, scores and the route:** one real `GET /api/skill-gaps` response, captured 2026-10-18T10:51:10+00:00, over demo job listings from the app's own demo data, scored against a demo CV with four skills taken off its skills list (experience and project text unchanged; a demo CV, not any real person's). The planner run is real; the jobs are the app's demo listings and the CV is a demo CV, not any real person's.
 - **In the app:** a Playwright screenshot of the running Skill Planner on the same data.
 - **Test counts:** the runners' own output on 2026-10-18 (commit adfebfe); the 2 s budget for 100 jobs is `backend/tests/test_skill_gaps_perf.py`, which measured 1.307 s.
 - **"I have this" scene:** illustrative only. It shows the existing flow; no skill was confirmed for the video.

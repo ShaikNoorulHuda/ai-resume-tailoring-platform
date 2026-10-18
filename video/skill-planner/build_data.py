@@ -105,8 +105,7 @@ def script_md(cues: list[list], source: dict, proof: dict) -> str:
         rows.append(f"| {int(scene['a']) // 60}:{int(scene['a']) % 60:02d} | {scene['name']} | {text} |")
     words = sum(len(t.split()) for _, _, t in cues)
     if source["demo_jobs"]:
-        provenance = (f"The planner run is real; the jobs are the app's demo listings and the CV is a demo CV "
-                      f"({source['resume']}).")
+        provenance = "The planner run is real; the jobs are the app's demo listings and the CV is a demo CV, not any real person's."
     else:
         provenance = "The planner run is real, over the account's own jobs and CV."
     jobs_line = (f"demo job listings from the app's own demo data, scored against {cv_phrase(source)} "
