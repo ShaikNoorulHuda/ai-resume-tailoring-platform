@@ -258,7 +258,8 @@ function SkillDetail({ skill }: { skill: SkillGap }) {
           I already have this
         </Link>
         <span className="text-muted-foreground">
-          {" "}— record where you used it in Skill evidence on your resume. The planner only counts what your resume says.
+          {" "}— add it to Skills on your resume, then tick where you used it in Skill evidence. The match score
+          counts your Skills list; a skill you list or confirm there is never suggested here.
         </span>
       </p>
     </section>

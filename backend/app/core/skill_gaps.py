@@ -165,13 +165,32 @@ def _ad_sources(analysis: dict) -> dict[str, str]:
     return sources
 
 
+def _confirmed_skills(resume_profile: dict) -> set[str]:
+    """`skill_key` and `_normalize` forms of every skill the user attested
+    to in skill_evidence (the "I have this" flow)."""
+    confirmed: set[str] = set()
+    for evidence in (resume_profile.get("skill_evidence") or {}).values():
+        if not isinstance(evidence, dict):
+            continue
+        for skill in evidence.get("skills") or []:
+            if isinstance(skill, str) and skill.strip():
+                confirmed |= {skill_key(skill), _normalize(skill)}
+    return confirmed
+
+
 def candidate_skills(matches: list[dict], resume_profile: dict, limit: int = CANDIDATE_LIMIT) -> list[dict]:
     """Missing skills/technology requirements of at most MAX_SKILL_WORDS
     words, merged by `skill_key`, minus anything the matcher already sees
     in the profile, ranked by how many jobs ask for them (then key). Each:
     {"key", "skill", "variants", "jobs_asking", "job_ids", "ad_wording"};
-    `skill` is the wording the most jobs use, `variants` every wording."""
-    owned = _flatten_skills(resume_profile)
+    `skill` is the wording the most jobs use, `variants` every wording.
+
+    A skill the user confirmed through "I have this" (stored in
+    skill_evidence[entry].skills) is owned too. The matcher is untouched,
+    so no score changes (its skills requirement still reads the Skills
+    list), but the planner never suggests learning something the user said
+    they already have."""
+    owned = _flatten_skills(resume_profile) | _confirmed_skills(resume_profile)
     found: dict[str, dict] = {}
     for match in matches:
         sources = _ad_sources(match["job"]["analysis"])

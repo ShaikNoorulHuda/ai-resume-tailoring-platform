@@ -111,6 +111,34 @@ def test_candidates_never_include_skills_the_matcher_already_sees():
     assert "kubernetes" not in {c["key"] for c in _candidates(profile=profile)}
 
 
+def test_a_skill_the_user_confirmed_is_never_a_candidate():
+    # "I already have this" / "I have this" store the skill in
+    # skill_evidence[entry].skills, not in the Skills list. The matcher
+    # still scores the requirement as missing; the planner must not tell the
+    # user to learn a skill they confirmed.
+    profile = copy.deepcopy(PROFILE)
+    profile["skill_evidence"] = {"e0": {"skills": ["Kubernetes"], "notes": ["Ran our Airflow workers on it."]}}
+    matches = baseline(profile, USER, JOBS)
+    keys = {c["key"] for c in candidate_skills(matches, profile)}
+    assert "kubernetes" not in keys
+    assert {"docker", "excel", "pytorch", "terraform"} <= keys
+
+    # An abbreviation the user confirmed folds the same way.
+    profile["skill_evidence"] = {"e0": {"skills": ["k8s"], "notes": []}}
+    assert "kubernetes" not in {c["key"] for c in _candidates(profile=profile)}
+
+
+def test_confirmed_skills_do_not_change_any_score():
+    from app.core.keywords import job_keywords
+
+    profile = copy.deepcopy(PROFILE)
+    profile["skill_evidence"] = {"e0": {"skills": ["Kubernetes"], "notes": []}}
+    matches = baseline(profile, USER, JOBS)
+    for match, job in zip(matches, JOBS):
+        assert match["score"] == match_item(profile, USER, job, None, job_keywords(job["analysis"]))["overall_score"]
+    assert plan(profile, USER, JOBS)["current_bands"] == current_bands(matches)
+
+
 def test_candidates_skip_sentence_length_requirements():
     assert all(len(c["skill"].split()) <= 4 for c in _candidates())
     assert not any("deploying" in c["skill"] for c in _candidates())
