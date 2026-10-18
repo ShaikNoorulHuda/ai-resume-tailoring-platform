@@ -168,6 +168,26 @@ describe("SkillPlanner", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  it("asks to analyse the jobs first when none in scope is analysed yet", () => {
+    const waiting: SkillGaps = {
+      ...DATA, jobs_considered: 0, skills: [], path: [], hint: null,
+      jobs_unanalysed: [
+        { id: "u1", kind: "job", title: "Platform Engineer", analyse_url: "/jobs/u1" },
+        { id: "u2", kind: "jd", title: "Data Analyst", analyse_url: "/job-descriptions/u2" },
+      ],
+      current_bands: { "Apply First": 0, "Strong Match": 0, Consider: 0, Stretch: 0, "Low Match": 0 },
+    };
+    const { container } = render(<SkillPlanner status={200} data={waiting} errorMessage={null} />);
+    expect(screen.getByText("Analyse these jobs first")).toBeTruthy();
+    expect(screen.getByText("2 jobs not analysed yet")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Analyse “Data Analyst”" }).getAttribute("href")).toBe("/job-descriptions/u2");
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/None of your analysed jobs/);
+    expect(text).not.toMatch(/across your 0 analysed jobs/);
+    expect(text).not.toContain("Strong Match");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("shows an error state", () => {
     render(<SkillPlanner status={500} data={null} errorMessage={null} />);
     expect(screen.getByRole("alert").textContent).toMatch(/Couldn't load the skill planner\./);

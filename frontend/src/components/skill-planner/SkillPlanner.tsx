@@ -30,7 +30,27 @@ export function SkillPlanner({ status, data, errorMessage }: Props) {
   if (status === 409) return <NoResume />;
   if (status !== 200 || !data) return <LoadError message={errorMessage} />;
   if (data.hint) return <Empty hint={data.hint} />;
+  // Jobs are in scope but none is analysed: zero bands and "no gaps" would
+  // read as "nothing to learn", so ask for the analysis instead.
+  if (data.jobs_considered === 0 && data.jobs_unanalysed.length > 0) {
+    return <AwaitingAnalysis jobs={data.jobs_unanalysed} />;
+  }
   return <Planner data={data} />;
+}
+
+function AwaitingAnalysis({ jobs }: { jobs: UnanalysedJob[] }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="flex flex-col items-start gap-2 rounded-lg border border-border/60 p-6">
+        <p className="text-lg font-medium">If you learned one more skill, which jobs would move?</p>
+        <h2 className="text-base font-semibold">Analyse these jobs first</h2>
+        <p className="text-sm text-muted-foreground">
+          The planner only scores analysed jobs, and none of yours is analysed yet.
+        </p>
+      </section>
+      <Unanalysed jobs={jobs} standalone />
+    </div>
+  );
 }
 
 function NoResume() {
@@ -304,12 +324,14 @@ function PathStrip({ path }: { path: SkillPathStop[] }) {
   );
 }
 
-function Unanalysed({ jobs }: { jobs: UnanalysedJob[] }) {
+function Unanalysed({ jobs, standalone = false }: { jobs: UnanalysedJob[]; standalone?: boolean }) {
   if (jobs.length === 0) return null;
   return (
     <section className="rounded-lg border border-border/60 p-4">
       <h2 className="text-sm font-semibold">{`${plural(jobs.length, "job", "jobs")} not analysed yet`}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">They aren&apos;t scored above. Open one to analyse it, then come back.</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {standalone ? "Open one to analyse it, then come back." : "They aren't scored above. Open one to analyse it, then come back."}
+      </p>
       <ul className="mt-2 flex flex-col gap-1 text-sm">
         {jobs.map((job) => (
           <li key={job.id}>

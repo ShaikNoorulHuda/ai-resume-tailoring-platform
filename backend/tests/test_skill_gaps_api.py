@@ -121,6 +121,21 @@ def test_no_jobs_in_scope_returns_empty_lists_and_a_hint(client, db_session):
     assert list(body["current_bands"]) == BANDS
 
 
+def test_only_unanalysed_jobs_in_scope_lists_them_with_no_hint(client, db_session):
+    # The page tells "analyse these first" from jobs_considered == 0 with a
+    # non-empty jobs_unanalysed; the save-jobs hint is only for an empty scope.
+    user = _user(db_session, "a@example.com")
+    _resume(db_session, user)
+    bare = _job(db_session, "Not analysed")
+    _state(db_session, user, bare)
+    raw = _jd(db_session, user, "Raw paste")
+    _login(client, user)
+    body = client.get("/api/skill-gaps").json()["data"]
+    assert body["jobs_considered"] == 0 and body["hint"] is None
+    assert body["skills"] == [] and body["path"] == []
+    assert sorted(u["id"] for u in body["jobs_unanalysed"]) == sorted([bare.id, raw.id])
+
+
 def test_scope_counts_saved_applied_and_pasted_once_and_lists_unanalysed(client, db_session):
     user = _user(db_session, "a@example.com")
     _resume(db_session, user)
