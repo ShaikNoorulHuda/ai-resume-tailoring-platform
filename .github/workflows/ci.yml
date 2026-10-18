@@ -24,7 +24,9 @@ jobs:
       - run: pip install -r requirements.txt
       # tests/conftest.py pins JWT_SECRET, DATABASE_URL, AI_PROVIDER and
       # JOB_PROVIDER, so no secrets are needed here.
-      - run: python -m pytest -q
+      # The skill planner's perf budget is for the dev machine (scripts/check.ps1
+      # runs it); shared runners vary too much for a wall-clock assert.
+      - run: python -m pytest -q -m "not perf"
 
   frontend:
     runs-on: ubuntu-latest
