@@ -434,3 +434,44 @@ export type DemoStatus = {
   ai_provider: "demo" | "ollama" | "real";
   job_provider: "demo" | "real";
 };
+
+// GET /api/skill-gaps (backend/app/schemas/skill_gaps.py). Every number is
+// a counterfactual: the matcher re-run as if the resume listed the skill.
+export type PriorityBand = "Apply First" | "Strong Match" | "Consider" | "Stretch" | "Low Match";
+
+export type SkillBandMove = {
+  job_id: string;
+  title: string;
+  company: string | null;
+  url: string;
+  from: PriorityBand;
+  to: PriorityBand;
+  before: number;
+  after: number;
+};
+
+export type SkillGap = {
+  key: string;
+  skill: string;
+  jobs_asking: number;
+  jobs_to_strong: number;
+  jobs_to_apply_first: number;
+  avg_gain: number;
+  band_moves: SkillBandMove[];
+  ad_wording: string[];
+};
+
+export type SkillPathStop = { skill: string; new_strong: number; cumulative_strong: number };
+
+export type UnanalysedJob = { id: string; kind: "job" | "jd"; title: string; analyse_url: string };
+
+export type SkillGaps = {
+  jobs_considered: number;
+  jobs_unanalysed: UnanalysedJob[];
+  capped: boolean;
+  cap: number;
+  current_bands: Record<PriorityBand, number>;
+  skills: SkillGap[];
+  path: SkillPathStop[];
+  hint: string | null;
+};
