@@ -30,13 +30,25 @@ OUT = ROOT / "video" / "assets" / "skill-planner.png"
 API_PORT, WEB_PORT = 8124, 3124
 
 
-def wait_for_port(port: int, seconds: int = 120) -> None:
+def listening(port: int) -> bool:
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family) as sock:
+                sock.settimeout(1)
+                if sock.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def wait_for_port(port: int, proc: subprocess.Popen, name: str, seconds: int = 120) -> None:
     deadline = time.time() + seconds
     while time.time() < deadline:
-        with socket.socket() as sock:
-            sock.settimeout(1)
-            if sock.connect_ex(("127.0.0.1", port)) == 0:
-                return
+        if proc.poll() is not None:
+            sys.exit(f"{name} exited with code {proc.returncode} before listening on {port}")
+        if listening(port):
+            return
         time.sleep(0.5)
     sys.exit(f"nothing listening on {port} after {seconds}s")
 
@@ -65,12 +77,17 @@ def main() -> None:
         cwd=BACKEND, env=env, capture_output=True, text=True, check=True,
     ).stdout.strip()
 
-    api = subprocess.Popen([PY, "-m", "uvicorn", "app.main:app", "--port", str(API_PORT)], cwd=BACKEND, env=env)
-    web = subprocess.Popen([NPX, "next", "start", "--port", str(WEB_PORT)], cwd=FRONTEND,
-                           env={**os.environ, "BACKEND_URL": f"http://localhost:{API_PORT}"})
+    for port in (API_PORT, WEB_PORT):
+        if listening(port):
+            sys.exit(f"port {port} is already in use; stop whatever is listening there first")
+
+    api = web = None
     try:
-        wait_for_port(API_PORT)
-        wait_for_port(WEB_PORT)
+        api = subprocess.Popen([PY, "-m", "uvicorn", "app.main:app", "--port", str(API_PORT)], cwd=BACKEND, env=env)
+        web = subprocess.Popen([NPX, "next", "start", "--port", str(WEB_PORT)], cwd=FRONTEND,
+                               env={**os.environ, "BACKEND_URL": f"http://localhost:{API_PORT}"})
+        wait_for_port(API_PORT, api, "uvicorn")
+        wait_for_port(WEB_PORT, web, "next start")
         with sync_playwright() as p:
             browser = p.chromium.launch()
             context = browser.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
@@ -85,8 +102,9 @@ def main() -> None:
             browser.close()
         print(OUT)
     finally:
-        stop(web)
-        stop(api)
+        for proc in (web, api):
+            if proc is not None:
+                stop(proc)
 
 
 if __name__ == "__main__":

@@ -10,10 +10,11 @@ Runs the real FastAPI app in-process (TestClient) and saves the response's
 Default: read-only against backend/career_intel.db -- it mints an access
 token for the account (no login) and makes the one GET request.
 --demo-jobs (for an account with too few analysed jobs, which the spec
-allows): copies only that account's resume (trimmed, see TRIMMED_SKILLS) and
-job preferences into a throwaway database (video/data/capture-demo.db), saves and analyses the
-app's own demo job listings there with the demo providers, then makes the
-same GET. The real database is opened read-only in that mode.
+allows): copies only that account's resume and job preferences into a
+throwaway database (video/data/capture-demo.db), with the TRIMMED_SKILLS taken
+off the copy's skill lists (experience and project text unchanged), saves and
+analyses the app's own demo job listings there with the demo providers, then
+makes the same GET. The real database is opened read-only in that mode.
 """
 import argparse
 import json
@@ -34,10 +35,11 @@ DEMO_QUERIES = ["data", "machine learning", "engineer", "analyst"]
 MIN_JOBS = 8
 # Demo path only. The demo resume already covers every skill the 30 demo jobs
 # ask for, so all 30 score 70+ and no skill can lift a job into Strong Match.
-# To give the planner something honest to show, these named skills are removed
-# from the throwaway copy of the resume (skill lists, key_skills and skill
-# evidence only -- no text is edited, nothing is added). The real database and
-# the real resume are never touched, and skill_gaps.json records the list.
+# To give the planner something to show, these named skills are taken off the
+# throwaway copy of the resume's skill lists (skill lists, key_skills and skill
+# evidence only -- no text is edited, nothing is added; the prose still mentions
+# them, so the matcher still counts them as owned). The real database and the
+# real resume are never touched, and skill_gaps.json records what was removed.
 TRIMMED_SKILLS = ("SQL", "Apache Airflow", "Apache Spark", "Terraform")
 CSRF = {"X-Requested-With": "career-intel-frontend"}
 
@@ -94,20 +96,37 @@ def token_for(email: str) -> str:
 
 
 
-def trim_profile(profile: dict) -> dict:
-    """Remove TRIMMED_SKILLS (exact, case-insensitive item names) from a profile copy."""
-    gone = {name.lower() for name in TRIMMED_SKILLS}
-    keep = lambda items: [item for item in items if item.strip().lower() not in gone]  # noqa: E731
-    profile["skills"] = {group: keep(items) for group, items in (profile.get("skills") or {}).items()}
+def trim_profile(profile: dict) -> tuple[dict, dict[str, list[str]]]:
+    """Take TRIMMED_SKILLS (exact, case-insensitive item names) off a profile copy's
+    skill lists, key_skills and skill_evidence. Experience, project and summary text
+    is not touched. Returns (profile, removed) where removed maps each TRIMMED_SKILLS
+    name to the places it was actually removed from, e.g. {"SQL": ["skills.programming"]}.
+    """
+    wanted = {name.lower(): name for name in TRIMMED_SKILLS}
+    removed: dict[str, list[str]] = {}
+
+    def keep(items: list[str], where: str) -> list[str]:
+        kept = []
+        for item in items:
+            name = wanted.get(item.strip().lower())
+            if name is None:
+                kept.append(item)
+            else:
+                removed.setdefault(name, []).append(where)
+        return kept
+
+    profile["skills"] = {group: keep(items, f"skills.{group}") for group, items in (profile.get("skills") or {}).items()}
     if profile.get("key_skills"):
-        profile["key_skills"] = keep(profile["key_skills"])
-    for entry in (profile.get("skill_evidence") or {}).values():
-        entry["skills"] = keep(entry.get("skills") or [])
-    return profile
+        profile["key_skills"] = keep(profile["key_skills"], "key_skills")
+    for key, entry in (profile.get("skill_evidence") or {}).items():
+        entry["skills"] = keep(entry.get("skills") or [], f"skill_evidence.{key}")
+    return profile, removed
 
 
-def seed_demo_account(email: str) -> None:
-    """Throwaway DB only: the account's real resume and preferences."""
+def seed_demo_account(email: str) -> dict[str, list[str]]:
+    """Throwaway DB only: a copy of the account's resume with TRIMMED_SKILLS taken
+    off its skill lists (see trim_profile), plus its job preferences. Returns what
+    was actually removed. Exits non-zero if a TRIMMED_SKILLS name was not found."""
     con = read_only(REAL_DB)
     row = con.execute(
         "SELECT u.id, r.structured_profile FROM users u JOIN resumes r ON r.user_id = u.id WHERE u.email = ?",
@@ -122,6 +141,11 @@ def seed_demo_account(email: str) -> None:
     ).fetchone()
     con.close()
 
+    profile, removed = trim_profile(json.loads(row[1]))
+    missing = [name for name in TRIMMED_SKILLS if name not in removed]
+    if missing:
+        sys.exit(f"TRIMMED_SKILLS not found in {email}'s skill lists: {missing}")
+
     import app.models  # noqa: F401  (registers every table)
     from app.database import Base, SessionLocal, engine
     from app.models.profile import UserProfile
@@ -135,13 +159,14 @@ def seed_demo_account(email: str) -> None:
         db.add(user)
         db.flush()
         db.add(Resume(user_id=user.id, original_filename="resume", storage_path="capture-only", file_type="pdf",
-                      file_size_bytes=0, structured_profile=trim_profile(json.loads(row[1]))))
+                      file_size_bytes=0, structured_profile=profile))
         if prefs is not None:
             db.add(UserProfile(user_id=user.id, remote_preference=prefs[0],
                                preferred_cities=json.loads(prefs[1] or "[]"),
                                preferred_countries=json.loads(prefs[2] or "[]"),
                                salary_min=prefs[3], salary_currency=prefs[4]))
         db.commit()
+    return removed
 
 
 def save_and_analyse_demo_jobs(client) -> int:
@@ -178,7 +203,7 @@ def main() -> None:
     if args.demo_jobs:
         DEMO_DB.unlink(missing_ok=True)
         client = load_app(DEMO_DB, demo=True)
-        seed_demo_account(args.email)
+        removed = seed_demo_account(args.email)
         client.cookies.set("access_token", token_for(args.email))
         print(f"saved and analysed {save_and_analyse_demo_jobs(client)} demo jobs in {DEMO_DB}")
     else:
@@ -200,9 +225,11 @@ def main() -> None:
         "source": ("demo job listings scored against the demo resume, trimmed" if args.demo_jobs
                    else "the account's own saved, applied and pasted jobs"),
         "demo_jobs": args.demo_jobs,
-        "resume": (f"demo resume with {', '.join(TRIMMED_SKILLS)} removed" if args.demo_jobs
+        "resume": (f"demo resume with {', '.join(removed)} taken off its skill lists "
+                   "(experience and project text unchanged)" if args.demo_jobs
                    else "the account's real resume"),
-        "trimmed_skills": list(TRIMMED_SKILLS) if args.demo_jobs else [],
+        "trimmed_skills": list(removed) if args.demo_jobs else [],
+        "trimmed_from": removed if args.demo_jobs else {},
         "planner_ms": planner_ms,
         "response": data,
     }
@@ -212,6 +239,15 @@ def main() -> None:
     for skill in data["skills"][:3]:
         print(f"  {skill['skill']}: asking={skill['jobs_asking']} to_strong={skill['jobs_to_strong']} "
               f"avg_gain={skill['avg_gain']}")
+    # Scenes 3 and 4 need a skill that lifts a job into Strong Match and a path stop that does.
+    problems = []
+    if not any(skill["jobs_to_strong"] >= 1 for skill in data["skills"]):
+        problems.append("no skill has jobs_to_strong >= 1")
+    if not any(stop["new_strong"] >= 1 for stop in data["path"]):
+        problems.append("no path stop has new_strong >= 1")
+    if problems:
+        print(f"WARNING: {'; '.join(problems)}; the video scenes 3 and 4 cannot use this capture", file=sys.stderr)
+        sys.exit(3)
 
 
 if __name__ == "__main__":

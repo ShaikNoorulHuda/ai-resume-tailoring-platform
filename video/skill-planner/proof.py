@@ -42,6 +42,8 @@ def grab(pattern: str, text: str) -> str:
 
 
 def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: proof.py {backend|frontend|e2e|perf|git}")
     part = sys.argv[1]
     proof = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
     if part == "backend":
