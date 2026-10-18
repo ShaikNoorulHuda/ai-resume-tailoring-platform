@@ -60,7 +60,13 @@ def build_cues(resp: dict, proof: dict, source: dict) -> list[list]:
         else f"Here are {n} real jobs from one account: saved, applied to, or pasted in."
     )
     if top["jobs_to_strong"] >= 1:
-        top_line = (f"Learning {top['skill']} would lift {top['jobs_to_strong']} of the "
+        # "N of the M jobs that ask for it" is only true if every lifted job asks for the skill.
+        # band_moves lists every asking job plus any other job whose score changed, so it is
+        # exactly the asking jobs when the two counts match.
+        assert top["jobs_to_strong"] <= top["jobs_asking"] and len(top["band_moves"]) == top["jobs_asking"], (
+            f"{top['skill']}: a lifted job may not ask for it ({top['jobs_to_strong']} lifted, "
+            f"{top['jobs_asking']} asking, {len(top['band_moves'])} moved); reword the top line")
+        top_line =(f"Learning {top['skill']} would lift {top['jobs_to_strong']} of the "
                     f"{count(top['jobs_asking'], 'job')} that ask for it from below Strong Match to Strong Match or higher.")
     else:
         top_line = (f"Learning {top['skill']} would raise the {count(top['jobs_asking'], 'job')} that ask for it "
