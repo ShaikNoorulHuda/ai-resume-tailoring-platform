@@ -11,6 +11,7 @@ Runs locally. FastAPI + SQLite backend, Next.js frontend. AI features work again
 - **Fit scoring.** Each job description is analysed into required and preferred skills, then matched against the profile. An ATS-style score explains what's covered and what's missing.
 - **Tailored resumes.** Picks the experience, projects and bullets most relevant to the job from a master resume and fits them to two pages. Every claim must trace back to the source resume; terms it can't back are flagged rather than added. A review page shows the real PDF next to an editor for reordering, deleting and adding items back before download.
 - **Applications.** Save, hide and track jobs through applied, interviewing, rejected and offer. Export matched jobs to Excel.
+- **Skill planner.** Across your saved, applied and pasted jobs, ranks the skills they ask for that your resume doesn't list by how many jobs each would lift into Strong Match (70+) or Apply First (85+), shows every job's score now and with the skill, and suggests a three-skill learning order. Every number is a what-if from the same deterministic matcher, with no AI call; the page never edits your resume, and a skill you already have goes through the resume's Skill evidence editor.
 - **Admin.** Users, providers (enable/disable, model settings, connection test), usage analytics and an audit log.
 
 ## Quick start (offline demo)
@@ -72,6 +73,8 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1        # pytest, tsc,
 powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -E2E   # same, with Playwright instead of the bare build
 ```
 
+`backend/tests/test_skill_gaps_perf.py` holds the planner to 2 s for 100 jobs × 15 skills plus a 3-step path on this machine. It is marked `perf`; CI runs `pytest -m "not perf"`.
+
 Playwright runs against a throwaway SQLite file and fake providers, never the real database or APIs. `.github/workflows/ci.yml` mirrors the script but hasn't run yet: the repo has no remote.
 
 ## Layout
@@ -100,3 +103,4 @@ docs/superpowers/    design specs and implementation plans
 - No hosting or HTTPS configured.
 - No email delivery. Password-reset links are generated but only returned to the caller in development.
 - The rate limiter keys off `X-Forwarded-For`; anything in front of the app must set that header itself.
+- The skill planner scores at most the 200 most recently updated jobs per request and says so when it cuts.
