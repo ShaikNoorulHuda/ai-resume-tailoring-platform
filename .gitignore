@@ -38,3 +38,8 @@ graphify-out/
 video/assets/
 # Real /api/skill-gaps captures (saved-job titles and companies), used by the video only
 video/data/
+# Piper venv, voice model and voice tracks (reinstall per NARRATION_SCRIPT.md)
+video/tts/
+video/*.onnx
+video/*.onnx.json
+video/*.wav
