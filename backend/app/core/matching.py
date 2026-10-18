@@ -1,7 +1,8 @@
 import re
+from dataclasses import dataclass
 
 from app.core.evidence import STOPWORDS, content_tokens, stem
-from app.core.keywords import _fragments, cv_segments, job_keywords, keyword_coverage
+from app.core.keywords import _SEGMENT_SPLIT, _fragments, _segment_stems, cv_segments, job_keywords, keyword_coverage
 
 SYNONYMS = {
     "js": "javascript",
@@ -52,22 +53,35 @@ def _abbreviation_tokens(text: str) -> set[str]:
     return out
 
 
-def _status(jd_term: str, resume_terms: set[str], resume_text_tokens: set[str] | None = None) -> str:
+def _skill_tokens(resume_terms: set[str] | frozenset[str]) -> set[str]:
+    """Content tokens of every listed skill, abbreviations expanded."""
+    out: set[str] = set()
+    for resume_term in resume_terms:
+        out |= _tokens(resume_term) | _abbreviation_tokens(resume_term)
+    return out
+
+
+def _status(
+    jd_term: str,
+    resume_terms: set[str],
+    resume_text_tokens: set[str] | None = None,
+    skill_tokens: set[str] | frozenset[str] | None = None,
+) -> str:
     """strong: the JD term (or its synonym) is a listed skill, or every
     content token of a short JD phrase is covered by the listed skills'
     own tokens ("SQL" is covered by "R and SQL", "Python" by "Python 3").
     weak: at least half its content tokens are covered by the skills list,
     or by the rest of the resume's prose (`resume_text_tokens`).
-    missing: otherwise."""
+    missing: otherwise. `skill_tokens` is `_skill_tokens(resume_terms)`,
+    passed in by callers that score many terms against one resume."""
     norm = _normalize(jd_term)
     if norm in resume_terms:
         return "strong"
     jd_tokens = _tokens(norm)
     if not jd_tokens:
         return "missing"
-    skill_tokens: set[str] = set()
-    for resume_term in resume_terms:
-        skill_tokens |= _tokens(resume_term) | _abbreviation_tokens(resume_term)
+    if skill_tokens is None:
+        skill_tokens = _skill_tokens(resume_terms)
     covered = jd_tokens & skill_tokens
     if len(jd_tokens) <= 4 and covered == jd_tokens:
         return "strong"
@@ -93,17 +107,20 @@ def _score_terms(
     weight_map: dict[str, float] | None,
     category: str,
     resume_text_tokens: set[str] | None = None,
+    skill_tokens: set[str] | frozenset[str] | None = None,
 ) -> tuple[float, list[dict]]:
     if not jd_terms:
         return 100.0, []
 
+    if skill_tokens is None:
+        skill_tokens = _skill_tokens(resume_terms)
     total_weight = 0.0
     matched_weight = 0.0
     requirements = []
     for term in jd_terms:
         weight = (weight_map or {}).get(term, 1.0)
         total_weight += weight
-        status = _status(term, resume_terms, resume_text_tokens)
+        status = _status(term, resume_terms, resume_text_tokens, skill_tokens)
         if status == "strong":
             matched_weight += weight
         elif status == "weak":
@@ -216,18 +233,21 @@ def _score_education(jd_reqs: list[str], resume_education: list[dict]) -> tuple[
 
 
 def _score_prose_overlap(jd_phrases: list[str], text: str) -> float:
-    if not jd_phrases:
+    return _prose_overlap([content_tokens(phrase) for phrase in jd_phrases], content_tokens(text))
+
+
+def _prose_overlap(phrase_tokens: list[set[str]], text_tokens: set[str] | frozenset[str]) -> float:
+    """`_score_prose_overlap` on already-tokenised phrases and text: the
+    share of phrases at least half of whose content tokens appear."""
+    if not phrase_tokens:
         return 100.0
-    text_tokens = content_tokens(text)
     hits = 0
-    for phrase in jd_phrases:
-        phrase_tokens = content_tokens(phrase)
-        if not phrase_tokens:
+    for tokens in phrase_tokens:
+        if not tokens:
             continue
-        overlap_fraction = len(phrase_tokens & text_tokens) / len(phrase_tokens)
-        if overlap_fraction >= 0.5:
+        if len(tokens & text_tokens) / len(tokens) >= 0.5:
             hits += 1
-    return round((hits / len(jd_phrases)) * 100, 10)
+    return round((hits / len(phrase_tokens)) * 100, 10)
 
 
 def _flatten_skills(profile: dict) -> set[str]:
@@ -267,9 +287,67 @@ def _full_resume_text(profile: dict) -> str:
     return " ".join(parts)
 
 
-def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
-    resume_terms = _flatten_skills(resume_profile)
-    resume_text_tokens = content_tokens(_full_resume_text(resume_profile))
+@dataclass(frozen=True)
+class ResumeIndex:
+    """Everything compute_match derives from the resume alone, computed once
+    so a caller scoring one resume against many jobs (the skill-gap planner)
+    doesn't re-tokenise the whole resume for every job. Passing an index
+    never changes a score: compute_match builds the same one itself when
+    none is given."""
+
+    terms: frozenset[str]
+    skill_tokens: frozenset[str]
+    text_tokens: frozenset[str]
+    segment_stems: tuple[set[str], ...]
+    experience_tokens: frozenset[str]
+
+
+def index_resume(profile: dict) -> ResumeIndex:
+    terms = frozenset(_flatten_skills(profile))
+    return ResumeIndex(
+        terms=terms,
+        skill_tokens=frozenset(_skill_tokens(terms)),
+        text_tokens=frozenset(content_tokens(_full_resume_text(profile))),
+        segment_stems=tuple(_segment_stems(cv_segments(profile))),
+        experience_tokens=frozenset(content_tokens(_experience_text(profile))),
+    )
+
+
+def extend_index(index: ResumeIndex, skills: list[str]) -> ResumeIndex:
+    """The index of the same profile with `skills` appended to one of its
+    skills lists -- equal to `index_resume` of that profile, without
+    re-reading the rest of the resume. Skills never touch the experience
+    text, so `experience_tokens` carries over. `index` is not modified."""
+    new_terms = {_normalize(s) for s in skills if _normalize(s)}
+    text_tokens: set[str] = set()
+    segments: list[str] = []
+    for skill in skills:
+        text_tokens |= content_tokens(skill)
+        segments += [s for s in _SEGMENT_SPLIT.split(skill) if s.strip()]
+    return ResumeIndex(
+        terms=index.terms | new_terms,
+        skill_tokens=index.skill_tokens | _skill_tokens(new_terms),
+        text_tokens=index.text_tokens | text_tokens,
+        segment_stems=index.segment_stems + tuple(_segment_stems(segments)),
+        experience_tokens=index.experience_tokens,
+    )
+
+
+def compute_match(
+    resume_profile: dict,
+    jd_analysis: dict,
+    index: ResumeIndex | None = None,
+    keywords: list[str] | None = None,
+) -> dict:
+    """`index` must be `index_resume(resume_profile)` (or an equal
+    `extend_index` result) and `keywords` must be `job_keywords(jd_analysis)`;
+    omit either and it is computed here. Neither ever changes the result."""
+    if index is None:
+        index = index_resume(resume_profile)
+    if keywords is None:
+        keywords = job_keywords(jd_analysis)
+    resume_terms = set(index.terms)
+    resume_text_tokens = set(index.text_tokens)
 
     # A skill written as a whole sentence ("hands-on experience with vLLM,
     # SGLang or TGI") can never be matched as one term; score its keywords.
@@ -280,12 +358,12 @@ def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
                 skills_weight_map.setdefault(term, weight)
     skills_score, skills_reqs = _score_terms(
         list(skills_weight_map.keys()), resume_terms, skills_weight_map, category="skills",
-        resume_text_tokens=resume_text_tokens,
+        resume_text_tokens=resume_text_tokens, skill_tokens=index.skill_tokens,
     )
 
     tech_score, tech_reqs = _score_terms(
         jd_analysis.get("technologies", []), resume_terms, None, category="technology",
-        resume_text_tokens=resume_text_tokens,
+        resume_text_tokens=resume_text_tokens, skill_tokens=index.skill_tokens,
     )
 
     exp_score, exp_reqs = _score_experience(
@@ -296,8 +374,10 @@ def compute_match(resume_profile: dict, jd_analysis: dict) -> dict:
         jd_analysis.get("education_requirements", []), resume_profile.get("education") or []
     )
 
-    resp_score = _score_prose_overlap(jd_analysis.get("responsibilities", []), _experience_text(resume_profile))
-    keyword_match = keyword_coverage(cv_segments(resume_profile), job_keywords(jd_analysis))
+    resp_score = _prose_overlap(
+        [content_tokens(phrase) for phrase in jd_analysis.get("responsibilities", [])], index.experience_tokens
+    )
+    keyword_match = keyword_coverage(list(index.segment_stems), keywords)
     keywords_score = float(keyword_match["score"])
     ats_score = round((skills_score + keywords_score) / 2, 10)
 

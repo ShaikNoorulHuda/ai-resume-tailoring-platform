@@ -11,7 +11,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions, search_history
+from app.api import admin, admin_analytics, admin_providers, auth, job_descriptions, job_imports, job_states, jobs, profile, resume, resume_versions, search_history, skill_gaps
 from app.config import settings
 from app.core.logging_config import configure_logging, request_id_var
 from app.core.provider_settings import ProviderDisabledError
@@ -203,3 +203,4 @@ app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(resume.router, prefix="/api/resume", tags=["resume"])
 app.include_router(resume_versions.router, prefix="/api/resume-versions", tags=["resume-versions"])
 app.include_router(search_history.router, prefix="/api/search-history", tags=["search-history"])
+app.include_router(skill_gaps.router, prefix="/api/skill-gaps", tags=["skill-gaps"])

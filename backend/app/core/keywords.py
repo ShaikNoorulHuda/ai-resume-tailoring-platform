@@ -208,9 +208,13 @@ def keyword_present(keyword: str, segments: list[str] | str | list[set[str]]) ->
     return any(need <= seg for seg in seg_stems)
 
 
-def keyword_coverage(segments: list[str] | str, keywords: list[str]) -> dict:
-    """{"score": 0-100, "matched": [...], "missing": [...], "total": n} in the job's wording."""
-    stems = _segment_stems(segments)
+def keyword_coverage(segments: list[str] | str | list[set[str]], keywords: list[str]) -> dict:
+    """{"score": 0-100, "matched": [...], "missing": [...], "total": n} in the job's wording.
+    `segments` may already be `_segment_stems` output (one set per segment)."""
+    if segments and isinstance(segments, list) and isinstance(segments[0], set):
+        stems = segments
+    else:
+        stems = _segment_stems(segments)  # type: ignore[arg-type]
     matched = [k for k in keywords if keyword_present(k, stems)]
     missing = [k for k in keywords if k not in matched]
     score = round(100 * len(matched) / len(keywords)) if keywords else 100

@@ -1,4 +1,4 @@
-from app.core.matching import compute_match
+from app.core.matching import ResumeIndex, compute_match
 from app.models.job import Job
 
 # The original 7 compute_match categories scaled down ~15% to make room
@@ -54,11 +54,19 @@ def _score_salary(job: Job, user_profile: dict) -> float:
     return 0.0
 
 
-def compute_job_match(resume_profile: dict, user_profile: dict, job: Job, jd_analysis: dict) -> dict:
+def compute_job_match(
+    resume_profile: dict,
+    user_profile: dict,
+    job: Job,
+    jd_analysis: dict,
+    index: ResumeIndex | None = None,
+    keywords: list[str] | None = None,
+) -> dict:
     """Wraps compute_match's 7 categories + requirements breakdown
     unchanged, adding `location`/`salary` on top and recombining with
-    JOB_MATCH_WEIGHTS instead of matching.WEIGHTS."""
-    base = compute_match(resume_profile, jd_analysis)
+    JOB_MATCH_WEIGHTS instead of matching.WEIGHTS. `index` and `keywords`
+    are passed through to compute_match unchanged."""
+    base = compute_match(resume_profile, jd_analysis, index, keywords)
 
     categories = dict(base["categories"])
     categories["location"] = round(_score_location(job, user_profile))

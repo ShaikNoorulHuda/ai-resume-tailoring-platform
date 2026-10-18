@@ -385,7 +385,7 @@ export function ResumeEditor({ resume }: { resume: Resume }) {
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
+      <section id="skill-evidence" className="flex scroll-mt-6 flex-col gap-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-medium">Skill evidence</h2>
         </div>

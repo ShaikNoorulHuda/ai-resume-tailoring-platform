@@ -69,7 +69,10 @@ From the batch detail page, run **Analyze All**, then open one job and match/ATS
 ### 17. Export to Excel
 From the jobs dashboard, select some jobs (native/demo and/or imported) and **Export to Excel**. Open the downloaded file and show the Matched Jobs / Search Criteria / Summary sheets.
 
-### 18. Admin dashboard
+### 18. Plan the next skill
+Save two or three jobs from **Find Jobs** and open each one once (that analyses it), then open **Skill Planner** in the sidebar. Pick a skill in the list: the table shows each job's score now and what it would be if the resume listed that skill, and the strip above shows a three-skill order. Point out that the page never edits the resume. **I already have this** goes to the resume's Skill evidence editor, where the user confirms where they used it.
+
+### 19. Admin dashboard
 Log out, log back in as `demo-admin@example.com`. Open **Admin** → walk through **Users**, **Providers** (point out it shows `demo` as the active provider, never a fake credential), **AI Configuration**, and **Audit Log**.
 
 ---

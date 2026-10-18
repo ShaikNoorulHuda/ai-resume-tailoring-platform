@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Skill Planner Transit Map</title>
+<style>
+/* Overpass is vendored in ./fonts (SIL OFL 1.1, see fonts/OFL.txt): no network at render time. */
+@font-face { font-family: "Overpass"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/overpass-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Overpass"; font-style: normal; font-weight: 600; font-display: block; src: url("fonts/overpass-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Overpass"; font-style: normal; font-weight: 800; font-display: block; src: url("fonts/overpass-latin-800-normal.woff2") format("woff2"); }
+:root {
+  --paper: #f4f1ea; --ink: #1d1f24; --muted: #5d6169; --faint: #9a9ea6; --rule: #d6d0c2; --card: #fffdf8;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); color: var(--ink);
+  font-family: "Overpass", sans-serif; font-variant-numeric: tabular-nums; font-variant-ligatures: none;
+  -webkit-font-smoothing: antialiased; }
+.scene, .layer { position: absolute; inset: 0; opacity: 0; }
+svg { position: absolute; inset: 0; overflow: visible; }
+svg text { font-family: "Overpass", sans-serif; }
+.big { position: absolute; left: 160px; font-size: 96px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.05; text-wrap: balance; }
+.sub { position: absolute; left: 160px; font-size: 44px; color: var(--muted); text-wrap: balance; }
+.note { position: absolute; font-size: 22px; line-height: 1.4; color: var(--muted); }
+.arrow { display: inline-block; width: 26px; height: 14px; margin: 0 8px; vertical-align: 2px; }
+
+/* scene 3: the one skill */
+#s3head { position: absolute; left: 160px; top: 72px; display: flex; align-items: center; gap: 22px; }
+.pill { padding: 8px 24px 4px; border-radius: 999px; color: #fff; font-size: 40px; font-weight: 800; letter-spacing: -0.5px; }
+#s3what { font-size: 30px; color: var(--muted); }
+#quote { position: absolute; left: 160px; top: 150px; max-width: 1150px; font-size: 26px; color: var(--muted); }
+#counter { position: absolute; left: 1420px; top: 190px; width: 420px; }
+#counter b { display: block; font-size: 88px; font-weight: 800; letter-spacing: -2px; line-height: 1; }
+#counter span { display: block; margin-top: 8px; font-size: 24px; line-height: 1.3; color: var(--muted); text-wrap: balance; }
+#moves { position: absolute; left: 1420px; top: 380px; width: 420px; font-size: 22px; }
+#moves h3 { font-size: 22px; font-weight: 600; color: var(--ink); margin-bottom: 10px; }
+#moves li { list-style: none; display: flex; align-items: center; gap: 12px; padding: 9px 0 6px; border-top: 2px solid var(--rule); }
+#moves li .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#moves li .v { white-space: nowrap; font-weight: 800; }
+#legend { position: absolute; left: 1420px; top: 660px; width: 420px; font-size: 22px; color: var(--muted); }
+.lgrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+#moves li .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--ink); background: #fff; }
+
+/* scene 5: honesty */
+.chip { display: inline-flex; align-items: center; gap: 12px; padding: 12px 24px 8px; border: 2px solid var(--ink); border-radius: 999px; font-size: 30px; background: var(--card); white-space: nowrap; }
+.chev { width: 18px; height: 12px; }
+.mdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); margin-top: -4px; } /* the app's "skill · I have this" separator */
+
+/* scene 6: the real screenshot */
+.frame { position: absolute; left: 320px; top: 92px; width: 1280px; height: 720px; border: 3px solid var(--ink); border-radius: 12px; overflow: hidden; background: #fff; }
+.frame img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; transform-origin: 0 0; } /* keeps the DEMO MODE banner in frame */
+
+/* scene 7: proof */
+.fact { position: absolute; top: 210px; width: 480px; }
+.fact b { display: block; font-size: 128px; font-weight: 800; letter-spacing: -3px; line-height: 1; }
+.fact span { display: block; margin-top: 10px; font-size: 30px; color: var(--muted); }
+
+/* captions and chapter rail */
+#cap { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); width: max-content; max-width: 1480px; opacity: 0;
+  padding: 16px 32px 12px; background: var(--ink); color: var(--paper); font-size: 34px; font-weight: 600; line-height: 1.3;
+  text-align: center; text-wrap: balance; border-radius: 8px; }
+#rail { position: absolute; left: 160px; right: 160px; bottom: 40px; height: 4px; background: var(--rule); }
+#railfill { height: 100%; width: 0; background: var(--ink); }
+.ch { position: absolute; top: 10px; font-size: 18px; color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="scene" id="s1">
+  <svg width="1920" height="1080" aria-hidden="true"><g id="s1line"></g></svg>
+  <div class="big" id="q1" style="top:330px"></div>
+  <div class="sub" id="q2" style="top:470px"></div>
+</div>
+
+<!-- The map lives across scenes 2 and 3. -->
+<div class="layer" id="maplayer">
+  <svg width="1920" height="1080" aria-hidden="true"><g id="heads"></g><g id="lines"></g><g id="stations"></g><g id="labels"></g><g id="bracket"></g></svg>
+  <div class="note" id="illus" style="left:160px;top:640px;width:1180px"></div>
+</div>
+<div class="scene" id="s2"><div class="note" id="s2tag" style="left:160px;top:84px;font-size:26px;color:var(--ink)"></div></div>
+<div class="scene" id="s3">
+  <div id="s3head"><span class="pill" id="pill"></span><span id="s3what"></span></div>
+  <div id="quote"></div>
+  <div id="counter"><b id="cnum"></b><span id="ctext"></span></div>
+  <div id="moves"><h3 id="movehead"></h3><ul id="movelist"></ul></div>
+  <div id="legend"></div>
+</div>
+
+<div class="scene" id="s4">
+  <svg width="1920" height="1080" aria-hidden="true"><g id="route"></g></svg>
+  <div class="note" id="s4tag" style="left:160px;top:84px;font-size:26px;color:var(--ink)"></div>
+  <div class="big" id="cum" style="top:650px;font-size:64px;letter-spacing:-1px"></div>
+</div>
+
+<div class="scene" id="s5">
+  <div class="big" id="h1" style="top:230px">It never edits your CV.</div>
+  <div class="sub" id="h2" style="top:360px">Only skills you confirm count.</div>
+  <div style="position:absolute;left:160px;top:500px;display:flex;gap:24px;align-items:center">
+    <span class="chip" id="f1"><span>your skill</span><span class="mdot" aria-hidden="true"></span><span>I have this</span></span>
+    <span class="chip" id="f2">Where did you use it? Role or project <svg class="chev" viewBox="0 0 18 12" aria-hidden="true" style="position:static"><path d="M2 2 L9 9 L16 2" fill="none" stroke="#1d1f24" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="chip" id="f3" style="background:var(--ink);color:var(--paper)">Confirm</span>
+  </div>
+  <div class="note" id="f4" style="left:160px;top:620px">Illustrative: the app’s existing “I have this” flow. Nothing was confirmed for this video.</div>
+</div>
+
+<div class="scene" id="s6">
+  <div class="frame"><img id="shot" src="assets/skill-planner.png" width="1920" height="1080" alt="The Skill Planner page in the running app"></div>
+  <div class="note" id="shottag" style="left:320px;top:830px"></div>
+</div>
+
+<div class="scene" id="s7">
+  <div class="fact" id="p0" style="left:160px"><b id="p0n"></b><span>backend tests</span></div>
+  <div class="fact" id="p1" style="left:700px"><b id="p1n"></b><span>component tests</span></div>
+  <div class="fact" id="p2" style="left:1240px"><b id="p2n"></b><span>end-to-end tests</span></div>
+  <div id="end" style="position:absolute;left:160px;top:480px;width:1600px">
+    <div style="font-size:72px;font-weight:800;letter-spacing:-1px">Career Intel Platform</div>
+    <div style="font-size:32px;color:var(--muted);margin-top:8px">Skill Planner, built with FastAPI, SQLAlchemy, Next.js and Playwright</div>
+    <div class="note" id="srcline" style="position:static;margin-top:22px;max-width:1500px"></div>
+  </div>
+</div>
+
+<div id="cap" aria-live="polite"></div>
+<div id="rail"><div id="railfill"></div></div>
+
+<script src="data/skill-planner-data.js"></script>
+<script>
+// Every number drawn here comes from window.SKILL_GAPS / window.PROOF / window.SOURCE
+// (video/data/skill-planner-data.js, built by video/skill-planner/build_data.py from a
+// /api/skill-gaps capture). Captions and their times come from window.CUES and the
+// chapters from window.SCENES; nothing on screen is typed into this file as a number.
+// Positions are illustrative layout only. seek(t) is a pure function of t and the data.
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const lerp = (a, b, x) => a + (b - a) * x;
+const win = (t, a, b, f = 0.5) => Math.min(prog(t, a, a + f), 1 - prog(t, b - f, b));
+function show(node, x, dy = 18) { node.style.opacity = x; node.style.transform = `translateY(${(1 - eo(x)) * dy}px)`; }
+function svg(tag, attrs, parent) {
+  const node = document.createElementNS(NS, tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  parent.appendChild(node);
+  return node;
+}
+function el(tag, cls, text, parent) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+const G = window.SKILL_GAPS, PROOF_DATA = window.PROOF, SRC = window.SOURCE;
+const TOTAL = window.DURATION, SCENE_LIST = window.SCENES, CUE_LIST = window.CUES;
+
+// Same thresholds as app/core/application_priority.priority_for_score.
+const bandOf = (s) => (s >= 85 ? "Apply First" : s >= 70 ? "Strong Match" : s >= 55 ? "Consider" : s >= 40 ? "Stretch" : "Low Match");
+const STRONG = 70;
+const BANDS = ["Low Match", "Stretch", "Consider", "Strong Match", "Apply First"]; // left to right: moving right is moving up
+// Validated with the dataviz validator against the paper #f4f1ea (see the Task 11 report).
+const COLOUR = { "Apply First": "#d6201c", "Strong Match": "#00785a", "Consider": "#a87200", "Stretch": "#6b7079", "Low Match": "#9ba0a8" };
+const LINES = ["#2b44c8", "#c4307a", "#0089b0"];
+const INK = "#1d1f24", MUTED = "#5d6169", RULE = "#d6d0c2";
+
+// Motion windows, tied to the cue numbers (not their times) so a re-timed cue moves its motion with it.
+const cue = (i) => ({ a: CUE_LIST[i][0], b: CUE_LIST[i][1] });
+let T = null;
+let TOP = null, STRONG_NOW = 0;
+const STATIONS = [];
+let LINE = null, LINE_LEN = 0, BRACKET = null, S1 = null;
+let STOPS = [], ORIGIN = null;
+const ROWS = [];
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayOf = (iso) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const curly = (s) => s.replace(/'/g, "’");
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+function arrowSvg(parent) {
+  const a = document.createElementNS(NS, "svg");
+  a.setAttribute("class", "arrow"); a.setAttribute("viewBox", "0 0 26 14"); a.setAttribute("aria-hidden", "true");
+  a.style.position = "static";
+  svg("path", { d: "M1 7 H23 M17 1.5 L23.5 7 L17 12.5", fill: "none", stroke: "currentColor", "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, a);
+  parent.appendChild(a);
+  return a;
+}
+
+function build() {
+  if (!Array.isArray(CUE_LIST) || CUE_LIST.length < 15) throw new Error(`expected 15 cues, got ${CUE_LIST && CUE_LIST.length}`);
+  if (!Array.isArray(SCENE_LIST) || SCENE_LIST.length !== 7) throw new Error("expected 7 scenes");
+  if (!G.skills.length) throw new Error("the capture has no candidate skills");
+  TOP = G.skills[0];
+  STRONG_NOW = G.current_bands["Apply First"] + G.current_bands["Strong Match"];
+  T = {
+    stations: [cue(2).a + 0.4, cue(2).b - 0.8],
+    bracket: cue(3).a + 2.2,
+    draw: [cue(4).a + 0.3, cue(4).b - 0.2],
+    labels: cue(5).a + 0.2,
+    count: [cue(6).a + 0.4, cue(6).a + 4.6],
+    route: [cue(8).a + 0.5, cue(8).b],
+    gains: cue(9).a + 0.4,
+    why: cue(9).a + 4.6,
+  };
+
+  // Chapter rail, from SCENES.
+  SCENE_LIST.forEach((s, i) => {
+    const d = el("div", "ch", s.name, $("rail"));
+    d.id = "ch" + i;
+    d.style.left = (s.a / TOTAL) * 100 + "%";
+  });
+
+  // Scene 1: the two questions are the first two cues, set large.
+  $("q1").textContent = curly(CUE_LIST[0][2]);
+  $("q2").textContent = curly(CUE_LIST[1][2]);
+  const s1d = "M160 650 H1060 L1160 750 H1760";
+  const s1p = svg("path", { d: s1d, fill: "none", stroke: RULE, "stroke-width": 14, "stroke-linecap": "round", "stroke-linejoin": "round" }, $("s1line"));
+  const s1len = s1p.getTotalLength();
+  s1p.style.strokeDasharray = s1len;
+  const s1dots = [[560, 650], [1060, 650], [1760, 750]].map(([x, y]) =>
+    svg("circle", { cx: x, cy: y, r: 16, fill: "#fff", stroke: "#b9b2a3", "stroke-width": 6 }, $("s1line")));
+  S1 = { p: s1p, len: s1len, dots: s1dots };
+
+  buildMap();
+  buildPanel();
+  buildRoute();
+  buildEnd();
+}
+
+function buildMap() {
+  const cx = (bi) => 250 + bi * 235;
+  const maxCount = Math.max(1, ...BANDS.map((b) => G.current_bands[b]));
+  // Columns are 235 px apart; a column's stations keep at least 50 px clear of the next column.
+  const gap = Math.max(24, Math.min(50, Math.floor(Math.sqrt((170 * 260) / maxCount))));
+  const r = Math.max(6, Math.round(gap * 0.28));
+  const perRow = Math.max(1, Math.floor((235 - 50 - 2 * r) / gap) + 1);
+  const y0 = 316;
+  let gridBottom = y0;
+  BANDS.forEach((b, bi) => {
+    const x0 = cx(bi), n = G.current_bands[b];
+    svg("rect", { x: x0 - 100, y: 170, width: 200, height: 10, rx: 5, fill: COLOUR[b] }, $("heads"));
+    svg("text", { x: x0, y: 216, "text-anchor": "middle", "font-size": 27, "font-weight": 800, fill: INK }, $("heads")).textContent = b;
+    svg("text", { x: x0, y: 248, "text-anchor": "middle", "font-size": 22, fill: MUTED }, $("heads")).textContent = plural(n, "job", "jobs");
+    // The top skill's jobs come first in their column, so its line threads them without crossing other stations.
+    const mine = TOP.band_moves.filter((m) => m.from === b);
+    if (mine.length > n) throw new Error(`${b} has ${n} stations but ${mine.length} band moves`);
+    const cols = Math.min(perRow, Math.max(1, n));
+    for (let k = 0; k < n; k++) {
+      const x = x0 - ((cols - 1) * gap) / 2 + (k % cols) * gap;
+      const y = y0 + Math.floor(k / cols) * gap;
+      gridBottom = Math.max(gridBottom, y + r);
+      const move = mine[k] || null;
+      STATIONS.push({ x, y, r, move, band: b, at: 0 });
+    }
+  });
+  // Stations appear left to right, one band after another.
+  STATIONS.forEach((s, i) => { s.at = lerp(T.stations[0], T.stations[1], i / Math.max(1, STATIONS.length)); });
+
+  // The top skill's line: 45 and 90 degree segments only, ending in a terminus bar.
+  const served = STATIONS.filter((s) => s.move);
+  if (served.length) {
+    const f = served[0];
+    let d = `M${f.x - 330} ${f.y + 150} H${f.x - 150} L${f.x} ${f.y}`;
+    for (let i = 1; i < served.length; i++) {
+      const p = served[i - 1], q = served[i], dx = q.x - p.x, dy = q.y - p.y, s = Math.min(Math.abs(dx), Math.abs(dy));
+      d += ` L${p.x + Math.sign(dx) * s} ${p.y + Math.sign(dy) * s} L${q.x} ${q.y}`;
+    }
+    const last = served[served.length - 1];
+    // The line ends at the last station it serves, so it never runs past a station it does not serve.
+    const w = Math.max(10, Math.round(r * 0.9));
+    LINE = svg("path", { d, fill: "none", stroke: LINES[0], "stroke-width": w, "stroke-linejoin": "round", "stroke-linecap": "butt" }, $("lines"));
+    LINE_LEN = LINE.getTotalLength();
+    LINE.style.strokeDasharray = LINE_LEN;
+  }
+
+  // Draw stations above the line. A station fills with its band colour when its job crosses into Strong Match.
+  STATIONS.forEach((s) => {
+    s.c = svg("circle", { cx: s.x, cy: s.y, r: s.r, fill: "#fff", stroke: INK, "stroke-width": Math.max(3, Math.round(s.r * 0.32)) }, $("stations"));
+    if (s.move) {
+      s.label = svg("text", { x: s.x, y: s.y - s.r - 12, "text-anchor": "middle", "font-size": 21, "font-weight": 800, fill: INK }, $("labels"));
+      const x = (STRONG - 0.5 - s.move.before) / (s.move.after - s.move.before);
+      s.tc = s.move.before < STRONG && s.move.after >= STRONG ? T.count[0] + (1 - Math.cbrt(1 - x)) * (T.count[1] - T.count[0]) : null;
+    }
+  });
+
+  // "N at Strong Match or better": a bracket under the two top columns.
+  const bx0 = cx(3) - 125, bx1 = cx(4) + 125, by = gridBottom + 34;
+  const g = svg("g", {}, $("bracket"));
+  svg("path", { d: `M${bx0} ${by - 14} V${by} H${bx1} V${by - 14}`, fill: "none", stroke: INK, "stroke-width": 3 }, g);
+  svg("text", { x: (bx0 + bx1) / 2, y: by + 40, "text-anchor": "middle", "font-size": 28, "font-weight": 800, fill: INK }, g)
+    .textContent = `${STRONG_NOW} at Strong Match or better`;
+  BRACKET = g;
+
+  const day = dayOf(SRC.captured_at);
+  const who = SRC.demo_jobs ? `${G.jobs_considered} of the app’s demo job listings` : `${plural(G.jobs_considered, "saved or pasted job", "saved or pasted jobs")}`;
+  const cv = !SRC.resume ? SRC.source : SRC.demo_jobs ? `a ${SRC.resume}` : SRC.resume;
+  $("illus").style.top = by + 80 + "px";
+  $("illus").textContent = `Layout illustrative; every number comes from a /api/skill-gaps capture on ${day}. Data: ${who}, scored against ${cv}.`;
+  $("s2tag").textContent = "One station per job, grouped by today’s band";
+}
+
+function buildPanel() {
+  $("pill").textContent = TOP.skill;
+  $("pill").style.background = LINES[0];
+  $("s3what").textContent = "the jobs that ask for it, re-scored as if the CV listed it";
+  // Legend, so a station's state is never read from colour alone.
+  const lg = $("legend");
+  [["filled", COLOUR["Strong Match"], INK, "would cross into Strong Match"], ["ring", "#fff", COLOUR["Apply First"], "would reach Apply First"]].forEach(([, fill, stroke, text]) => {
+    const row = el("div", "lgrow", null, lg);
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("viewBox", "0 0 28 28"); s.setAttribute("width", "28"); s.setAttribute("height", "28"); s.setAttribute("aria-hidden", "true");
+    s.style.position = "static";
+    svg("circle", { cx: 14, cy: 14, r: 10, fill, stroke, "stroke-width": 4 }, s);
+    row.appendChild(s);
+    el("span", null, text, row);
+  });
+  const wording = TOP.ad_wording.find((w) => norm(w) !== norm(TOP.skill));
+  $("quote").textContent = wording ? `How the ads put it: “${wording}”` : "";
+  $("movehead").textContent = `If you learned ${TOP.skill}`;
+  TOP.band_moves.slice(0, 6).forEach((m) => {
+    const li = el("li", null, null, $("movelist"));
+    const dot = el("span", "dot", null, li);
+    const t = el("span", "t", m.title, li);
+    t.title = m.title;
+    const v = el("span", "v", null, li);
+    const from = el("span", null, String(m.before), v);
+    arrowSvg(v);
+    const to = el("span", null, String(m.before), v);
+    ROWS.push({ m, dot, to, from });
+  });
+  $("ctext").textContent = `of the ${plural(TOP.jobs_asking, "job", "jobs")} that ask for ${TOP.skill} would reach Strong Match or higher`;
+}
+
+// Jobs a skill lifts from below 70 to 70 or more, on its own, against today's CV.
+const liftedBy = (name) => {
+  const s = G.skills.find((k) => k.skill === name);
+  return s ? s.band_moves.filter((m) => m.before < STRONG && m.after >= STRONG).map((m) => m.job_id) : [];
+};
+
+function buildRoute() {
+  const route = $("route"), n = G.path.length, x0 = 300, x1 = 1580, y = 400;
+  $("s4tag").textContent = `A ${n}-skill route, chosen one stop at a time. Layout illustrative.`;
+  const xs = G.path.map((_, i) => x0 + ((i + 1) * (x1 - x0)) / n);
+  const segs = svg("g", {}, route), marks = svg("g", {}, route);
+  // The origin: today's CV.
+  const oc = svg("circle", { cx: x0, cy: y, r: 26, fill: INK, stroke: INK, "stroke-width": 8 }, marks);
+  const on = svg("text", { x: x0, y: y - 58, "text-anchor": "middle", "font-size": 40, "font-weight": 800, fill: INK }, marks);
+  on.textContent = "Today";
+  const og = svg("text", { x: x0, y: y + 84, "text-anchor": "middle", "font-size": 34, "font-weight": 800, fill: INK }, marks);
+  og.textContent = String(STRONG_NOW);
+  const os = svg("text", { x: x0, y: y + 118, "text-anchor": "middle", "font-size": 22, fill: MUTED }, marks);
+  os.textContent = "at Strong Match or better";
+  ORIGIN = [oc, on, og, os];
+
+  const seen = new Map(); // job_id -> the earlier stop that lifted it
+  STOPS = G.path.map((stop, i) => {
+    const from = i === 0 ? x0 : xs[i - 1];
+    const colour = LINES[i % LINES.length];
+    const seg = svg("path", { d: `M${from} ${y} H${xs[i]}`, stroke: colour, "stroke-width": 20, "stroke-linecap": "butt", fill: "none" }, segs);
+    const len = seg.getTotalLength();
+    seg.style.strokeDasharray = len;
+    const ring = svg("circle", { cx: xs[i], cy: y, r: 26, fill: "#fff", stroke: INK, "stroke-width": 8 }, marks);
+    const name = svg("text", { x: xs[i], y: y - 58, "text-anchor": "middle", "font-size": 44, "font-weight": 800, fill: INK }, marks);
+    name.textContent = stop.skill;
+    const gain = svg("text", { x: xs[i], y: y + 84, "text-anchor": "middle", "font-size": 34, "font-weight": 800, fill: stop.new_strong > 0 ? INK : MUTED }, marks);
+    gain.textContent = `+${stop.new_strong}`;
+    const sub = svg("text", { x: xs[i], y: y + 118, "text-anchor": "middle", "font-size": 22, fill: MUTED }, marks);
+    sub.textContent = stop.new_strong > 0 ? `new at Strong Match or better, ${stop.cumulative_strong} in all` : `new at Strong Match, still ${stop.cumulative_strong}`;
+    // One small filled station per newly lifted job; a +0 stop gets none.
+    const dots = [];
+    for (let k = 0; k < stop.new_strong; k++) {
+      const dx = xs[i] - ((stop.new_strong - 1) * 34) / 2 + k * 34;
+      dots.push(svg("circle", { cx: dx, cy: y + 160, r: 11, fill: COLOUR["Strong Match"], stroke: INK, "stroke-width": 4 }, marks));
+    }
+    // Why a stop adds nothing: every job it would lift on its own already crossed at an earlier stop.
+    let why = null;
+    const ids = liftedBy(stop.skill);
+    if (stop.new_strong === 0 && ids.length && ids.every((id) => seen.has(id))) {
+      const by = [...new Set(ids.map((id) => seen.get(id)))].join(" and ");
+      why = svg("text", { x: xs[i], y: y + 160, "text-anchor": "middle", "font-size": 22, fill: MUTED }, marks);
+      [ids.length === 1 ? "the job it would lift" : `the ${ids.length} jobs it would lift`, `already got there with ${by}`].forEach((line, j) => {
+        svg("tspan", { x: xs[i], dy: j ? 30 : 0 }, why).textContent = line;
+      });
+    }
+    ids.forEach((id) => { if (!seen.has(id)) seen.set(id, stop.skill); });
+    return { seg, len, ring, name, gain, sub, dots, why, stop };
+  });
+}
+
+function buildEnd() {
+  $("p0n").textContent = PROOF_DATA.backend_tests_passed;
+  $("p1n").textContent = PROOF_DATA.frontend_tests_passed;
+  $("p2n").textContent = PROOF_DATA.e2e_tests;
+  const day = dayOf(SRC.captured_at);
+  $("shottag").textContent = `Real screenshot: the Skill Planner page in the running app, on the same ${SRC.demo_jobs ? "demo " : ""}data`;
+  const who = SRC.demo_jobs ? `${G.jobs_considered} of the app’s demo job listings` : plural(G.jobs_considered, "saved or pasted job", "saved or pasted jobs");
+  const cv = !SRC.resume ? SRC.source : SRC.demo_jobs ? `a ${SRC.resume}` : SRC.resume;
+  $("srcline").textContent = `Data: ${who}, scored against ${cv}. Planner run: ${SRC.planner_ms} ms. Captured ${day}; tests counted at commit ${PROOF_DATA.commit}.`;
+}
+
+function seek(t) {
+  // The last scene holds to the final frame instead of fading out.
+  SCENE_LIST.forEach((s, i) => { $(s.id).style.opacity = i === SCENE_LIST.length - 1 ? prog(t, s.a, s.a + 0.5) : win(t, s.a, s.b); });
+  $("maplayer").style.opacity = win(t, SCENE_LIST[1].a, SCENE_LIST[2].b);
+  $("railfill").style.width = clamp(t / TOTAL) * 100 + "%";
+  SCENE_LIST.forEach((s, i) => { $("ch" + i).style.color = t >= s.a && t < s.b - 0.4 ? INK : "#5d6169"; });
+  const c = [...CUE_LIST].reverse().find(([a, b]) => t >= a - 0.2 && t < b + 0.2);
+  if (c) {
+    $("cap").textContent = curly(c[2]);
+    $("cap").style.opacity = Math.min(prog(t, c[0] - 0.2, c[0] + 0.1), 1 - prog(t, c[1] - 0.1, c[1] + 0.2));
+  } else {
+    $("cap").textContent = "";
+    $("cap").style.opacity = 0;
+  }
+
+  // Scene 1
+  show($("q1"), prog(t, cue(0).a, cue(0).a + 0.8), 24);
+  show($("q2"), prog(t, cue(1).a, cue(1).a + 0.8), 18);
+  S1.p.style.strokeDashoffset = S1.len * (1 - eo(prog(t, cue(0).a + 0.4, cue(1).b - 0.4)));
+  S1.dots.forEach((d, i) => { d.style.opacity = prog(t, cue(0).a + 1.0 + i * 2.2, cue(0).a + 1.4 + i * 2.2); });
+
+  // Scenes 2 and 3: stations appear, the line draws, then the stations it serves re-score.
+  const k = eo(prog(t, T.count[0], T.count[1]));
+  let crossed = 0;
+  STATIONS.forEach((s) => {
+    s.c.style.opacity = prog(t, s.at, s.at + 0.35);
+    if (!s.move) return;
+    const value = Math.round(lerp(s.move.before, s.move.after, k));
+    s.label.textContent = value;
+    s.label.style.opacity = prog(t, T.labels, T.labels + 0.4);
+    const lit = s.move.before < STRONG && value >= STRONG;
+    if (lit) crossed++;
+    s.c.setAttribute("fill", lit ? COLOUR[bandOf(value)] : "#fff");
+    const af = value >= 85;
+    s.c.setAttribute("stroke", af ? COLOUR["Apply First"] : INK);
+    const pulse = s.tc == null ? 0 : Math.sin(Math.PI * prog(t, s.tc, s.tc + 0.5));
+    s.c.setAttribute("r", (s.r * (1 + 0.35 * pulse)).toFixed(2));
+  });
+  window.CROSSED = crossed;
+  if (LINE) LINE.style.strokeDashoffset = LINE_LEN * (1 - eo(prog(t, T.draw[0], T.draw[1])));
+  show($("legend"), prog(t, T.count[1] - 0.6, T.count[1]), 8);
+  BRACKET.style.opacity = prog(t, T.bracket, T.bracket + 0.5) * (1 - prog(t, T.draw[0] - 0.6, T.draw[0]));
+  show($("s3head"), prog(t, T.draw[0], T.draw[0] + 0.6), 12);
+  show($("quote"), prog(t, T.draw[0] + 1.2, T.draw[0] + 2.0), 12);
+  show($("moves"), prog(t, T.labels, T.labels + 0.6), 12);
+  ROWS.forEach((row) => {
+    const v = Math.round(lerp(row.m.before, row.m.after, k));
+    row.to.textContent = v;
+    row.dot.style.background = v >= STRONG && row.m.before < STRONG ? COLOUR[bandOf(v)] : "#fff";
+    row.dot.style.borderColor = v >= 85 ? COLOUR["Apply First"] : INK;
+  });
+  $("cnum").textContent = `+${crossed}`;
+  show($("counter"), prog(t, T.count[0] - 0.4, T.count[0]), 8);
+
+  // Scene 4: each segment draws, then its stop appears; gains are read out in turn.
+  ORIGIN.forEach((n) => { n.style.opacity = prog(t, T.route[0] - 0.4, T.route[0]); });
+  const span = T.route[1] - T.route[0];
+  let cum = STRONG_NOW;
+  STOPS.forEach((s, i) => {
+    const a = T.route[0] + (i / STOPS.length) * span, b = T.route[0] + ((i + 1) / STOPS.length) * span;
+    s.seg.style.strokeDashoffset = s.len * (1 - eo(prog(t, a, b - 0.2)));
+    const arrive = prog(t, b - 0.4, b);
+    s.ring.style.opacity = arrive;
+    s.name.style.opacity = arrive;
+    const g = T.gains + i * 1.2;
+    s.gain.style.opacity = prog(t, g, g + 0.4);
+    s.sub.style.opacity = prog(t, g, g + 0.4);
+    s.dots.forEach((d, j) => { d.style.opacity = prog(t, g + 0.2 + j * 0.15, g + 0.45 + j * 0.15); });
+    if (s.why) s.why.style.opacity = prog(t, T.why, T.why + 0.5);
+    if (t >= g) cum = s.stop.cumulative_strong;
+  });
+  $("cum").innerHTML = "";
+  el("span", null, `${cum} jobs at Strong Match or better`, $("cum"));
+  if (cum !== STRONG_NOW) el("span", null, `, up from ${STRONG_NOW}`, $("cum")).style.color = MUTED;
+  show($("cum"), prog(t, T.route[0], T.route[0] + 0.6), 12);
+
+  // Scene 5
+  show($("h1"), prog(t, cue(10).a + 0.2, cue(10).a + 1.0), 20);
+  show($("h2"), prog(t, cue(10).a + 2.2, cue(10).a + 3.0), 16);
+  show($("f1"), prog(t, cue(11).a + 0.2, cue(11).a + 0.8), 10);
+  show($("f4"), prog(t, cue(11).a + 0.2, cue(11).a + 0.8), 6);
+  show($("f2"), prog(t, cue(11).a + 2.0, cue(11).a + 2.6), 10);
+  show($("f3"), prog(t, cue(11).a + 3.8, cue(11).a + 4.4), 10);
+
+  // Scene 6: a slow push-in on the real screenshot.
+  { // Push in on the Excel panel so its text is readable at 1080p. SHOT_PANEL is in
+    // skill-planner.png pixels (re-measure after every retake; boot() checks the size).
+    const SHOT_PANEL = { x: 1005, y: 452, w: 570, h: 478 }, ZOOM = 2.1, FRAME_W = 1280, FRAME_H = 720;
+    const k = FRAME_W / SHOT_W; // the image is drawn at frame width
+    const cx = (SHOT_PANEL.x + SHOT_PANEL.w / 2) * k, cy = (SHOT_PANEL.y + SHOT_PANEL.h / 2) * k;
+    const z = eo(prog(t, SCENE_LIST[5].a + 0.8, SCENE_LIST[5].a + 3.6));
+    $("shot").style.transform = `translate(${lerp(0, FRAME_W / 2 - cx * ZOOM, z)}px, ${lerp(0, FRAME_H / 2 - cy * ZOOM, z)}px) scale(${lerp(1, ZOOM, z)})`;
+  }
+
+  // Scene 7
+  ["p0", "p1", "p2"].forEach((id, i) => show($(id), prog(t, cue(13).a + 0.4 + i * 1.4, cue(13).a + 1.1 + i * 1.4), 14));
+  show($("end"), prog(t, cue(14).a, cue(14).a + 0.8), 20);
+}
+window.seek = seek;
+
+function fail(err) {
+  window.READY = false;
+  window.READY_ERROR = String((err && err.message) || err);
+  console.error("READY_ERROR: " + window.READY_ERROR);
+}
+
+// Boot: every vendored face must load, the screenshot must decode, and build()/seek(0)
+// must not throw. Otherwise READY stays false and READY_ERROR says why.
+const SHOT_W = 1920, SHOT_H = 1080; // the push-in constants are tied to this screenshot size
+const REQUIRED_FACES = ["400", "600", "800"];
+async function boot() {
+  window.READY = false;
+  try {
+    const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, "") === "Overpass");
+    await Promise.all(faces.map((f) => f.load().catch(() => null)));
+    const missing = REQUIRED_FACES.filter((w) => {
+      const face = faces.find((f) => String(f.weight) === w);
+      return !face || face.status !== "loaded" || !document.fonts.check(`${w} 40px "Overpass"`);
+    });
+    if (missing.length) throw new Error(`font face(s) failed to load: Overpass ${missing.join(", ")}`);
+    const imgs = [...document.images];
+    await Promise.all(imgs.map((im) => (im.complete ? null : new Promise((r) => { im.onload = r; im.onerror = r; }))));
+    const broken = imgs.filter((im) => !im.complete || im.naturalHeight === 0).map((im) => im.getAttribute("src"));
+    if (broken.length) throw new Error(`image(s) failed to load: ${broken.join(", ")}`);
+    const shot = $("shot");
+    if (shot.naturalWidth !== SHOT_W || shot.naturalHeight !== SHOT_H) throw new Error(`skill-planner.png is ${shot.naturalWidth}x${shot.naturalHeight}, push-in is tuned for ${SHOT_W}x${SHOT_H}`);
+    if (!window.SKILL_GAPS || !window.CUES || !window.SCENES) throw new Error("data/skill-planner-data.js did not load");
+    build();
+    seek(0);
+    window.READY = true;
+  } catch (err) {
+    fail(err);
+  }
+}
+boot();
+</script>
+</body>
+</html>
