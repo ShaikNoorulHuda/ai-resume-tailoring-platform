@@ -295,3 +295,85 @@ def rank(
         })
     ranked.sort(key=lambda r: (-r["jobs_to_strong"], -r["avg_gain"], r["skill"].lower()))
     return ranked
+
+
+def _moves_a_band(ranked_skill: dict) -> bool:
+    return any(m["from"] != m["to"] for m in ranked_skill["band_moves"])
+
+
+def learning_path(
+    resume_profile: dict,
+    user_profile: dict,
+    matches: list[dict],
+    candidates: list[dict],
+    steps: int = PATH_STEPS,
+    index: ResumeIndex | None = None,
+    ranked: list[dict] | None = None,
+) -> list[dict]:
+    """Greedy: take the best-ranked skill that moves at least one job into
+    another band, add it to the profile copy, re-rank the rest against the
+    new scores, repeat. Each stop: {"skill", "new_strong",
+    "cumulative_strong"}; cumulative_strong counts every job at 70+ after
+    learning this stop and all earlier ones. Stops early when no remaining
+    skill moves any job's band.
+
+    `ranked`, if given, must be `rank(resume_profile, user_profile, matches,
+    candidates, index)`; plan() passes its own so step 1 isn't ranked twice.
+    A chosen skill's new scores are read from its band_moves, which list
+    every job whose score changed, so no extra re-score is needed."""
+    profile = resume_profile
+    profile_index = index if index is not None else index_resume(resume_profile)
+    current = list(matches)
+    remaining = list(candidates)
+    path: list[dict] = []
+    for step in range(steps):
+        if not remaining:
+            break
+        if step == 0 and ranked is not None:
+            step_ranked = ranked
+        else:
+            step_ranked = rank(profile, user_profile, current, remaining, profile_index)
+        movers = [r for r in step_ranked if _moves_a_band(r)]
+        if not movers:
+            break
+        top = movers[0]
+        chosen = next(c for c in remaining if c["key"] == top["key"])
+        new_scores = {move["job_id"]: move["after"] for move in top["band_moves"]}
+        current = [
+            {**m, "score": new_scores[m["job"]["id"]], "band": priority_for_score(new_scores[m["job"]["id"]])}
+            if m["job"]["id"] in new_scores
+            else m
+            for m in current
+        ]
+        profile = with_skills(profile, chosen["variants"])
+        profile_index = extend_index(profile_index, chosen["variants"])
+        remaining = [c for c in remaining if c["key"] != chosen["key"]]
+        path.append({
+            "skill": chosen["skill"],
+            "new_strong": top["jobs_to_strong"],
+            "cumulative_strong": sum(1 for m in current if m["score"] >= STRONG_MATCH_MIN),
+        })
+    return path
+
+
+def current_bands(matches: list[dict]) -> dict[str, int]:
+    """Job count per band, every band present, in BAND_ORDER."""
+    counts = {band: 0 for band in BAND_ORDER}
+    for match in matches:
+        counts[match["band"]] += 1
+    return counts
+
+
+def plan(resume_profile: dict, user_profile: dict, jobs: list[dict]) -> dict:
+    """{"current_bands", "skills", "path"} for analysed, already-capped job
+    items. The resume is tokenised once and each job's keywords derived once
+    for the whole request; there is no cache across requests."""
+    index = index_resume(resume_profile)
+    matches = baseline(resume_profile, user_profile, jobs, index)
+    candidates = candidate_skills(matches, resume_profile)
+    ranked = rank(resume_profile, user_profile, matches, candidates, index)
+    return {
+        "current_bands": current_bands(matches),
+        "skills": ranked,
+        "path": learning_path(resume_profile, user_profile, matches, candidates, index=index, ranked=ranked),
+    }

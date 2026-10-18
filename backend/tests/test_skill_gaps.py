@@ -10,7 +10,10 @@ from app.core.skill_gaps import (
     baseline,
     candidate_skills,
     cap_jobs,
+    current_bands,
+    learning_path,
     match_item,
+    plan,
     rank,
     simulate,
     skill_key,
@@ -203,3 +206,68 @@ def test_cap_keeps_the_200_most_recently_updated():
 
     kept, capped = cap_jobs(items[:3])
     assert capped is False and [k["id"] for k in kept] == ["j2", "j1", "j0"]
+
+
+def test_learning_path_is_greedy_with_cumulative_counts():
+    matches = baseline(PROFILE, USER, JOBS)
+    path = learning_path(PROFILE, USER, matches, candidate_skills(matches, PROFILE))
+    assert path == [
+        {"skill": "PyTorch", "new_strong": 1, "cumulative_strong": 7},
+        {"skill": "Excel", "new_strong": 1, "cumulative_strong": 8},
+        {"skill": "Kubernetes", "new_strong": 0, "cumulative_strong": 8},
+    ]
+
+
+def test_learning_path_respects_steps():
+    matches = baseline(PROFILE, USER, JOBS)
+    assert len(learning_path(PROFILE, USER, matches, candidate_skills(matches, PROFILE), steps=1)) == 1
+
+
+def test_learning_path_stops_when_no_skill_moves_a_band():
+    # Apply First already (88); adding Scala raises it to 100 but moves no band.
+    jobs = [_job("p1", required=["Python"], preferred=["Scala"])]
+    matches = baseline(PROFILE, USER, jobs)
+    assert matches[0]["band"] == "Apply First"
+    cands = candidate_skills(matches, PROFILE)
+    assert [c["skill"] for c in cands] == ["Scala"]
+    assert rank(PROFILE, USER, matches, cands)[0]["avg_gain"] > 0
+    assert learning_path(PROFILE, USER, matches, cands) == []
+
+
+def test_learning_path_with_a_precomputed_ranking_is_identical():
+    matches = baseline(PROFILE, USER, JOBS)
+    cands = candidate_skills(matches, PROFILE)
+    ranked = rank(PROFILE, USER, matches, cands)
+    assert learning_path(PROFILE, USER, matches, cands, ranked=ranked) == learning_path(PROFILE, USER, matches, cands)
+
+
+def test_learning_path_cumulative_count_equals_a_full_rescore_with_every_chosen_skill():
+    matches = baseline(PROFILE, USER, JOBS)
+    cands = candidate_skills(matches, PROFILE)
+    path = learning_path(PROFILE, USER, matches, cands)
+    chosen = [next(c for c in cands if c["skill"] == stop["skill"]) for stop in path]
+    learned = with_skills(PROFILE, [v for c in chosen for v in c["variants"]])
+    rescored = [match_item(learned, USER, job)["overall_score"] for job in JOBS]
+    assert path[-1]["cumulative_strong"] == sum(1 for s in rescored if s >= STRONG_MATCH_MIN)
+
+
+def test_plan_returns_bands_skills_and_path():
+    result = plan(PROFILE, USER, JOBS)
+    assert result["current_bands"] == {"Apply First": 1, "Strong Match": 5, "Consider": 2, "Stretch": 0, "Low Match": 0}
+    assert list(result["current_bands"]) == BAND_ORDER
+    assert result["skills"][0]["skill"] == "PyTorch"
+    assert [stop["skill"] for stop in result["path"]] == ["PyTorch", "Excel", "Kubernetes"]
+
+
+def test_plan_with_no_jobs_is_empty():
+    assert plan(PROFILE, USER, []) == {
+        "current_bands": {band: 0 for band in BAND_ORDER}, "skills": [], "path": [],
+    }
+    assert current_bands([]) == {band: 0 for band in BAND_ORDER}
+
+
+def test_plan_never_mutates_the_profile():
+    before = copy.deepcopy(PROFILE)
+    plan(PROFILE, USER, JOBS)
+    assert PROFILE == before
+    assert "_planner" not in PROFILE["skills"]
