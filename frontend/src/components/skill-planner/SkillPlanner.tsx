@@ -130,7 +130,8 @@ function SkillList({
   onSelect: (key: string) => void;
 }) {
   const id = useId();
-  const max = Math.max(1, ...skills.map((s) => s.jobs_asking));
+  // jobs_to_strong also counts jobs that don't ask for the skill, so it can exceed jobs_asking.
+  const max = Math.max(1, ...skills.map((s) => Math.max(s.jobs_asking, s.jobs_to_strong)));
   const index = Math.max(0, skills.findIndex((s) => s.key === selectedKey));
 
   function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
@@ -143,6 +144,7 @@ function SkillList({
     if (next === null) return;
     event.preventDefault();
     onSelect(skills[next].key);
+    document.getElementById(`${id}-option-${next}`)?.scrollIntoView?.({ block: "nearest" });
   }
 
   return (
@@ -166,21 +168,21 @@ function SkillList({
             role="option"
             aria-selected={i === index}
             onClick={() => onSelect(s.key)}
-            className={cn("cursor-pointer rounded-md px-3 py-2", i === index ? "bg-accent" : "hover:bg-muted/60")}
+            className={cn(
+              "cursor-pointer rounded-md border-l-4 px-3 py-2",
+              i === index ? "border-primary bg-accent" : "border-transparent hover:bg-muted/60",
+            )}
           >
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span className="font-medium">{s.skill}</span>
-              <span className="text-xs tabular-nums text-muted-foreground" aria-hidden="true">
-                {`${s.jobs_to_strong} of ${s.jobs_asking}`}
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {`${s.jobs_to_strong} would reach Strong Match · ${s.jobs_asking} ask for it`}
               </span>
             </div>
             <div className="relative mt-1.5 h-2 rounded-full bg-muted" aria-hidden="true">
-              <div className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${(s.jobs_asking / max) * 100}%` }} />
-              <div className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ width: `${(s.jobs_to_strong / max) * 100}%` }} />
+              <div data-bar="asking" className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${(s.jobs_asking / max) * 100}%` }} />
+              <div data-bar="strong" className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ width: `${(s.jobs_to_strong / max) * 100}%` }} />
             </div>
-            <span className="sr-only">
-              {`: ${s.jobs_to_strong} of the ${plural(s.jobs_asking, "job", "jobs")} that ask for it would reach Strong Match`}
-            </span>
           </li>
         ))}
       </ul>
@@ -190,7 +192,7 @@ function SkillList({
 
 function SkillDetail({ skill }: { skill: SkillGap }) {
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-border/60 p-4">
+    <section aria-live="polite" className="flex flex-col gap-4 rounded-lg border border-border/60 p-4">
       <div>
         <h2 className="text-base font-semibold">{`If you learned ${skill.skill}`}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -242,8 +244,8 @@ function SkillDetail({ skill }: { skill: SkillGap }) {
         <div>
           <h3 className="text-xs font-medium text-muted-foreground">How the ads put it</h3>
           <ul className="mt-1 flex flex-col gap-1">
-            {skill.ad_wording.map((wording) => (
-              <li key={wording} className="text-sm italic">
+            {skill.ad_wording.map((wording, i) => (
+              <li key={`${i}-${wording}`} className="text-sm italic">
                 <q>{wording}</q>
               </li>
             ))}

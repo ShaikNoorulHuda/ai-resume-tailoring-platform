@@ -89,6 +89,67 @@ describe("SkillPlanner", () => {
     expect(container.textContent).toMatch(/would/);
   });
 
+  it("says the specific counterfactual for the selected skill", () => {
+    const { container } = render(<SkillPlanner status={200} data={DATA} errorMessage={null} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("If you learned Kubernetes");
+    expect(text).toContain("2 jobs would move up to Strong Match or higher and 0 jobs to Apply First.");
+    expect(text).toContain("2 would reach Strong Match · 2 ask for it");
+  });
+
+  it("keeps bars within 100% and avoids an 'of' fraction when more jobs move than ask", () => {
+    const odd: SkillGaps = {
+      ...DATA,
+      skills: [{ ...DATA.skills[0], jobs_asking: 1, jobs_to_strong: 3 }, DATA.skills[1]],
+    };
+    const { container } = render(<SkillPlanner status={200} data={odd} errorMessage={null} />);
+    const widths = Array.from(container.querySelectorAll<HTMLElement>("[data-bar]")).map((el) =>
+      parseFloat(el.style.width),
+    );
+    expect(widths.length).toBe(4);
+    for (const w of widths) expect(w).toBeLessThanOrEqual(100);
+    const option = screen.getByRole("option", { name: /Kubernetes/ });
+    expect(option.textContent).toContain("3 would reach Strong Match · 1 ask for it");
+    expect(option.textContent).not.toMatch(/\d+ of \d+/);
+  });
+
+  it("states the cap when the list is capped", () => {
+    render(<SkillPlanner status={200} data={{ ...DATA, capped: true, cap: 200 }} errorMessage={null} />);
+    expect(screen.getByText("Showing your 200 most recently updated jobs.")).toBeTruthy();
+  });
+
+  it("explains when no analysed job asks for a missing skill", () => {
+    render(<SkillPlanner status={200} data={{ ...DATA, skills: [], path: [] }} errorMessage={null} />);
+    expect(screen.getByText(/None of your analysed jobs asks for a skill/)).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("shows the skills but no path list when no single skill would move a job", () => {
+    render(<SkillPlanner status={200} data={{ ...DATA, path: [] }} errorMessage={null} />);
+    expect(screen.getByText(/No single skill would move any of these jobs/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Suggested learning path" })).toBeNull();
+    expect(screen.getByRole("listbox")).toBeTruthy();
+  });
+
+  it("shows a single band chip when a job stays in its band", () => {
+    render(<SkillPlanner status={200} data={DATA} errorMessage={null} />);
+    fireEvent.click(screen.getByRole("option", { name: /Terraform/ }));
+    const table = screen.getByRole("table", { name: "Band moves if you learned Terraform" });
+    const row = within(table).getByRole("link", { name: "Cloud Engineer" }).closest("tr") as HTMLElement;
+    expect(row.textContent).toContain("Stretch");
+    expect(row.textContent).toContain("Consider");
+    const same: SkillGaps = {
+      ...DATA,
+      skills: [{ ...DATA.skills[1], band_moves: [{ ...DATA.skills[1].band_moves[0], from: "Stretch", to: "Stretch" }] }],
+    };
+    cleanup();
+    render(<SkillPlanner status={200} data={same} errorMessage={null} />);
+    const t2 = screen.getByRole("table", { name: "Band moves if you learned Terraform" });
+    const r2 = within(t2).getByRole("link", { name: "Cloud Engineer" }).closest("tr") as HTMLElement;
+    expect(r2.textContent).not.toContain("→");
+    expect(r2.textContent).not.toContain("would become");
+  });
+
   it("asks for a resume when the API returns 409", () => {
     render(<SkillPlanner status={409} data={null} errorMessage="Upload or build your resume first" />);
     expect(screen.getByText("Upload or build your resume first")).toBeTruthy();
