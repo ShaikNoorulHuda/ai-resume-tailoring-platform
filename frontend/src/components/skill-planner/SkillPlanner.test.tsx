@@ -83,6 +83,14 @@ describe("SkillPlanner", () => {
     expect(screen.getByRole("link", { name: "Analyse “Platform Engineer”" }).getAttribute("href")).toBe("/jobs/u1");
   });
 
+  it("describes the path the way it is picked: Strong Match lifts, then average gain", () => {
+    const { container } = render(<SkillPlanner status={200} data={DATA} errorMessage={null} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("the skill that would lift the most jobs to Strong Match");
+    expect(text).toContain("the bigger average score gain");
+    expect(text).not.toContain("move the most jobs");
+  });
+
   it("only ever says what would happen", () => {
     const { container } = render(<SkillPlanner status={200} data={DATA} errorMessage={null} />);
     expect(container.textContent).not.toMatch(/you match/i);

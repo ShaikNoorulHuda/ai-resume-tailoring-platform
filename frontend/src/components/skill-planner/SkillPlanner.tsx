@@ -294,7 +294,8 @@ function PathStrip({ path }: { path: SkillPathStop[] }) {
     <section>
       <h2 className="text-base font-semibold">If you learned them in this order</h2>
       <p className="text-xs text-muted-foreground">
-        Picked one at a time: each stop is the skill that would move the most jobs after the stops before it.
+        Picked one at a time, after the stops before it: among skills that would move any job up a band, each stop is
+        the skill that would lift the most jobs to Strong Match, with ties going to the bigger average score gain.
       </p>
       <ol aria-label="Suggested learning path" className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-0">
         {path.map((stop, i) => (
