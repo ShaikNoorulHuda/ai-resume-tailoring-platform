@@ -484,9 +484,13 @@ function seek(t) {
   show($("f3"), prog(t, cue(11).a + 3.8, cue(11).a + 4.4), 10);
 
   // Scene 6: a slow push-in on the real screenshot.
-  { // Push in on the Excel panel (frame coords: panel centre 860,445) so its text is readable at 1080p.
+  { // Push in on the Excel panel so its text is readable at 1080p. SHOT_PANEL is in
+    // skill-planner.png pixels (re-measure after every retake; boot() checks the size).
+    const SHOT_PANEL = { x: 1005, y: 452, w: 570, h: 478 }, ZOOM = 2.1, FRAME_W = 1280, FRAME_H = 720;
+    const k = FRAME_W / SHOT_W; // the image is drawn at frame width
+    const cx = (SHOT_PANEL.x + SHOT_PANEL.w / 2) * k, cy = (SHOT_PANEL.y + SHOT_PANEL.h / 2) * k;
     const z = eo(prog(t, SCENE_LIST[5].a + 0.8, SCENE_LIST[5].a + 3.6));
-    $("shot").style.transform = `translate(${lerp(0, -1252, z)}px, ${lerp(0, -619, z)}px) scale(${lerp(1, 2.2, z)})`;
+    $("shot").style.transform = `translate(${lerp(0, FRAME_W / 2 - cx * ZOOM, z)}px, ${lerp(0, FRAME_H / 2 - cy * ZOOM, z)}px) scale(${lerp(1, ZOOM, z)})`;
   }
 
   // Scene 7
@@ -503,6 +507,7 @@ function fail(err) {
 
 // Boot: every vendored face must load, the screenshot must decode, and build()/seek(0)
 // must not throw. Otherwise READY stays false and READY_ERROR says why.
+const SHOT_W = 1920, SHOT_H = 1080; // the push-in constants are tied to this screenshot size
 const REQUIRED_FACES = ["400", "600", "800"];
 async function boot() {
   window.READY = false;
@@ -518,6 +523,8 @@ async function boot() {
     await Promise.all(imgs.map((im) => (im.complete ? null : new Promise((r) => { im.onload = r; im.onerror = r; }))));
     const broken = imgs.filter((im) => !im.complete || im.naturalHeight === 0).map((im) => im.getAttribute("src"));
     if (broken.length) throw new Error(`image(s) failed to load: ${broken.join(", ")}`);
+    const shot = $("shot");
+    if (shot.naturalWidth !== SHOT_W || shot.naturalHeight !== SHOT_H) throw new Error(`skill-planner.png is ${shot.naturalWidth}x${shot.naturalHeight}, push-in is tuned for ${SHOT_W}x${SHOT_H}`);
     if (!window.SKILL_GAPS || !window.CUES || !window.SCENES) throw new Error("data/skill-planner-data.js did not load");
     build();
     seek(0);
