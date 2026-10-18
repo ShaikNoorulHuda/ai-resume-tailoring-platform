@@ -227,7 +227,7 @@ def main() -> None:
         "demo_jobs": args.demo_jobs,
         "resume": (f"demo resume with {', '.join(removed)} taken off its skill lists "
                    "(experience and project text unchanged)" if args.demo_jobs
-                   else "the account's real resume"),
+                   else "the account's own resume"),
         "trimmed_skills": list(removed) if args.demo_jobs else [],
         "trimmed_from": removed if args.demo_jobs else {},
         "planner_ms": planner_ms,

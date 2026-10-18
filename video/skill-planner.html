@@ -294,7 +294,7 @@ function buildMap() {
 
   const day = dayOf(SRC.captured_at);
   const who = SRC.demo_jobs ? `${G.jobs_considered} of the app’s demo job listings` : `${plural(G.jobs_considered, "saved or pasted job", "saved or pasted jobs")}`;
-  const cv = SRC.resume ? `a ${SRC.resume}` : SRC.source;
+  const cv = !SRC.resume ? SRC.source : SRC.demo_jobs ? `a ${SRC.resume}` : SRC.resume;
   $("illus").style.top = by + 80 + "px";
   $("illus").textContent = `Layout illustrative; every number comes from a /api/skill-gaps capture on ${day}. Data: ${who}, scored against ${cv}.`;
   $("s2tag").textContent = "One station per job, grouped by today’s band";
@@ -395,7 +395,7 @@ function buildEnd() {
   const day = dayOf(SRC.captured_at);
   $("shottag").textContent = `Real screenshot: the Skill Planner page in the running app, on the same ${SRC.demo_jobs ? "demo " : ""}data`;
   const who = SRC.demo_jobs ? `${G.jobs_considered} of the app’s demo job listings` : plural(G.jobs_considered, "saved or pasted job", "saved or pasted jobs");
-  const cv = SRC.resume ? `a ${SRC.resume}` : SRC.source;
+  const cv = !SRC.resume ? SRC.source : SRC.demo_jobs ? `a ${SRC.resume}` : SRC.resume;
   $("srcline").textContent = `Data: ${who}, scored against ${cv}. Planner run: ${SRC.planner_ms} ms. Captured ${day}; tests counted at commit ${PROOF_DATA.commit}.`;
 }
 
