@@ -38,6 +38,7 @@ function Invoke-Step([string]$name, [string]$dir, [scriptblock]$cmd) {
 }
 
 Invoke-Step "backend: pytest" "backend" { .\venv\Scripts\python -m pytest -q -p no:cacheprovider }
+Invoke-Step "frontend: typegen" "frontend" { npx next typegen }
 Invoke-Step "frontend: tsc" "frontend" { npx tsc --noEmit }
 Invoke-Step "frontend: eslint" "frontend" { npx eslint --max-warnings=0 src }
 Invoke-Step "frontend: vitest" "frontend" { npx vitest run }
