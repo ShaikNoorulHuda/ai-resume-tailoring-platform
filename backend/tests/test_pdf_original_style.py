@@ -65,7 +65,8 @@ def test_render_stays_within_two_pages_by_stepping_body_size_down():
         "experience": [{**PROFILE["experience"][0], "description": long_bullets} for _ in range(3)],
     }
     template = OriginalStyleTemplate()
-    assert template._build(profile, [], 11.0).page == 3  # overflows at the default size
+    # overflows at the default size: 3 pages in Calibri, 4 in the Helvetica fallback used where Calibri isn't installed
+    assert template._build(profile, [], 11.0).page > 2
     reader = PdfReader(BytesIO(template.render(profile)))
     assert len(reader.pages) == 2  # render() stepped the body size down instead
     # nothing was cut
