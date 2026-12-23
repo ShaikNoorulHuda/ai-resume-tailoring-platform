@@ -14,6 +14,36 @@ Runs locally. FastAPI + SQLite backend, Next.js frontend. AI features work again
 - **Skill planner.** Across your saved, applied and pasted jobs, ranks the skills they ask for that your resume doesn't list by how many jobs each would lift into Strong Match (70+) or Apply First (85+), shows every job's score now and with the skill, and suggests a three-skill learning order. Every number is a what-if from the same deterministic matcher, with no AI call; the page never edits your resume, and a skill you already have goes through the resume's Skill evidence editor.
 - **Admin.** Users, providers (enable/disable, model settings, connection test), usage analytics and an audit log.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    U["Next.js workspace<br/>resume · jobs · planner · admin"] -->|"REST + JWT"| API["FastAPI routers<br/>rate-limited · validated"]
+    API --> P["Resume parser<br/>PDF and Word → profile"]
+    API --> J["Job providers<br/>Adzuna · CSV/XLSX import · demo"]
+    API --> M["Deterministic matcher<br/>ATS score · skill gaps"]
+    API --> T["Tailoring engine<br/>select · fit two pages"]
+    T --> G{"Evidence gate<br/>every claim traced to the source resume"}
+    T --> L["AI provider<br/>Anthropic · Ollama · demo"]
+    G --> PDF["PDF render<br/>fpdf2"]
+    P --> DB[("SQLite<br/>Alembic migrations")]
+    J --> DB
+    M --> DB
+    API --> A[("Audit log<br/>usage analytics")]
+    style G fill:#0b5d63,color:#fff,stroke:#08454a
+```
+
+## Tools and technology
+
+| Area | Technology |
+|---|---|
+| Backend | Python, FastAPI, Pydantic v2, SQLAlchemy, Alembic, SQLite |
+| AI | Anthropic SDK, local Ollama models, an offline deterministic demo provider; QLoRA fine-tune experiment in `backend/ml` |
+| Documents | pypdf and python-docx parsing, fpdf2 PDF rendering, openpyxl Excel import and export |
+| Security | Argon2 password hashing, JWT auth, slowapi rate limiting, role-based admin, audit log, spreadsheet formula-injection guard |
+| Frontend | Next.js, React, TypeScript, Tailwind CSS, shadcn/Radix UI, React Hook Form + Zod, Recharts |
+| Testing | pytest (1,062 tests), Vitest, Playwright end-to-end, ESLint, `tsc`, GitHub Actions workflow |
+
 ## Quick start (offline demo)
 
 On Windows, from the repo root:
@@ -75,7 +105,7 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -E2E   # same, with P
 
 `backend/tests/test_skill_gaps_perf.py` holds the planner to 2 s for 100 jobs × 15 skills plus a 3-step path on this machine. It is marked `perf`; CI runs `pytest -m "not perf"`.
 
-Playwright runs against a throwaway SQLite file and fake providers, never the real database or APIs. `.github/workflows/ci.yml` mirrors the script but hasn't run yet: the repo has no remote.
+Playwright runs against a throwaway SQLite file and fake providers, never the real database or APIs. `.github/workflows/ci.yml` runs the same checks on GitHub Actions for every push and pull request.
 
 ## Layout
 
